@@ -21,8 +21,5 @@
   1. 哪些领域在研究"可视化和人的认知"；外部认知、认知负荷与组块、格式塔的共同区域、前注意加工、Moody 的视觉符号设计原则、先概览后细节、信息觅食；嵌套很多层时怎么画、框里的细节放哪。
   2. 用 G5-C 的真实数据，把 7 条原理画成"反例和正例"对比图，外加一个按原理搭的原型。
   3. 拿这些理论逐条点评 v2 草图：颜色和虚线一种画法多种意思、最醒目的不是最重要的、循环该画走势等。
-- [visualization-principles-for-agent-trace.canvas.tsx](visualization-principles-for-agent-trace.canvas.tsx)：第 2 轮的 Canvas，7 条原理的对比图和可点击原型。在 Cursor 里打开即可显示。
-- [design_mock_v2_nested.html](design_mock_v2_nested.html)：第 3 轮被点评的 v2 草图。
-- [design_mock_v3_theory.html](design_mock_v3_theory.html)：按第 3 轮的意见改出来的 v3。
-- [goal-evolution-options.canvas.tsx](goal-evolution-options.canvas.tsx)："目标会变时，目标树怎么画"。比较分段标题栏和按目标版本分泳道，现在页面顶部按目标版本分段的标题栏来自方案一。
-- [VIEW_SPEC_BASE_V4.md](VIEW_SPEC_BASE_V4.md)：讨论之后定下的视图规则。每种画法对应数据里的一种关系，只对某类数据成立的画法做成插件。文中提到的 `experiments/` 下的文件没有搬进本仓库；当前的页面实现在 `skills/trace-goal-labeling/view/`。
+
+文中提到的 Canvas 和 v2、v3 草图已删除，只保留第 3 轮的 v2 截图。当前的页面实现在 `skills/trace-goal-labeling/view/`。
