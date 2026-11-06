@@ -1,0 +1,22 @@
+{
+  "name": "@tracemetis/contracts",
+  "version": "0.1.0-dev.0",
+  "private": true,
+  "type": "module",
+  "description": "Versioned trace, goal, evidence and presentation contracts.",
+  "engines": {
+    "node": ">=24"
+  },
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src",
+    "!dist/.tsbuildinfo"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  }
+}

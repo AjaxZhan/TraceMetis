@@ -1,0 +1,25 @@
+{
+  "name": "@tracemetis/core",
+  "version": "0.1.0-dev.0",
+  "private": true,
+  "type": "module",
+  "description": "Framework-independent analysis ports and pipeline contracts.",
+  "engines": {
+    "node": ">=24"
+  },
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src",
+    "!dist/.tsbuildinfo"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@tracemetis/contracts": "0.1.0-dev.0"
+  }
+}

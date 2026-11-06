@@ -1,0 +1,25 @@
+{
+  "name": "@tracemetis/plugin-sdk",
+  "version": "0.1.0-dev.0",
+  "private": true,
+  "type": "module",
+  "description": "Typed extension points and explicit plugin lifecycle contracts.",
+  "engines": {
+    "node": ">=24"
+  },
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src",
+    "!dist/.tsbuildinfo"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@tracemetis/core": "0.1.0-dev.0"
+  }
+}

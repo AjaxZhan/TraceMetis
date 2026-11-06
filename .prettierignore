@@ -1,0 +1,15 @@
+node_modules/
+**/dist/
+package-lock.json
+coverage/
+*.tsbuildinfo
+# Historical research and prototype artifacts are outside this scaffold.
+examples/
+skills/
+.claude/
+docs/theory/
+docs/IDEA.md
+docs/RELATED_WORK.md
+DISPLAY_TEXT.md
+GOAL_DEFINITION.md
+PLAN.md

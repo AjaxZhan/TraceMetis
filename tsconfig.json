@@ -1,0 +1,11 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/contracts" },
+    { "path": "packages/core" },
+    { "path": "packages/plugin-sdk" },
+    { "path": "packages/runtime" },
+    { "path": "packages/cli" },
+    { "path": "plugins/template" }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "name": "tracemetis-workspace",
+  "version": "0.1.0-dev.0",
+  "private": true,
+  "type": "module",
+  "description": "TraceMetis — make sense of every agent run.",
+  "workspaces": [
+    "packages/*",
+    "plugins/*"
+  ],
+  "engines": {
+    "node": ">=24",
+    "npm": ">=11"
+  },
+  "packageManager": "npm@11.12.1",
+  "scripts": {
+    "build": "tsc -b",
+    "clean": "tsc -b --clean",
+    "typecheck": "tsc -b && tsc -p tsconfig.test.json",
+    "lint": "eslint packages plugins tests tooling",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "npm run build && node --test tests/*.test.ts",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
+    "start": "node packages/cli/dist/bin.js"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "@types/node": "^24.0.0",
+    "eslint": "^10.0.0",
+    "prettier": "^3.6.2",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.0.0"
+  }
+}

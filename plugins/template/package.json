@@ -1,0 +1,26 @@
+{
+  "name": "@tracemetis/plugin-template",
+  "version": "0.1.0-dev.0",
+  "private": true,
+  "type": "module",
+  "description": "Compile-checked plugin authoring template; not a working check.",
+  "engines": {
+    "node": ">=24"
+  },
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src",
+    "!dist/.tsbuildinfo"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@tracemetis/core": "0.1.0-dev.0",
+    "@tracemetis/plugin-sdk": "0.1.0-dev.0"
+  }
+}
