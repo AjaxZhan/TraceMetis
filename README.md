@@ -14,7 +14,8 @@ This branch contains an **architecture scaffold**, not a working trace analyzer.
 - Defined contracts: source events, actions, goals, evidence, presentations,
   checkpoints, a typed stage graph with session- and collection-scoped stages,
   checks and repair, six extension points,
-  plugin lifecycles, and configuration-driven plugin loading.
+  plugin lifecycles, configuration-driven plugin loading, bounded revision updates,
+  stable node identity rules, and full committed views for a future live viewer.
 - Not implemented: log adapters, model clients, stages, checks, the stage runner,
   the plugin host, persistence, incremental processing, or visualization.
 

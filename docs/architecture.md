@@ -55,6 +55,9 @@ for editor feedback. Add a dependency edge by editing the rule and this table.
    translation never change the source snapshot.
 6. Exporters receive events, actions, snapshot and presentation together, grouped
    by session, so an export can link every claim back to the raw evidence.
+   `SessionView` defines this shared shape in `contracts`; `SessionExport` remains
+   its exporter-facing alias. `CommittedView` carries all sessions resolved from
+   one checkpoint, with its run ID and revision. Locale remains in each presentation.
 7. `RunManifest` and `Checkpoint` are durable data, independent of plugin objects.
    A manifest lists every input with the source plugin that reads it. A checkpoint
    binds artifact keys, per session where applicable, to stored content, records
@@ -126,7 +129,9 @@ The planned runner receives `PipelineDependencies` explicitly and must enforce:
 Critical work is awaited directly; a progress notification is never a substitute
 for a durable commit. The runner must also enforce these invariants:
 
-- A run's base revision must match the current committed revision.
+- `AnalysisRequest.baseRevision` must match the current committed revision; null
+  means create only. A new commit has revision `(baseRevision ?? 0) + 1`, supplied
+  to stages as `StageContext.revision`.
 - Reader cursors advance only with the checkpoint for successfully processed data.
 - Checkpoint writes reject stale expected revisions; retries cannot overwrite
   newer state or duplicate externally visible effects.
@@ -198,16 +203,77 @@ it receives cancellation but no run ID or budget. Each listed trace carries the
 
 ## Incremental processing
 
-`TraceSource.read()` can emit batches with opaque cursors. `StageRequest.previous`
-gives a stage its output from the previous revision. A `StageRecord` stores the
-stage version, configuration hash and input digests, so a runner can reuse an
-output whose inputs did not change. Stable action IDs keep earlier assignments
-valid when new events arrive. These contracts reserve the boundary; they do not
-provide an incremental algorithm or a watcher implementation.
+Each `AnalysisPipeline.run()` call processes one bounded update of the same
+analysis, identified by `RunContext.runId`. `AnalysisRequest.baseRevision` names
+the checkpoint it builds on. A host can call the pipeline again as logs grow;
+the invocation does not wait for the agent to finish. Source readers capture a
+finite input boundary, emit batches with opaque cursors, and finish with
+`TraceBatch.complete: true`. That flag means the read ended, not that the agent's
+task ended. Partial trailing records remain unread until a later invocation.
 
-Design and validate offline replay first: duplicates, late tool results, incomplete
-lines, user amendments, cancellation and late child-agent logs. Split/merge
-lineage and patch operations require a separate contract before implementation.
+The runner combines newly read events with committed events, deduplicating by
+event ID. Stages receive the full current inputs and their own previous output
+from the base checkpoint through `StageRequest.previous`; session stages receive
+only that session's previous output. New sessions and artifacts have no previous
+output. A stage can use it for local reanalysis, but the contract does not supply
+an incremental algorithm. A `StageRecord` allows reuse when stage identity,
+configuration and inputs are unchanged. Locale must participate in the reuse key
+for presentation stages, since it is supplied through context.
+
+Node identity and revision rules:
+
+- Goal and constraint IDs stay stable when their content, status or parent/scope
+  changes. IDs cannot depend on mutable names, tree paths or array positions.
+  Retired IDs are not reused within an analysis.
+- `Goal.parentId` is the sole source of tree parentage; children are derived.
+  A continuing goal can acquire children without changing its ID. A true split
+  or merge retires the original nodes and allocates fresh IDs for the replacements.
+  Detailed split/merge lineage is deferred.
+- Each `GoalSnapshot` is a full replacement, permitting additions, edits,
+  reparenting, removals and action reassignment. Removing a node must also repair
+  every current reference to it, including children, assignments, constraints,
+  relations, uncertainties, version provenance and presentation targets. Parentage
+  must remain acyclic and all references valid. A failed attempt remains a node
+  with a failed status; it is not removed merely because it failed.
+- Raw observations and earlier snapshots remain intact. An analysis correction
+  advances the checkpoint revision; it does not by itself add a semantic
+  `GoalVersion`, which records changes in the agent's task understanding.
+
+The runner validates the full next state and stores its immutable artifacts before
+atomically committing checkpoint bindings and source cursors. `AnalysisResult`
+includes the committed checkpoint. Stale bases are rejected, and cancellation or
+failure before commit leaves the previous view intact. If nothing changed,
+including reader cursors, the runner may return the existing checkpoint and
+results without a new revision.
+
+`CommittedViewReader` is a read-only host service composed over the store, not a
+new plugin capability. It resolves a complete `CommittedView` from one checkpoint;
+missing or inconsistent artifacts are errors, never a partially published view.
+`ViewRequest.afterRevision` supports polling: return null if no checkpoint exists
+or no newer revision is available. Reading does not trigger analysis or model calls.
+Store reads accept `OperationContext`, so resolving a view needs only cancellation,
+not an analysis invocation or model budget.
+The viewer imports the request and data types from `contracts`, not this core port.
+
+The view's revision is the checkpoint revision. A reused session snapshot may
+retain an older revision, but its presentation must still reference exactly that
+snapshot revision. All data belongs to the envelope's run, session IDs agree
+within each session, and the runner ensures presentations use the requested locale.
+Even when only one session changes, the view includes every session. Clients can skip
+intermediate revisions because each view is complete; no patch chain is required.
+See [the viewer boundary](../viewer/README.md) for interaction-state rules.
+
+These are contracts only. Implement and validate offline batch replay first:
+duplicates, late tool results, incomplete lines, user amendments, cancellation and
+late child-agent logs. Watchers, revision readers, domain checks, local reanalysis,
+layout animation and patch protocols are not implemented by this scaffold.
+
+Development compatibility: callers must now supply `AnalysisRequest.baseRevision`,
+stage runners must supply `StageContext.revision`, and pipeline results must include
+`checkpoint`. Read-only store methods now accept `OperationContext` without a run
+budget. Existing snapshot wire fields and the `SessionExport` shape are
+unchanged; the view envelope is additive. The unpublished contracts remain draft
+wire version 0.1 and plugin API version 1.
 
 ## Why this scope
 

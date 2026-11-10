@@ -58,5 +58,9 @@ export interface TraceBatch {
   readonly events: readonly TraceEvent[];
   /** Opaque reader position, persisted only after a successful application commit. */
   readonly cursor?: string;
+  /**
+   * The bounded read has reached its captured input boundary, not that the agent finished.
+   * True only on the final batch (possibly empty); later calls can read newly arrived events.
+   */
   readonly complete: boolean;
 }

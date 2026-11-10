@@ -17,6 +17,11 @@ export interface RunContext extends OperationContext {
 }
 
 export interface StageContext extends RunContext {
+  /**
+   * Proposed checkpoint revision: (request.baseRevision ?? 0) + 1. Newly produced snapshots
+   * use this value; it is not committed until all required outputs pass checks and are stored.
+   */
+  readonly revision: number;
   /** Language for reader-facing text produced by the stage. */
   readonly locale: string;
 }

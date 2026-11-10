@@ -45,8 +45,12 @@ prototype are research history, not current implementation status.
 
 ## Incremental operation
 
-- [ ] Stable node identity, split/merge lineage and revision patch contracts.
+- [x] Draft stable node identity and reparent/removal rules; split/merge identity policy.
+- [x] Bounded analysis calls with an explicit base revision and committed checkpoint result.
+- [x] Full committed-view contract and a read-only port for revision-aware polling.
+- [ ] Detailed split/merge lineage and optional revision patch contracts.
 - [ ] Offline batch replay: duplicate, late, partial and interrupted inputs.
+- [ ] Runtime identity/reference checks and atomic view publication/readback.
 - [ ] Local reanalysis and checkpoint concurrency tests.
 - [ ] Live source watching and revision-aware viewer updates.
 

@@ -58,7 +58,11 @@ stage read or write a collection artifact is a compile error. Artifact keys are
 global across both scopes, so prefix new keys with the plugin namespace.
 
 A session stage derives goal and constraint IDs from `context.sessionId`, so IDs
-stay unique when sessions are combined.
+stay unique when sessions are combined. It preserves those IDs from
+`request.previous` when a node continues across revisions, including renames and
+reparenting; names, paths and array positions are not stable identities. New
+snapshots use `context.revision`. Outputs are complete artifacts, not patches;
+checks must validate current references after removals or action reassignment.
 
 ## Create a package
 
@@ -137,7 +141,9 @@ and a provenance record.
 - Model adapters need deterministic recorded-response tests before live evals.
 - Source adapters must preserve stable IDs and source evidence across reads. Session
   IDs must be unique across sources and event IDs unique across sessions, for
-  example by prefixing the format and the session ID.
+  example by prefixing the format and the session ID. Each read is finite: capture
+  the currently available input boundary and end with `complete: true`, even if
+  the agent is still running. Do not consume incomplete trailing records.
 - Bump a stage or check `version` whenever its algorithm or prompt changes; stored
   outputs are reused only while it stays the same.
 - Exporters consume a presentation for exactly the snapshot revision they export.

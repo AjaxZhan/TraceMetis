@@ -66,9 +66,14 @@ export interface SourceCursor {
   readonly cursor: string;
 }
 
-/** Committed state of one analysis revision. Only accepted stage outputs appear here. */
+/**
+ * Committed state of one analysis revision. Only accepted stage outputs appear here.
+ * Artifact bindings and reader cursors become visible together; uncommitted writes are not
+ * published. Unchanged session artifacts may be reused from an earlier checkpoint.
+ */
 export interface Checkpoint {
   readonly runId: string;
+  /** Starts at 1 and increases by one for each successful commit in this run. */
   readonly revision: number;
   readonly configurationHash: string;
   readonly artifacts: readonly ArtifactBinding[];

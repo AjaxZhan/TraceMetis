@@ -47,7 +47,11 @@ export type CollectionInputs<R extends ArtifactKey> = {
 
 export interface StageRequest<I, O> {
   readonly inputs: I;
-  /** Output committed by the previous revision; present only for incremental reruns. */
+  /**
+   * This stage's output bound in the base checkpoint, for the same session when session-scoped.
+   * It may have been produced in an older revision and reused. Absent on the first run, for a
+   * new session or a new artifact. Use it to preserve node identities; do not mutate it.
+   */
   readonly previous?: O;
 }
 

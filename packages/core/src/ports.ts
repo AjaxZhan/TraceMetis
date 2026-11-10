@@ -1,13 +1,12 @@
 import type {
-  Action,
   ArtifactRef,
   Checkpoint,
-  GoalSnapshot,
+  CommittedView,
   JsonValue,
-  Presentation,
+  SessionView,
   SourceRef,
   TraceBatch,
-  TraceEvent,
+  ViewRequest,
 } from '@tracemetis/contracts';
 import type { OperationContext, RunContext } from './context.js';
 
@@ -38,6 +37,12 @@ export interface TraceSource {
    * Sources that cannot enumerate their inputs, such as a pipe, omit it.
    */
   discover?(request: DiscoveryRequest, context: OperationContext): AsyncIterable<DiscoveredTrace>;
+  /**
+   * One finite read of the complete events available at invocation, starting at the committed
+   * cursor. Capture an input boundary so an active trace cannot keep this call open forever.
+   * Leave partial trailing records for the next call; do not advance a cursor past them.
+   * End after the batch with `complete: true`. Watching and repeated reads belong to the host.
+   */
   read(source: SourceRef, context: RunContext, cursor?: string): AsyncIterable<TraceBatch>;
 }
 
@@ -62,14 +67,8 @@ export interface ModelProvider {
   generate(request: ModelRequest, context: RunContext): Promise<ModelResponse>;
 }
 
-/** One session of an export. `presentation.snapshotRevision` equals `snapshot.revision`. */
-export interface SessionExport {
-  readonly sessionId: string;
-  readonly events: readonly TraceEvent[];
-  readonly actions: readonly Action[];
-  readonly snapshot: GoalSnapshot;
-  readonly presentation: Presentation;
-}
+/** Existing exporter name for the shared, framework-independent session view. */
+export type SessionExport = SessionView;
 
 /** Everything a shareable view needs, grouped by session. */
 export interface ExportInput {
@@ -80,11 +79,26 @@ export interface Exporter {
   export(input: ExportInput, context: RunContext): Promise<readonly ArtifactRef[]>;
 }
 
+/** Read-only host service, composed over the store; not a new plugin capability. */
+export interface CommittedViewReader {
+  /**
+   * Resolve every artifact from the same committed checkpoint. Return null when no checkpoint
+   * exists or none is newer than `afterRevision`. Missing or inconsistent committed artifacts
+   * are errors, not a partial view or null. Reading never triggers analysis or model calls.
+   */
+  readLatest(request: ViewRequest, context: OperationContext): Promise<CommittedView | null>;
+}
+
 export interface ArtifactStore {
-  read(ref: ArtifactRef, context: RunContext): Promise<Uint8Array>;
+  /** Read-only operations also serve viewers, outside an analysis invocation or model budget. */
+  read(ref: ArtifactRef, context: OperationContext): Promise<Uint8Array>;
   write(content: Uint8Array, mediaType: string, context: RunContext): Promise<ArtifactRef>;
-  loadCheckpoint(runId: string, context: RunContext): Promise<Checkpoint | null>;
-  /** Must reject stale writers; expectedRevision=null means create only. */
+  loadCheckpoint(runId: string, context: OperationContext): Promise<Checkpoint | null>;
+  /**
+   * Atomically commit bindings and cursors. Reject stale writers; expectedRevision=null means
+   * create only. The new revision must equal (expectedRevision ?? 0) + 1. A failed commit must
+   * leave the previous checkpoint visible. View readers expose only committed artifacts.
+   */
   commitCheckpoint(
     checkpoint: Checkpoint,
     expectedRevision: number | null,

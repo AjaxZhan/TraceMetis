@@ -35,8 +35,17 @@ export interface Incident {
 }
 
 export interface Goal {
-  /** Unique across the sessions of an analysis, for example by prefixing the session ID. */
+  /**
+   * Unique across the sessions of an analysis and stable across revisions. Renaming,
+   * reparenting and revising content retain this ID; never derive it from a title or path.
+   * Retired IDs are not reused. True splits/merges retire the originals and use fresh IDs;
+   * adding children to a continuing goal is refinement, not a split of its identity.
+   */
   readonly id: string;
+  /**
+   * Sole source of tree parentage; children are derived. May change between revisions.
+   * Non-null references must resolve in this snapshot; self-parenting and cycles are invalid.
+   */
   readonly parentId: string | null;
   readonly kind: 'goal' | 'attempt' | 'iteration';
   /** Side goals are roots unrelated to the main task. Only roots may be `side`. */
@@ -59,7 +68,7 @@ export type ConstraintStatus = 'unknown' | 'held' | 'violated';
 
 /** A condition maintained throughout its scope; it has no completion moment. */
 export interface Constraint {
-  /** Unique across the sessions of an analysis, like goal IDs. */
+  /** Unique across sessions and stable across revisions, like goal IDs; never reused. */
   readonly id: string;
   /** Scope of the constraint; null applies to the whole run. */
   readonly goalId: string | null;
@@ -91,11 +100,18 @@ export interface Uncertainty {
   readonly rationale: Claim;
 }
 
-/** The goal structure of one session. Relations across sessions belong to collection artifacts. */
+/**
+ * The complete goal structure of one session, not an append-only list or a patch. A new
+ * revision can add, revise, reparent or remove nodes and reassign actions. All current
+ * references must resolve after the changes, including version provenance and constraints.
+ * Earlier snapshots and raw observations remain unchanged. Cross-session relations belong
+ * to collection artifacts.
+ */
 export interface GoalSnapshot {
   readonly schemaVersion: SchemaVersion;
   readonly runId: string;
   readonly sessionId: string;
+  /** Analysis checkpoint revision that first commits this snapshot; reused snapshots retain it. */
   readonly revision: number;
   readonly goals: readonly Goal[];
   readonly constraints: readonly Constraint[];
