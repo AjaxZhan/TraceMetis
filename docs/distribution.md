@@ -17,7 +17,8 @@ npm pack --workspace tracemetis --dry-run --ignore-scripts
 ```
 
 TypeScript project references emit ESM JavaScript and declarations to each
-package's `dist` directory. Package export maps expose only public root entries.
+package's `dist` directory. Package export maps expose the public API and any
+named plugin modules a host can load.
 Package files are allowlisted to build outputs and their TypeScript sources so
 source and declaration maps resolve correctly. Build metadata is excluded, and npm
 includes its standard manifest files. Historical logs and prototype files are not

@@ -6,6 +6,8 @@
     { "path": "packages/plugin-sdk" },
     { "path": "packages/runtime" },
     { "path": "packages/cli" },
-    { "path": "plugins/template" }
+    { "path": "plugins/local-store" },
+    { "path": "plugins/template" },
+    { "path": "plugins/trajectory" }
   ]
 }

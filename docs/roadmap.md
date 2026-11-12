@@ -3,6 +3,51 @@
 This document tracks the TypeScript scaffold. The original `PLAN.md` and Python
 prototype are research history, not current implementation status.
 
+## Next milestone
+
+Generate an offline HTML goal tree from one explicitly supplied Claude Code or Codex
+session with one CLI command. A reader should be able to identify the task, its
+outcome and a failed or revised attempt, then open the log entry that supports
+each answer. Use [G5-C](../examples/g5c/) for development. Before tuning prompts
+or grouping rules, reserve a separate session containing a failure or change of
+approach for acceptance.
+
+1. **Read events and group actions.** Claude Code and Codex source plugins and
+   deterministic action grouping are implemented. Behavioral tests exercise
+   format decoding, scope, source references and replay.
+   Every action must resolve to its raw records and stay within one session,
+   agent and turn. Reading the full log and replaying it across an append must
+   produce the same ordered event and action IDs. A partial final line becomes
+   visible once completed.
+2. **Commit and recover a single-session run.** Run the stage graph with
+   explicitly supplied services. Local storage and trajectory recovery through
+   separate CLI processes are implemented for both sources. Extend this to goal
+   snapshots and presentations. Test with recorded outputs. Start from
+   revision 1, interrupt an update and verify that the old view and cursor are
+   intact. Retry and read revision 2 through `CommittedViewReader`. In a
+   separate test, two writers starting at revision 1 must yield one commit.
+3. **Generate and check the tree and text.** Use one model provider and separate
+   stages for the goal snapshot and reader-facing text. Reject cycles, dangling
+   references and mismatched presentation revisions. Bound repairs and model
+   usage. With G5-C, review action attribution, outcome evidence and whether the
+   titles and summaries convey what happened. Record warnings and repair attempts.
+4. **Ship the offline command and evaluate it.** Wire the services and HTML
+   exporter into a proposed `tracemetis analyze <session.jsonl> --out <directory>`
+   command. Generate the held-out session's page without manual edits. Have a
+   reader answer the milestone questions and follow the evidence links. Record
+   wrong or unsupported answers, elapsed time and model usage.
+
+The [trajectory regression tests](../tests/trajectory.test.ts) exercise both
+sources and compare grouping on the full [G5-C log](../examples/g5c/raw/session.jsonl)
+with the [128 prototype actions](../examples/g5c/actions.json).
+
+Once step 1 produces inspectable actions, work on steps 2 and 3 can overlap.
+Try automatic summaries early against the [display guidance](../DISPLAY_TEXT.md),
+especially for failed attempts and outcomes known only from an agent's report.
+Use recorded model responses in CI and a budgeted real-model run for acceptance.
+After the offline milestone, use the same input as an append-only replay to test
+stable goal IDs, reparenting and recovery before connecting a live file watcher.
+
 ## Foundation
 
 - [x] TypeScript/npm workspace package boundaries, discovered and checked from one
@@ -26,17 +71,21 @@ prototype are research history, not current implementation status.
 
 ## First offline vertical slice
 
-- [ ] One source adapter preserving raw evidence references.
+- [x] Claude Code and Codex source adapters preserving raw evidence references.
 - [ ] One model adapter with cancellation, usage and budget enforcement.
-- [ ] Action grouping, goal-tree stages and independent checks.
+- [x] Deterministic action grouping.
+- [x] In-memory intent extraction and action association for independent session checks.
+- [ ] Goal-tree stages and independent checks.
 - [ ] Automatic title, summary and detail generation.
-- [ ] Artifact storage, provenance and checkpoint recovery.
+- [x] Local artifact storage, action-stage provenance and trajectory checkpoint recovery.
+- [ ] Checkpoint recovery for downstream goal and presentation stages.
+- [ ] Debug inspection by run, session and revision, including an explicitly selected check's evidence.
 - [ ] One HTML exporter/viewer with evidence navigation.
 - [ ] End-to-end CLI on held-out logs, without manual content editing.
 
 ## Extensibility validation
 
-- [ ] Add a second source adapter without changing core interfaces unnecessarily.
+- [x] Add a second source adapter using the existing core interfaces.
 - [ ] Add a second model provider and an independently packaged plugin.
 - [ ] Multi-turn and child-agent fixtures with explicit causal links.
 - [ ] English/Chinese presentation policies and evaluations.
@@ -52,6 +101,8 @@ prototype are research history, not current implementation status.
 - [ ] Offline batch replay: duplicate, late, partial and interrupted inputs.
 - [ ] Runtime identity/reference checks and atomic view publication/readback.
 - [ ] Local reanalysis and checkpoint concurrency tests.
+- [ ] Test that appends during an update of one trajectory are processed together
+      in the next update, using the cursor and goal snapshot committed by the first.
 - [ ] Live source watching and revision-aware viewer updates.
 
 ## Multi-session analysis

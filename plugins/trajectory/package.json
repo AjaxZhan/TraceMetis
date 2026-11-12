@@ -1,0 +1,38 @@
+{
+  "name": "@tracemetis/trajectory",
+  "version": "0.1.0-dev.0",
+  "private": true,
+  "type": "module",
+  "description": "Claude Code and Codex JSONL source adapters and deterministic action grouping.",
+  "engines": {
+    "node": ">=24"
+  },
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src",
+    "!dist/.tsbuildinfo"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./claude-code": {
+      "types": "./dist/claude-code.d.ts",
+      "import": "./dist/claude-code.js"
+    },
+    "./codex": {
+      "types": "./dist/codex.d.ts",
+      "import": "./dist/codex.js"
+    },
+    "./actions": {
+      "types": "./dist/actions.d.ts",
+      "import": "./dist/actions.js"
+    }
+  },
+  "dependencies": {
+    "@tracemetis/core": "0.1.0-dev.0",
+    "@tracemetis/plugin-sdk": "0.1.0-dev.0"
+  }
+}

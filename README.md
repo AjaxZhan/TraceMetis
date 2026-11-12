@@ -11,13 +11,17 @@ This branch contains an **architecture scaffold**, not a working trace analyzer.
 
 - Implemented infrastructure: npm workspaces, strict TypeScript builds, a small
   explicit plugin registry, CLI help/version, and architecture checks.
+- Implemented trajectory processing: Claude Code and Codex JSONL source plugins,
+  deterministic action grouping, intent excerpts for independent checks, and
+  a persistent work directory with file-based checkpoints for automatic resume.
+  See the [usage example](plugins/README.md).
 - Defined contracts: source events, actions, goals, evidence, presentations,
   checkpoints, a typed stage graph with session- and collection-scoped stages,
   checks and repair, six extension points,
   plugin lifecycles, configuration-driven plugin loading, bounded revision updates,
   stable node identity rules, and full committed views for a future live viewer.
-- Not implemented: log adapters, model clients, stages, checks, the stage runner,
-  the plugin host, persistence, incremental processing, or visualization.
+- Remaining analysis work includes model clients, goal and presentation stages,
+  goal checks, the general stage runner, the plugin host and visualization.
 
 ## Development
 
@@ -30,6 +34,18 @@ npm start -- --help
 npm start -- --version
 npm run check
 ```
+
+Run the same command again after appending to the log. The JSON summary shows
+the committed revision, events read in this invocation and total events/actions.
+
+```sh
+npm start -- trajectory claude-code examples/g5c/raw/session.jsonl
+```
+
+Use `codex` for a rollout or exec JSONL file. The CLI creates `~/.tracemetis`
+by default. Set `TRACEMETIS_WORK_DIR` or pass `--work_dir <directory>` to
+choose another location. The CLI reports the path to the Markdown action list.
+See the [work directory layout](plugins/README.md#resume-a-trajectory).
 
 The executable is named `tracemetis`. npm packages are local, private development
 packages at this stage; nothing in this repository has been published by this work.
@@ -44,6 +60,8 @@ packages at this stage; nothing in this repository has been published by this wo
 | `packages/runtime`    | Explicit registration and composition boundaries           |
 | `packages/cli`        | The `tracemetis` executable                                |
 | `plugins/template`    | Independently packaged, compile-checked authoring template |
+| `plugins/trajectory`  | Claude Code and Codex sources and action grouping          |
+| `plugins/local-store` | Local file storage and revision-checked commits            |
 | `viewer`              | Boundary and requirements for a future viewer              |
 | `schemas`             | Plan for runtime validation of external data               |
 | `evals`               | Separate model-quality and reader-task evaluation plan     |
@@ -56,6 +74,7 @@ Dependency direction:
 contracts ← core ← plugin-sdk ← runtime ← cli
                ↖───────────────┘
 plugins → core + plugin-sdk
+cli → trajectory + local-store
 viewer  → contracts
 ```
 

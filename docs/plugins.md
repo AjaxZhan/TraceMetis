@@ -68,7 +68,7 @@ checks must validate current references after removals or action reassignment.
 
 1. Use `plugins/template` as the structural example, changing the package name,
    manifest ID, kind and service interface.
-2. Keep package exports limited to the public entry point. Import public contracts
+2. Export the public entry point of each plugin module. Import public contracts
    through `@tracemetis/core` and `@tracemetis/plugin-sdk`.
 3. Define a configuration type and `parseConfig(input: unknown)`. Invalid external
    configuration must fail before allocating resources.
@@ -93,7 +93,8 @@ never imported. The plugin names below are illustrative:
 {
   "schemaVersion": "0.1",
   "plugins": [
-    { "module": "@example/tracemetis-source-claude-code" },
+    { "module": "@tracemetis/trajectory/claude-code" },
+    { "module": "@tracemetis/trajectory/codex" },
     { "module": "@example/tracemetis-model-deepseek", "config": { "model": "deepseek-v4-flash" } },
     { "module": "./my-plugins/goal-tree.js", "bindings": { "model": "example.deepseek" } },
     { "module": "@example/tracemetis-stage-goal-tree", "enabled": false }

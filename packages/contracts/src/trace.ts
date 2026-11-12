@@ -55,6 +55,8 @@ export interface Action {
 }
 
 export interface TraceBatch {
+  /** First absolute working directory reported by the trajectory, when available. */
+  readonly sourceDirectory?: string;
   readonly events: readonly TraceEvent[];
   /** Opaque reader position, persisted only after a successful application commit. */
   readonly cursor?: string;

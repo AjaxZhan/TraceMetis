@@ -40,9 +40,20 @@ export interface ArtifactDigest {
   readonly contentHash: string;
 }
 
+/** Dependencies of a completed check, including checks that reported zero issues. */
+export interface CheckRecord {
+  readonly checkId: string;
+  readonly checkVersion: string;
+  readonly configurationHash: string;
+  /** The target is this attempt's output. These digests cover the check's declared reads. */
+  readonly inputs: readonly ArtifactDigest[];
+}
+
 export interface StageAttempt {
   readonly output: ArtifactRef;
   readonly issues: readonly ReportedIssue[];
+  /** Older attempts omit this field. Recheck them before reusing a verdict. */
+  readonly checks?: readonly CheckRecord[];
 }
 
 /**

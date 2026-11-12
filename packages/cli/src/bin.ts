@@ -6,7 +6,7 @@ const metadata = JSON.parse(readFileSync(new URL('../package.json', import.meta.
   version: string;
 };
 
-process.exitCode = runCli(process.argv.slice(2), metadata.version, {
+process.exitCode = await runCli(process.argv.slice(2), metadata.version, {
   stdout: (text) => {
     process.stdout.write(text);
   },

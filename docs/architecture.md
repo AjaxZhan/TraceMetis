@@ -1,7 +1,8 @@
 # Architecture
 
 Status: development scaffold. Contracts are draft API version 1 and wire-format
-version 0.1. Only registration and the CLI help/version entry point execute today.
+version 0.1. The CLI composes the trajectory sources and action grouping with
+the local file store in the CLI work directory. The trajectory command can resume after restart.
 
 ## Design
 
@@ -18,7 +19,7 @@ into the contracts and planned for implementation.
 | `@tracemetis/core`       | `contracts`                                                                |
 | `@tracemetis/plugin-sdk` | `core`                                                                     |
 | `@tracemetis/runtime`    | `core`, `plugin-sdk`                                                       |
-| `tracemetis` (CLI)       | `runtime`, Node APIs                                                       |
+| `tracemetis` (CLI)       | `runtime`, built-in `trajectory` and `local-store` packages, Node APIs     |
 | `plugins/*`              | `core`, `plugin-sdk`, Node APIs, explicitly declared external dependencies |
 | Future viewer            | `contracts` and frontend dependencies                                      |
 
@@ -110,6 +111,14 @@ runs. It may read
 artifacts the producing stage cannot see, such as raw events for a stage that only
 sees actions. That keeps a reviewer independent of the work it reviews. A check
 reports `ValidationIssue`s with a subject and a reference to the rule it enforces.
+
+The goal labeler consumes actions. A session check created with
+`createActionIntentCheck` receives the same actions plus excerpts of recorded
+reasoning associated with individual action events. It derives the excerpts in
+memory from the full session on each invocation. The check version includes the
+extraction rule version. Excerpts are local to the check callback. A check that
+requests repair should describe the observable problem and cite the action
+evidence so the labeler can revise its output using its own inputs.
 
 The planned runner receives `PipelineDependencies` explicitly and must enforce:
 
@@ -203,11 +212,40 @@ it receives cancellation but no run ID or budget. Each listed trace carries the
 
 ## Incremental processing
 
+Stages exchange typed values in memory. The trajectory command stores immutable
+event and action arrays as content-addressed files in the work directory by
+default. It writes the artifact bindings, grouping records and input cursor
+to a single `checkpoint.json` in a temporary directory beside the intended
+revision. After flushing the file, it atomically renames the directory to the
+revision number. Readers open the highest published revision. A competing
+rename to the same nonempty directory fails. Content hashes verify the stored
+bytes. The general analysis runner will include downstream artifacts. The CLI
+publishes named project artifacts from committed revisions. Programmatic callers
+may omit the store for an in-memory read. The planned debug export can show one
+check's action ID, matched event ID, reasoning source and selected text for a
+given run, session, revision and check version. Failed attempts can be inspected
+separately from the last successful checkpoint.
+
+On restart, restore the committed event prefix before reading from its cursor.
+The last old event may contain reasoning whose corresponding call is in the
+new batch. Rebuild the associations against the merged events and current
+action groups. Cached stage outputs and cached check verdicts have distinct
+dependencies. Reusing a verdict requires the same target content, check set,
+versions, configuration and declared input digests. New writers should record
+every completed check in `StageAttempt.checks`, including successful checks
+with zero issues. For older attempts with no check records, rerun the checks.
+
 Each `AnalysisPipeline.run()` call processes one bounded update of the same
 analysis, identified by `RunContext.runId`. `AnalysisRequest.baseRevision` names
-the checkpoint it builds on. A host can call the pipeline again as logs grow;
-the invocation does not wait for the agent to finish. Source readers capture a
-finite input boundary, emit batches with opaque cursors, and finish with
+the checkpoint it builds on. For successive updates of one trajectory, the host
+waits for the active update to commit before starting the next one. Log appends
+that arrive during analysis accumulate for the next read. That update resumes
+from the committed cursor and uses the matching goal snapshot to relate new
+actions to existing nodes. If an update fails, a retry starts from the last
+successful checkpoint. Independent trajectories can be analyzed in parallel.
+
+Source readers capture a finite input boundary, emit batches with opaque
+cursors, and finish with
 `TraceBatch.complete: true`. That flag means the read ended, not that the agent's
 task ended. Partial trailing records remain unread until a later invocation.
 

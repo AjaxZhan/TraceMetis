@@ -42,7 +42,7 @@ export const BOUNDARIES = [
   },
   {
     workspaces: 'packages/cli',
-    internal: ['@tracemetis/runtime'],
+    internal: ['@tracemetis/runtime', '@tracemetis/local-store', '@tracemetis/trajectory'],
     node: true,
     external: false,
     host: true,
