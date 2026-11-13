@@ -7,6 +7,7 @@ import type {
 } from '@tracemetis/runtime';
 
 export interface GoalRunProvenance {
+  readonly engine?: 'cli' | 'anyagent';
   readonly runDirectory: string;
   readonly inputHash: string;
   readonly labeler: string;
@@ -41,7 +42,9 @@ export function goalReport(
     '',
     `标注模型：${provenance.labeler}；核查模型：${provenance.reviewer}。${provenance.independence}`,
     '',
-    '本次从原始日志生成动作，不读取历史标注或参考答案。模型仅接收当前调用的输入，不能使用文件和命令工具。',
+    provenance.engine === 'anyagent'
+      ? '每批从独立的标注会话开始，修订沿用本批会话。每次语义核查使用新会话。'
+      : '本次从原始日志生成动作，不读取历史标注或参考答案。模型仅接收当前调用的输入，不能使用文件和命令工具。',
     '',
     `输入 SHA-256：${provenance.inputHash}；完整运行记录：${provenance.runDirectory}`,
     '',
@@ -128,7 +131,9 @@ export function goalReport(
     '',
     '## 证据与限制',
     '',
-    'Claude 模型名来自 modelUsage；Codex JSONL 不返回模型名，记录命令显式请求的模型。token 用量按客户端返回值记录，网关后端身份未做额外认证。模型推断和 Agent 自述不等同于独立验证了产物；source/eventId 可回到原始日志核对。',
+    provenance.engine === 'anyagent'
+      ? '模型身份和 token 用量取自 SDK 调用记录。Codex 报告线程所选模型，网关后的模型身份无法独立确认。每次调用的会话标识与用量见运行目录。'
+      : 'Claude 模型名来自 modelUsage；Codex JSONL 不返回模型名，记录命令显式请求的模型。token 用量按客户端返回值记录，网关后端身份未做额外认证。模型推断和 Agent 自述不等同于独立验证了产物；source/eventId 可回到原始日志核对。',
   );
   return lines.join('\n') + '\n';
 }

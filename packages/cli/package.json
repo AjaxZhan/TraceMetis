@@ -26,6 +26,7 @@
     "@tracemetis/runtime": "0.1.0-dev.0",
     "@tracemetis/local-store": "0.1.0-dev.0",
     "@tracemetis/trajectory": "0.1.0-dev.0",
-    "@tracemetis/model-cli": "0.1.0-dev.0"
+    "@tracemetis/model-cli": "0.1.0-dev.0",
+    "@tracemetis/model-anyagent": "0.1.0-dev.0"
   }
 }

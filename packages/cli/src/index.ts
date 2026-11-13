@@ -9,7 +9,8 @@ Usage: tracemetis [--help | --version]
        tracemetis trajectory <claude-code|codex> <file.jsonl> [--work_dir <directory>]
 
        tracemetis analyze-goals <claude-code|codex> <trace.jsonl> --out <session.goals.json>
-         --standards_dir <repo> --label_model <model> --review_model <model> [--rounds 3] [--mode incremental|full] [--material <path>]
+         --standards_dir <repo> --label_model <model> --review_model <model> [--engine cli|anyagent] [--rounds 3] [--mode incremental|full] [--material <path>]
+         [--services <file> --label_service <name> --review_service <name>]
        tracemetis goals <actions.jsonl> --candidate <snapshot.json> --out <session.goals.json>
 
 Read a trajectory and save its artifacts. Repeat the command to resume after an append.

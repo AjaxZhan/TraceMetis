@@ -64,6 +64,10 @@ export async function restoreBatch(
 }
 export type CallSummary = Omit<CliModelCall, 'rawOutput' | 'elapsedMs' | 'response'> & {
   elapsedMs: number | null;
+  engine?: 'anyagent';
+  sessionId?: string;
+  nativeSessionId?: string;
+  runId?: string;
   identitySource: string;
   response: Omit<CliModelCall['response'], 'content'>;
 };

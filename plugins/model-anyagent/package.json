@@ -1,0 +1,27 @@
+{
+  "name": "@tracemetis/model-anyagent",
+  "version": "0.1.0-dev.0",
+  "private": true,
+  "type": "module",
+  "description": "Text-only Agent SDK sessions for incremental goal analysis.",
+  "engines": {
+    "node": ">=24"
+  },
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src",
+    "!dist/.tsbuildinfo"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@tracemetis/core": "0.1.0-dev.0",
+    "@chao-peng/anyagent": "git+ssh://git@github.com/chao-peng/AnyAgent.git#21bab8f7854a7cd95d22789b36eecfe77492e374",
+    "@anthropic-ai/claude-agent-sdk": "0.3.319"
+  }
+}

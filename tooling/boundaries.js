@@ -47,6 +47,7 @@ export const BOUNDARIES = [
       '@tracemetis/local-store',
       '@tracemetis/trajectory',
       '@tracemetis/model-cli',
+      '@tracemetis/model-anyagent',
     ],
     node: true,
     external: false,

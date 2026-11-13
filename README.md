@@ -30,7 +30,11 @@ command. The general plugin host and viewer are still under development.
 
 ## Development
 
-Use Node.js 24+ and npm 11+.
+Use Node.js 24+ and npm 11+. The lockfile pins the private
+`chao-peng/AnyAgent` repository by commit. Configure GitHub SSH read access
+to that repository before running `npm ci`. CI uses a fine-grained
+`ANYAGENT_READ_TOKEN` secret with Contents read on AnyAgent. The CI job runs
+on pushes and same-repository pull requests with the private dependency.
 
 ```bash
 npm ci
@@ -76,6 +80,50 @@ does not report a resolved model. These identities are not attestations of a gat
 backend. Diagnostics are withheld to avoid exposing credentials.
 See the [official Codex non-interactive documentation](https://developers.openai.com/codex/noninteractive)
 for the JSONL invocation protocol.
+
+### AnyAgent SDK sessions
+
+Select `--engine anyagent` in incremental mode. Each batch starts a labeler
+session in an empty workspace. Revisions continue that session. Every reviewer
+call opens a fresh session. Claude uses the Claude Agent SDK. Codex requires
+the `codex` executable on PATH with App Server support for environment-free
+threads (tested with 0.167.2). Both use the selected backend's authentication.
+For Claude gateway authentication, export `ANTHROPIC_BASE_URL` and
+`ANTHROPIC_AUTH_TOKEN` in the calling environment. The text-only SDK profile
+disables user/project settings. The original CLI engine remains the default.
+
+Run the three-action fixture in a new output directory:
+
+```sh
+npm start -- analyze-goals claude-code examples/sdk-smoke/trace.jsonl \
+  --engine anyagent --standards_dir examples/sdk-smoke/standards \
+  --label_model claude-opus-5.5 --review_model gpt-6.1-sol \
+  --out /tmp/sdk-smoke/session.goals.json
+```
+
+Use `--services services.json` with `--label_service <name>` and/or
+`--review_service <name>` to select your own endpoints. Claude expects the
+Anthropic Messages protocol, and Codex expects the Responses protocol.
+The role's explicit model flag selects the model at that endpoint. Example
+service file for a gateway serving both protocols:
+
+```json
+{
+  "team": {
+    "type": "litellm",
+    "baseURL": "https://gateway.example.org",
+    "model": "team-default",
+    "apiKey": { "env": "TEAM_MODEL_KEY" }
+  }
+}
+```
+
+Set `TEAM_MODEL_KEY` in the invoking process. Each call writes its supplied
+request and effective prompt, normalized response, and SDK metadata to the batch
+directory. The metadata contains the requested and reported model, token counts,
+elapsed time, run and session identifiers, and the backend continuation ID when
+available. Failed runs have an SDK status record. The synthetic example adds
+a reviewer-only title vocabulary to exercise revision and independent re-review.
 
 Run fresh labeling and independent review from raw events (no previous snapshot
 or historical labels are loaded):

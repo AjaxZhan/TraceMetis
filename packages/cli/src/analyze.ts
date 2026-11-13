@@ -14,6 +14,7 @@ import {
   type SessionStageContext,
 } from '@tracemetis/runtime';
 import { claudeCodeSource, codexSource, groupActions } from '@tracemetis/trajectory';
+import { AnyAgentModelProvider, parseServices, type AgentClient } from '@tracemetis/model-anyagent';
 import { CliModelProvider } from '@tracemetis/model-cli';
 import { goalReport, incrementalReport } from './goal-report.js';
 import {
@@ -28,6 +29,7 @@ import type { CliOutput } from './index.js';
 
 export async function runGoalAnalysis(args: readonly string[], output: CliOutput): Promise<number> {
   let lock: string | undefined;
+  const agentProviders: AnyAgentModelProvider[] = [];
   try {
     const parsed = parseArgs({
       args: [...args],
@@ -43,6 +45,10 @@ export async function runGoalAnalysis(args: readonly string[], output: CliOutput
         label_model: { type: 'string' },
         reviewer: { type: 'string', default: 'codex' },
         review_model: { type: 'string' },
+        engine: { type: 'string', default: 'cli' },
+        services: { type: 'string' },
+        label_service: { type: 'string' },
+        review_service: { type: 'string' },
         rounds: { type: 'string', default: '3' },
       },
     });
@@ -57,6 +63,10 @@ export async function runGoalAnalysis(args: readonly string[], output: CliOutput
       !v.review_model ||
       !v.standards_dir ||
       (v.resume && (!v.run_dir || v.mode !== 'incremental')) ||
+      !['cli', 'anyagent'].includes(v.engine!) ||
+      (v.engine === 'anyagent' && v.mode !== 'incremental') ||
+      ((v.services || v.label_service || v.review_service) && v.engine !== 'anyagent') ||
+      ((v.label_service || v.review_service) && !v.services) ||
       !['full', 'incremental'].includes(v.mode!) ||
       (format !== 'claude-code' && format !== 'codex') ||
       !['claude', 'codex'].includes(v.labeler!) ||
@@ -66,10 +76,14 @@ export async function runGoalAnalysis(args: readonly string[], output: CliOutput
       rounds > 10
     ) {
       output.stderr(
-        'Usage: tracemetis analyze-goals <claude-code|codex> <trace.jsonl> --out <session.goals.json> --standards_dir <repo> --label_model <model> --review_model <model> [--labeler claude|codex] [--reviewer claude|codex] [--mode incremental|full] [--material <reference.md>] [--rounds 3] [--run_dir <directory>] [--resume]\n',
+        'Usage: tracemetis analyze-goals <claude-code|codex> <trace.jsonl> --out <session.goals.json> --standards_dir <repo> --label_model <model> --review_model <model> [--engine cli|anyagent] [--services <file> --label_service <name> --review_service <name>] [--labeler claude|codex] [--reviewer claude|codex] [--mode incremental|full] [--material <reference.md>] [--rounds 3] [--run_dir <directory>] [--resume]\n',
       );
       return 2;
     }
+    const services = v.services ? parseServices(await readFile(v.services, 'utf8')) : undefined;
+    for (const name of [v.label_service, v.review_service])
+      if (name && (!services || !Object.hasOwn(services, name)))
+        throw new Error('Unknown model service ' + name);
     const out = resolve(v.out);
     const standardsDir = resolve(v.standards_dir);
     const stamp = new Date().toISOString().replaceAll(':', '-');
@@ -145,8 +159,51 @@ export async function runGoalAnalysis(args: readonly string[], output: CliOutput
     let sequence = 0;
     let callDirectory = runDirectory;
     const prefixes = new WeakMap<object, string>();
-    const provider = (client: 'claude' | 'codex', role: 'labeler' | 'reviewer') =>
-      new CliModelProvider({
+    const provider = (client: AgentClient, role: 'labeler' | 'reviewer') => {
+      if (v.engine === 'anyagent') {
+        const service = role === 'labeler' ? v.label_service : v.review_service;
+        const agent = new AnyAgentModelProvider({
+          client,
+          role,
+          ...(services ? { services } : {}),
+          ...(service ? { service } : {}),
+          async onStart(request, prompt) {
+            const prefix = join(callDirectory, String(++sequence).padStart(2, '0') + '-' + role);
+            prefixes.set(request, prefix);
+            await writeFile(
+              prefix + '.request.json',
+              JSON.stringify({ ...request, sdkPrompt: prompt }, null, 2) + '\n',
+            );
+          },
+          async onResult(call, content, request) {
+            const prefix = prefixes.get(request)!;
+            await writeFile(prefix + '.agent.json', JSON.stringify(call, null, 2) + '\n');
+            if (call.status !== 'completed') return;
+            const { inputTokens, outputTokens, reportedModel } = call;
+            const model = reportedModel ?? request.model;
+            const response = { model, inputTokens, outputTokens, content };
+            const summary: CallSummary = {
+              ...call,
+              engine: 'anyagent',
+              reportedModel: model,
+              response: {
+                model,
+                ...(inputTokens !== undefined ? { inputTokens } : {}),
+                ...(outputTokens !== undefined ? { outputTokens } : {}),
+              },
+            };
+            calls.push(summary);
+            await writeFile(prefix + '.usage.json', JSON.stringify(summary, null, 2) + '\n');
+            await writeFile(prefix + '.response.json', JSON.stringify(response, null, 2) + '\n');
+            output.stderr(
+              `${role} ${model} ${call.sessionId} input=${inputTokens} output=${outputTokens}\n`,
+            );
+          },
+        });
+        agentProviders.push(agent);
+        return agent;
+      }
+      return new CliModelProvider({
         client,
         async onRawOutput(raw, request) {
           const prefix = join(callDirectory, `${String(++sequence).padStart(2, '0')}-${role}`);
@@ -165,7 +222,24 @@ export async function runGoalAnalysis(args: readonly string[], output: CliOutput
           );
         },
       });
+    };
     const manifest = {
+      ...(v.engine === 'anyagent'
+        ? {
+            engine: 'anyagent',
+            labelService: v.label_service ?? null,
+            reviewService: v.review_service ?? null,
+            serviceHash: createHash('sha256')
+              .update(
+                JSON.stringify(
+                  [v.label_service, v.review_service].map((k) =>
+                    k && services ? services[k] : null,
+                  ),
+                ),
+              )
+              .digest('hex'),
+          }
+        : {}),
       mode: v.mode,
       materials: Object.fromEntries(
         Object.entries(materials).map(([name, content]) => [
@@ -299,6 +373,7 @@ export async function runGoalAnalysis(args: readonly string[], output: CliOutput
             );
           },
         });
+        await Promise.all(agentProviders.map((provider) => provider.close()));
         if (batch.rounds.at(-1)!.ruleIssues.length || batch.semanticReview !== 'performed')
           throw new Error('Batch ' + (i + 1) + ' failed structural validation; see ' + directory);
         batches.push(batch);
@@ -387,6 +462,7 @@ export async function runGoalAnalysis(args: readonly string[], output: CliOutput
         labeler: v.label_model,
         reviewer: v.review_model,
         independence,
+        engine: v.engine === 'anyagent' ? 'anyagent' : 'cli',
       }) + (incremental ? incrementalReport(ranges, batches, runDirectory, dirname(out)) : ''),
     );
     // Matching canonical actions are published next to the snapshot, never synthetic legacy IDs.
@@ -411,6 +487,10 @@ export async function runGoalAnalysis(args: readonly string[], output: CliOutput
     output.stderr('TraceMetis: ' + (error instanceof Error ? error.message : String(error)) + '\n');
     return 1;
   } finally {
-    if (lock) await unlink(lock);
+    try {
+      await Promise.all(agentProviders.map((provider) => provider.close()));
+    } finally {
+      if (lock) await unlink(lock);
+    }
   }
 }
