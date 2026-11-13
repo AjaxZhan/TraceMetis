@@ -1,13 +1,32 @@
 {
   "files": [],
   "references": [
-    { "path": "packages/contracts" },
-    { "path": "packages/core" },
-    { "path": "packages/plugin-sdk" },
-    { "path": "packages/runtime" },
-    { "path": "packages/cli" },
-    { "path": "plugins/local-store" },
-    { "path": "plugins/template" },
-    { "path": "plugins/trajectory" }
+    {
+      "path": "packages/contracts"
+    },
+    {
+      "path": "packages/core"
+    },
+    {
+      "path": "packages/plugin-sdk"
+    },
+    {
+      "path": "packages/runtime"
+    },
+    {
+      "path": "packages/cli"
+    },
+    {
+      "path": "plugins/local-store"
+    },
+    {
+      "path": "plugins/template"
+    },
+    {
+      "path": "plugins/trajectory"
+    },
+    {
+      "path": "plugins/model-cli"
+    }
   ]
 }

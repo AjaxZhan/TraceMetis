@@ -72,10 +72,13 @@ stable goal IDs, reparenting and recovery before connecting a live file watcher.
 ## First offline vertical slice
 
 - [x] Claude Code and Codex source adapters preserving raw evidence references.
-- [ ] One model adapter with cancellation, usage and budget enforcement.
+- [x] Claude/Codex CLI model clients with isolated contexts, cancellation, reported
+      usage accounting, output checks and model-call budgets.
 - [x] Deterministic action grouping.
 - [x] In-memory intent extraction and action association for independent session checks.
-- [ ] Goal-tree stages and independent checks.
+- [x] Goal-tree model stage, intent-aware reviewer, structural checks and bounded repair.
+      The offline `analyze-goals` command runs fresh labeling, independent review and
+      revisions on each action batch, with full prefix snapshots, change provenance and per-round audit records.
 - [ ] Automatic title, summary and detail generation.
 - [x] Local artifact storage, action-stage provenance and trajectory checkpoint recovery.
 - [ ] Checkpoint recovery for downstream goal and presentation stages.

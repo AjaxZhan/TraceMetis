@@ -58,6 +58,8 @@ export interface Goal {
   readonly versions: readonly GoalVersion[];
   /** How the goal must be pursued. A goal with versions records them per version instead. */
   readonly requirements: readonly Claim[];
+  /** Observed loop limits and stopping thresholds. */
+  readonly parameters?: readonly Claim[];
   readonly incidents: readonly Incident[];
   /** Steps prescribed by reference material, such as a skill, that the agent did not perform. */
   readonly skippedSteps: readonly Claim[];

@@ -16,6 +16,9 @@
     },
     {
       "path": "../../plugins/trajectory"
+    },
+    {
+      "path": "../../plugins/model-cli"
     }
   ]
 }

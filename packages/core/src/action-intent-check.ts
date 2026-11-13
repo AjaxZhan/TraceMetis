@@ -41,7 +41,7 @@ function excerpt(text: string): Pick<ActionIntent, 'text' | 'selection'> | undef
   };
 }
 
-function reviewInputs(
+export function reviewInputs(
   events: readonly TraceEvent[],
   actions: readonly Action[],
   sessionId: string,

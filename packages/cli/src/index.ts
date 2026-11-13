@@ -8,6 +8,10 @@ const HELP = `TraceMetis — make sense of every agent run.
 Usage: tracemetis [--help | --version]
        tracemetis trajectory <claude-code|codex> <file.jsonl> [--work_dir <directory>]
 
+       tracemetis analyze-goals <claude-code|codex> <trace.jsonl> --out <session.goals.json>
+         --standards_dir <repo> --label_model <model> --review_model <model> [--rounds 3] [--mode incremental|full] [--material <path>]
+       tracemetis goals <actions.jsonl> --candidate <snapshot.json> --out <session.goals.json>
+
 Read a trajectory and save its artifacts. Repeat the command to resume after an append.
 The work directory defaults to ~/.tracemetis. Override with TRACEMETIS_WORK_DIR
 or --work_dir (takes precedence).
@@ -18,6 +22,14 @@ export function runCli(
   version: string,
   output: CliOutput,
 ): number | Promise<number> {
+  if (args[0] === 'analyze-goals') {
+    return import('./analyze.js').then(({ runGoalAnalysis }) =>
+      runGoalAnalysis(args.slice(1), output),
+    );
+  }
+  if (args[0] === 'goals') {
+    return import('./goals.js').then(({ runGoals }) => runGoals(args.slice(1), output));
+  }
   if (args[0] === 'trajectory') {
     return import('./trajectory.js').then(({ runTrajectory }) =>
       runTrajectory(args.slice(1), output),

@@ -7,7 +7,8 @@ inspectable goal structures, evidence-backed summaries, and readable views.
 
 ## Current status
 
-This branch contains an **architecture scaffold**, not a working trace analyzer.
+This branch supports trajectory processing and an offline model-backed goal-analysis
+command. The general plugin host and viewer are still under development.
 
 - Implemented infrastructure: npm workspaces, strict TypeScript builds, a small
   explicit plugin registry, CLI help/version, and architecture checks.
@@ -20,8 +21,12 @@ This branch contains an **architecture scaffold**, not a working trace analyzer.
   checks and repair, six extension points,
   plugin lifecycles, configuration-driven plugin loading, bounded revision updates,
   stable node identity rules, and full committed views for a future live viewer.
-- Remaining analysis work includes model clients, goal and presentation stages,
-  goal checks, the general stage runner, the plugin host and visualization.
+- Implemented goal analysis: model-provider-backed labeling and intent-aware semantic
+  review, wire validation, structural checks and a bounded repair loop. The offline
+  CLI validates candidate snapshots and runs fresh labeling/review through isolated
+  Claude and Codex model clients.
+- Remaining analysis work includes presentation stages,
+  the general stage runner, the plugin host and visualization.
 
 ## Development
 
@@ -49,6 +54,79 @@ See the [work directory layout](plugins/README.md#resume-a-trajectory).
 
 The executable is named `tracemetis`. npm packages are local, private development
 packages at this stage; nothing in this repository has been published by this work.
+
+## Goal generation and checks
+
+The core exports `createGoalStage`, `goalRuleCheck`, `createGoalReview`, and
+`analyzeGoals`. Supply a `ModelProvider`, model name, output token limit and
+standards text (the goal definition plus labeling requirements; add `CHECK.md`
+for the reviewer). The labeler sees actions, never reasoning or extracted intents.
+The reviewer receives intent excerpts through `createActionIntentCheck`.
+`analyzeGoals` records checks per round and stops on acceptance, a repair limit,
+or no reduction in errors. It enforces call and reported token budgets and
+requires provider usage accounting. Input usage is known after each call; a
+concrete provider must enforce any hard pre-request input limit. Returned rejected
+snapshots are inspectable and must not be committed as accepted results.
+
+`@tracemetis/model-cli` uses existing `claude` and `codex` CLI authentication.
+Every call starts a fresh process in an empty temporary directory, disables tools
+and integrations, and does not resume a conversation. Claude reports the model
+identity; Codex records the explicitly requested model because its JSONL protocol
+does not report a resolved model. These identities are not attestations of a gateway
+backend. Diagnostics are withheld to avoid exposing credentials.
+See the [official Codex non-interactive documentation](https://developers.openai.com/codex/noninteractive)
+for the JSONL invocation protocol.
+
+Run fresh labeling and independent review from raw events (no previous snapshot
+or historical labels are loaded):
+
+```sh
+npm start -- analyze-goals claude-code examples/g5c/raw/session.jsonl \
+  --out examples/g5c/session.goals.json --standards_dir . \
+  --labeler claude --label_model claude-opus-5.5 \
+  --reviewer codex --review_model gpt-6.1-sol --rounds 3 \
+  --material examples/g5c/materials/BRIEF.md \
+  --material examples/g5c/materials/research-refine-pipeline_SKILL.md
+```
+
+The default incremental mode follows the Python natural boundaries of 8–14
+actions (the last batch may be shorter). Each labeler receives the previous
+snapshot, progress, pending assignments, user messages, latest plan, ten prior
+actions, and new actions with their intent excerpts. Explicit `--material` paths
+should contain task references available at the outset. Each reviewer runs in a
+fresh request. The last review sees the entire observed action stream.
+`--rounds` counts the initial annotation and revisions **per batch**.
+`--mode full` selects the former whole-session flow with reviewer-only intents.
+
+A fresh run uses a new directory. To continue an interrupted incremental run, pass
+`--resume --run_dir <same-directory>` with the original input, materials, and model
+settings. Completed batches are verified and the incomplete attempt is archived
+before its batch is retried. The next attempt can use a higher `--rounds` limit. `batches.json` records the inclusive one-based
+ranges. Inside each `batch-NN/`, `snapshot.json` covers the entire prefix,
+`state.json` records progress and pending assignments, `diff.json` records
+computed changes, and `changes.json` gives the current action and reason for
+revisiting prior judgments. The run keeps each candidate, check, model request,
+raw response, and reported usage. Structural errors prevent handoff. Remaining
+semantic issues are recorded and passed to the next batch. The published check
+report and exit code describe the final candidate and the report lists historical
+batch verdicts. These artifacts use local node IDs and action numbers in the
+sidecars and canonical source references in the snapshot.
+
+The Claude client sets its native output-token environment limit. Codex CLI has
+no matching per-call flag: output usage is checked after completion. Reported
+usage is required for budgets; missing usage is an error. CLI-reported zero token
+counts are retained rather than estimated. No CI test makes a paid model call.
+
+To validate an existing new-format candidate without model calls:
+
+```sh
+npm start -- goals examples/g5c/session.actions.jsonl \
+  --candidate examples/g5c/session.goals.json --out /tmp/session.goals.json
+```
+
+`node tooling/g5c-goals.mjs` remains a historical migration utility, writing only
+to `examples/g5c/legacy-replay/`. Its synthetic event IDs are not interchangeable
+with raw-event IDs. It is not used by `analyze-goals`.
 
 ## Structure
 
