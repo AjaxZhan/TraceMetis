@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util';
 import { checkGoals, parseGoalSnapshot, type Action } from '@tracemetis/runtime';
 import type { CliOutput } from './index.js';
 
-/** Offline candidate validation. Model-backed generation is exposed through analyzeGoals. */
+/** Offline candidate validation. Model-backed generation uses incremental goal batches. */
 export async function runGoals(args: readonly string[], output: CliOutput): Promise<number> {
   try {
     const parsed = parseArgs({

@@ -11,13 +11,16 @@ Usage: tracemetis [--help | --version]
        tracemetis trajectory <claude-code|codex> <file.jsonl> [--work_dir <directory>]
 
        tracemetis analyze-goals <claude-code|codex> <trace.jsonl> --out <session.goals.json>
-         --standards_dir <repo> [--label_model <model>] [--review_model <model>] [--engine cli|anyagent] [--rounds 3] [--mode incremental|full] [--material <path>]
+         --standards_dir <repo> [--label_model <model>] [--review_model <model>] [--engine cli|anyagent] [--rounds 3] [--watch | --finish] [--material <path>]
+         [--labeler claude|codex|pi|cursor] [--reviewer claude|codex|pi|cursor] [--run_dir <directory>] [--resume]
          [--service <name>] [--services <file>] [--label_service <name>] [--review_service <name>]
        tracemetis goals <actions.jsonl> --candidate <snapshot.json> --out <session.goals.json>
        tracemetis export-html <session.goals.json> --actions <session.actions.jsonl> --out <session.html>
          [--events <events.jsonl>] [--presentation <presentation.json>] [--title <title>]
 
-Read a trajectory and save its artifacts. Repeat the command to resume after an append.
+Analyze trajectories in incremental batches. Use --finish when the run has ended,
+--watch for continuous reads, and --resume --run_dir <directory> to continue.
+The trajectory command extracts actions and resumes automatically after an append.
 The work directory defaults to ~/.tracemetis. Override with TRACEMETIS_WORK_DIR
 or --work_dir (takes precedence).
 `;

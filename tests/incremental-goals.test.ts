@@ -238,3 +238,47 @@ test('repair resumes a rejected final delta and verifies its checkpoint before c
     /does not match/,
   );
 });
+
+test('live batching retains short tails and the still-extensible final action', () => {
+  const input = Array.from({ length: 15 }, () => actions[0]!);
+  assert.deepEqual(goalBatches(input.slice(0, 7), 8, 14, false), []);
+  assert.deepEqual(goalBatches(input.slice(0, 14), 8, 14, false), []);
+  assert.deepEqual(goalBatches(input, 8, 14, false), [{ from: 1, to: 14 }]);
+});
+
+test('incremental labeling and review share a model-call budget and require valid usage', async () => {
+  const opts = {
+    from: 1,
+    last: false,
+    labeler: model([initial]),
+    reviewer: model([{ issues: [] }]),
+  };
+  await assert.rejects(
+    analyzeGoalBatch(
+      actions.slice(0, 2),
+      events.slice(0, 3),
+      {
+        ...context,
+        budget: { ...context.budget, maxModelCalls: 1 },
+      },
+      opts,
+    ),
+    /budget/,
+  );
+  for (const usage of [{}, { inputTokens: 1, outputTokens: 101 }]) {
+    await assert.rejects(
+      analyzeGoalBatch(actions.slice(0, 2), events.slice(0, 3), context, {
+        ...opts,
+        labeler: {
+          ...model([]),
+          provider: {
+            async generate() {
+              return { model: 'fixture', content: JSON.stringify(initial), ...usage };
+            },
+          },
+        },
+      }),
+      /usage|token|limit/i,
+    );
+  }
+});

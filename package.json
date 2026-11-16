@@ -33,6 +33,6 @@
     "typescript-eslint": "^8.0.0"
   },
   "allowScripts": {
-    "github:chao-peng/AnyAgent#21bab8f7854a7cd95d22789b36eecfe77492e374": true
+    "github:chao-peng/AnyAgent#ea005b5d63efb7ca4e92e57188d904fe70652217": true
   }
 }

@@ -1,17 +1,20 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
 import {
   AnyAgent,
   ClaudeAdapter,
   CodexAdapter,
+  CursorAdapter,
+  PiAdapter,
+  FileSessionStore,
   type AgentAdapter,
   type AgentSession,
   type LlmServiceConfig,
 } from '@chao-peng/anyagent';
 import type { ModelProvider, ModelRequest, ModelResponse, RunContext } from '@tracemetis/core';
 
-export type AgentClient = 'claude' | 'codex';
+export type AgentClient = 'claude' | 'codex' | 'pi' | 'cursor';
 export type Services = Record<string, LlmServiceConfig>;
 
 /** The SDK validates URLs, service names and compatible protocols before opening a session. */
@@ -47,7 +50,11 @@ export interface AgentCall {
   outputTokens?: number;
 }
 
-interface ProviderOptions {
+export interface ProviderOptions {
+  /** Root for durable agent state; defaults to ~/.tracemetis. */
+  stateDirectory?: string;
+  /** Continue a saved labeler with the same backend, model, service and instructions. */
+  resumeSessionId?: string;
   client: AgentClient;
   role: 'labeler' | 'reviewer';
   services?: Services;
@@ -58,7 +65,6 @@ interface ProviderOptions {
 }
 
 interface Session {
-  workspace: string;
   agent: AgentSession;
 }
 
@@ -67,28 +73,63 @@ export class AnyAgentModelProvider implements ModelProvider {
   private labeler?: Session;
   private busy = false;
 
-  constructor(private readonly options: ProviderOptions) {}
+  private resumeId: string | undefined;
+
+  constructor(private readonly options: ProviderOptions) {
+    if (options.resumeSessionId && options.role !== 'labeler')
+      throw new Error(
+        'Only labeler sessions can be resumed; reviews require an independent session',
+      );
+    this.resumeId = options.resumeSessionId;
+  }
 
   private async open(model: string, instructions: string): Promise<Session> {
     const { client, role, service, services, adapter } = this.options;
+    const root = resolve(
+      this.options.stateDirectory ?? join(homedir(), '.tracemetis'),
+      'agents',
+      client,
+    );
+    const native = join(root, 'native');
+    const workspaces = join(root, 'workspaces');
+    await mkdir(native, { recursive: true, mode: 0o700 });
+    await mkdir(workspaces, { recursive: true, mode: 0o700 });
+    const adapters = {
+      claude: () => new ClaudeAdapter({ env: { CLAUDE_CONFIG_DIR: native } }),
+      codex: () => new CodexAdapter({ env: { ...process.env, CODEX_HOME: native } }),
+      pi: () => new PiAdapter({ agentDir: native }),
+      cursor: () => new CursorAdapter({ stateRoot: native }),
+    };
     const runtime = new AnyAgent({
-      adapters: [adapter ?? (client === 'claude' ? new ClaudeAdapter() : new CodexAdapter())],
+      adapters: [adapter ?? adapters[client]()],
+      store: new FileSessionStore(join(root, 'sessions')),
       ...(services ? { services } : {}),
     });
-    const workspace = await mkdtemp(join(tmpdir(), 'tracemetis-agent-'));
+    const definition = { name: role, instructions, textOnly: true };
+    if (this.resumeId) {
+      const agent = await runtime.resumeSession(this.resumeId, definition);
+      if (
+        agent.snapshot.options.backend !== client ||
+        agent.snapshot.options.model !== model ||
+        agent.snapshot.options.llm !== service
+      ) {
+        await agent.close();
+        throw new Error('Resume requires the same backend, model and service');
+      }
+      this.resumeId = undefined;
+      return { agent };
+    }
+    const workspace = await mkdtemp(join(workspaces, role + '-'));
     try {
-      const agent = await runtime.createSession(
-        { name: role, instructions, textOnly: true },
-        {
-          backend: client,
-          model,
-          workspace,
-          policy: { mode: 'deny' },
-          requiredCapabilities: ['textOnly', 'resume', 'cancellation'],
-          ...(service ? { llm: service } : {}),
-        },
-      );
-      return { workspace, agent };
+      const agent = await runtime.createSession(definition, {
+        backend: client,
+        model,
+        workspace,
+        policy: { mode: 'deny' },
+        requiredCapabilities: ['textOnly', 'resume', 'cancellation'],
+        ...(service ? { llm: service } : {}),
+      });
+      return { agent };
     } catch (error) {
       await rm(workspace, { recursive: true, force: true });
       throw error;
@@ -96,11 +137,7 @@ export class AnyAgentModelProvider implements ModelProvider {
   }
 
   private async release(session: Session) {
-    try {
-      await session.agent.close();
-    } finally {
-      await rm(session.workspace, { recursive: true, force: true });
-    }
+    await session.agent.close();
   }
 
   async close(): Promise<void> {
@@ -135,7 +172,7 @@ export class AnyAgentModelProvider implements ModelProvider {
         this.labeler.agent.snapshot.options.model !== request.model)
     )
       throw new Error('Labeler model or instructions changed within a batch');
-    const continued = !!this.labeler;
+    const continued = !!this.labeler || !!this.resumeId;
     // JSON repairs already include the last assistant reply and its correction instruction.
     const lastAssistant = messages.at(-2);
     const previous = this.labeler?.agent.snapshot.messages.at(-1);

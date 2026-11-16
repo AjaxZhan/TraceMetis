@@ -45,8 +45,9 @@ Once step 1 produces inspectable actions, work on steps 2 and 3 can overlap.
 Try automatic summaries early against the [display guidance](../DISPLAY_TEXT.md),
 especially for failed attempts and outcomes known only from an agent's report.
 Use recorded model responses in CI and a budgeted real-model run for acceptance.
-After the offline milestone, use the same input as an append-only replay to test
-stable goal IDs, reparenting and recovery before connecting a live file watcher.
+The goal-analysis command uses the same incremental path for complete files and
+append-only logs. Recovery, stable goal IDs, late evidence and live watching have
+fixture coverage; real-model acceptance remains a separate evaluation.
 
 ## Foundation
 
@@ -77,11 +78,14 @@ stable goal IDs, reparenting and recovery before connecting a live file watcher.
 - [x] Deterministic action grouping.
 - [x] In-memory intent extraction and action association for independent session checks.
 - [x] Goal-tree model stage, intent-aware reviewer, structural checks and bounded repair.
-      The offline `analyze-goals` command runs fresh labeling, independent review and
-      revisions on each action batch, with full prefix snapshots, change provenance and per-round audit records.
+      The `analyze-goals` command runs incremental labeling, independent review and
+      revisions on each action batch, with full prefix snapshots, change provenance
+      and per-round audit records for both complete and growing logs.
+- [x] Goal-run checkpoint recovery, append verification, live watching and explicit completion.
+- [x] Claude, Codex, Pi and Cursor SDK session isolation under `~/.tracemetis`.
 - [ ] Automatic title, summary and detail generation.
 - [x] Local artifact storage, action-stage provenance and trajectory checkpoint recovery.
-- [ ] Checkpoint recovery for downstream goal and presentation stages.
+- [ ] Presentation-stage checkpoint recovery.
 - [ ] Debug inspection by run, session and revision, including an explicitly selected check's evidence.
 - [x] Offline HTML exporter plugin with evidence navigation, rule-based expansion,
       action attribution, optional presentation input and `export-html` CLI.

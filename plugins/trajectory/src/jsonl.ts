@@ -1,4 +1,5 @@
 import { open, type FileHandle } from 'node:fs/promises';
+import { createHash, type Hash } from 'node:crypto';
 import { basename, posix, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { TraceBatch, TraceEvent, TraceSource } from '@tracemetis/core';
@@ -79,12 +80,13 @@ function resume(
   cursor: string | undefined,
   input: string,
   size: number,
-): { offset: number; state: ReadState } {
+): { offset: number; state: ReadState; hash?: string } {
   if (cursor === undefined) return { offset: 0, state: {} };
   const c: unknown = JSON.parse(cursor);
   if (
     !object(c) ||
-    c.v !== 1 ||
+    c.v !== 2 ||
+    typeof c.hash !== 'string' ||
     c.input !== input ||
     typeof c.offset !== 'number' ||
     !Number.isSafeInteger(c.offset) ||
@@ -106,7 +108,20 @@ function resume(
     state.claudeTurns = Object.fromEntries(
       Object.entries(c.state.claudeTurns).map(([k, v]) => [k, String(v)]),
     );
-  return { offset: c.offset, state };
+  return { offset: c.offset, state, hash: c.hash };
+}
+
+async function prefixHash(file: FileHandle, end: number, signal: AbortSignal): Promise<Hash> {
+  const hash = createHash('sha256');
+  for (let offset = 0; offset < end;) {
+    signal.throwIfAborted();
+    const buffer = Buffer.allocUnsafe(Math.min(65536, end - offset));
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, offset);
+    if (!bytesRead) throw new Error('Trace file was truncated during the read');
+    hash.update(buffer.subarray(0, bytesRead));
+    offset += bytesRead;
+  }
+  return hash;
 }
 
 export function jsonlSource(format: string, decode: Decode): TraceSource {
@@ -124,11 +139,15 @@ export function jsonlSource(format: string, decode: Decode): TraceSource {
         if (!stat.isFile()) throw new Error('Expected a regular JSONL file');
         const end = Number(stat.size);
         const input = JSON.stringify([format, uri, String(stat.dev), String(stat.ino)]);
-        const { offset, state } = resume(cursor, input, end);
+        const { offset, state, hash: savedHash } = resume(cursor, input, end);
+        const hash = await prefixHash(file, offset, signal);
+        if (savedHash && hash.copy().digest('hex') !== savedHash)
+          throw new Error('Previously read trace bytes changed; expected an append-only input');
         let consumed = offset;
         const checkpoint = () =>
           JSON.stringify({
-            v: 1,
+            v: 2,
+            hash: hash.copy().digest('hex'),
             input,
             offset: consumed,
             state: {
@@ -143,6 +162,8 @@ export function jsonlSource(format: string, decode: Decode): TraceSource {
           events,
           complete,
           cursor: checkpoint(),
+          inputHash: hash.copy().digest('hex'),
+          pendingRecord: complete && consumed < end,
           ...(state.sourceDirectory ? { sourceDirectory: state.sourceDirectory } : {}),
         });
         const utf8 = new TextDecoder('utf-8', { fatal: true });
@@ -190,6 +211,8 @@ export function jsonlSource(format: string, decode: Decode): TraceSource {
             }
           }
           consumed = line.end;
+          hash.update(line.bytes);
+          if (line.terminated) hash.update('\n');
           if (events.length >= 128) {
             yield batch(false);
             events = [];

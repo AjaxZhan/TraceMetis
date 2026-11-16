@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const cli = fileURLToPath(new URL('../packages/cli/dist/bin.js', import.meta.url));
-const example = fileURLToPath(new URL('../examples/sdk-smoke/', import.meta.url));
 
 async function sandbox(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), 'tracemetis-config-'));
@@ -94,45 +92,35 @@ test('analyze-goals resolves saved endpoint models and role overrides, resumes a
   const { dir, file, config, run } = await sandbox(t);
   const runDir = join(dir, 'run');
   const out = join(dir, 'session.goals.json');
+  const trace = join(dir, 'trace.jsonl');
+  await writeFile(trace, '');
   const args = [
     'analyze-goals',
     'claude-code',
-    join(example, 'trace.jsonl'),
+    trace,
     '--standards_dir',
-    join(example, 'standards'),
+    process.cwd(),
     '--out',
     out,
     '--run_dir',
     runDir,
   ];
-  // Use a verified checkpoint for an offline CLI round trip. Resolution must match
-  // the manifest before the pipeline may read a completed batch.
-  await cp(join(example, 'run-final'), runDir, { recursive: true });
-  const path = join(runDir, 'manifest.json');
-  const manifest = JSON.parse(await readFile(path, 'utf8'));
   const endpoint = {
     baseURL: 'https://gateway.example',
-    model: manifest.labeler.model,
+    model: 'fixture-labeler',
     type: 'litellm',
   };
-  const bindingHash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
-  Object.assign(manifest, {
-    inputPath: join(example, 'trace.jsonl'),
-    labelService: 'test',
-    reviewService: 'test',
-    serviceHash: bindingHash([endpoint, endpoint]),
-  });
-  await writeFile(path, JSON.stringify(manifest));
   await mkdir(dirname(file));
   await writeFile(
     file,
     JSON.stringify({
       engine: 'anyagent',
       service: 'test',
-      review_model: manifest.reviewer.model,
+      review_model: 'fixture-reviewer',
       services: { test: { ...endpoint, apiKey: 'test-key-one' } },
     }),
   );
+  assert.equal((await run(args)).code, 0);
   const analyze = (...extra: string[]) => run([...args, '--resume', ...extra]);
   assert.equal((await analyze()).code, 0);
   assert.equal((await config('service.test.apiKey', 'test-key-two')).code, 0);
@@ -154,14 +142,7 @@ test('analyze-goals resolves saved endpoint models and role overrides, resumes a
   const external = { ...endpoint, apiKey: { env: 'TEST_SERVICE_KEY' } };
   await writeFile(serviceFile, JSON.stringify({ test: external }));
   assert.equal((await analyze('--services', serviceFile, '--service', 'test')).code, 0);
-  // Older manifests hashed the original --services JSON including the env reference.
-  await writeFile(
-    path,
-    JSON.stringify({ ...manifest, serviceHash: bindingHash([external, external]) }),
-  );
-  assert.equal((await analyze('--services', serviceFile, '--service', 'test')).code, 0);
-  assert.equal(
-    await readFile(out, 'utf8'),
-    await readFile(join(example, 'session.goals.json'), 'utf8'),
-  );
+  const status = JSON.parse(await readFile(out.slice(0, -5) + '.state.json', 'utf8'));
+  assert.equal(status.finished, false);
+  assert.equal(status.actions, 0);
 });

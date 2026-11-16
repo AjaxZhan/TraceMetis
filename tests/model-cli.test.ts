@@ -76,12 +76,13 @@ test('Claude client starts isolated without tools and passes input on stdin with
     `
 import {writeFile} from 'node:fs/promises';
 let prompt=''; for await (const chunk of process.stdin) prompt+=chunk;
-await writeFile(new URL('./captured.json', import.meta.url),JSON.stringify({prompt,args:process.argv.slice(2),cwd:process.cwd(),cap:process.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS}));
+await writeFile(new URL('./captured.json', import.meta.url),JSON.stringify({prompt,args:process.argv.slice(2),cwd:process.cwd(),native:process.env.CLAUDE_CONFIG_DIR,cap:process.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS}));
 process.stdout.write(${JSON.stringify(JSON.stringify(claude('中文')))});
 `,
   );
   let recorded = 0;
   const provider = new CliModelProvider({
+    stateDirectory: directory,
     client: 'claude',
     executable,
     onCall: async (call) => {
@@ -94,11 +95,14 @@ process.stdout.write(${JSON.stringify(JSON.stringify(claude('中文')))});
     prompt: string;
     args: string[];
     cwd: string;
+    native: string;
     cap: string;
   };
   assert.match(captured.prompt, /\$\(touch/);
   assert.equal(captured.args[captured.args.indexOf('--tools') + 1], '');
-  assert.ok(captured.args.includes('--no-session-persistence'));
+  assert.ok(!captured.args.includes('--no-session-persistence'));
+  assert.equal(captured.native, join(directory, 'agents', 'claude', 'native'));
+  assert.ok(captured.cwd.startsWith(join(directory, 'agents', 'claude', 'cli-workspaces')));
   assert.equal(captured.cap, '100');
   assert.notEqual(captured.cwd, process.cwd());
   await assert.rejects(readFile(join(captured.cwd, 'anything')), /ENOENT/);
@@ -111,16 +115,18 @@ test('CLI client times out and redacts failed-process diagnostics', async (t) =>
     new CliModelProvider({
       client: 'codex',
       executable: hanging.executable,
+      stateDirectory: hanging.directory,
       timeoutMs: 50,
     }).generate(request, context),
     /timeout/,
   );
   const failed = await fixture(t, 'process.stderr.write("secret-token"); process.exit(1);');
   await assert.rejects(
-    new CliModelProvider({ client: 'claude', executable: failed.executable }).generate(
-      request,
-      context,
-    ),
+    new CliModelProvider({
+      client: 'claude',
+      executable: failed.executable,
+      stateDirectory: failed.directory,
+    }).generate(request, context),
     (error) => {
       assert.ok(error instanceof Error);
       assert.ok(!error.message.includes('secret-token'));
@@ -146,6 +152,7 @@ test('CLI client honors abort and detects output limit violations', async (t) =>
     new CliModelProvider({
       client: 'claude',
       executable: big.executable,
+      stateDirectory: big.directory,
       maxResponseBytes: 10,
     }).generate(request, context),
     /too large/,
@@ -155,6 +162,7 @@ test('CLI client honors abort and detects output limit violations', async (t) =>
     new CliModelProvider({
       client: 'claude',
       executable: big.executable,
+      stateDirectory: big.directory,
       onRawOutput: async (raw) => {
         rawSaved = raw.includes('usage');
       },
@@ -162,4 +170,39 @@ test('CLI client honors abort and detects output limit violations', async (t) =>
     /output token budget/,
   );
   assert.equal(rawSaved, true);
+});
+
+test('CLI environment overrides apply only to concurrent children', async (t) => {
+  const before = { ...process.env };
+  await Promise.all(
+    (['claude', 'codex'] as const).map(async (client) => {
+      const f = await fixture(
+        t,
+        `
+import {writeFile} from 'node:fs/promises';
+for await (const chunk of process.stdin) {}
+await writeFile(new URL('./env.json', import.meta.url), JSON.stringify({native:process.env.${client === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME'},cwd:process.cwd(),args:process.argv.slice(2)}));
+process.stdout.write(${JSON.stringify(client === 'claude' ? JSON.stringify(claude()) : codex())});
+`,
+      );
+      const provider = new CliModelProvider({
+        client,
+        executable: f.executable,
+        stateDirectory: f.directory,
+      });
+      await provider.generate(request, context);
+      const captured = JSON.parse(await readFile(join(f.directory, 'env.json'), 'utf8')) as {
+        native: string;
+        cwd: string;
+        args: string[];
+      };
+      assert.equal(captured.native, join(f.directory, 'agents', client, 'native'));
+      assert.ok(captured.cwd.startsWith(join(f.directory, 'agents', client, 'cli-workspaces')));
+      assert.ok(!captured.args.includes('--ephemeral'));
+    }),
+  );
+  assert.ok(
+    JSON.stringify({ ...process.env }) === JSON.stringify(before),
+    'parent environment changed',
+  );
 });

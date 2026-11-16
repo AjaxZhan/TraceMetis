@@ -12,9 +12,6 @@ export {
   parseGoalSnapshot,
   checkGoals,
   goalRuleCheck,
-  createGoalStage,
-  createGoalReview,
-  analyzeGoals,
   type GoalModelOptions,
   type GoalAnalysisResult,
 } from './goal-analysis.js';

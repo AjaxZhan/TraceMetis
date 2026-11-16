@@ -55,6 +55,10 @@ export interface Action {
 }
 
 export interface TraceBatch {
+  /** Digest of the bytes covered by the cursor, when the source is a file. */
+  readonly inputHash?: string;
+  /** A trailing record is incomplete at this bounded read's input boundary. */
+  readonly pendingRecord?: boolean;
   /** First absolute working directory reported by the trajectory, when available. */
   readonly sourceDirectory?: string;
   readonly events: readonly TraceEvent[];

@@ -127,51 +127,91 @@ Named endpoints are available with `engine anyagent`.
 
 ## Goal generation and checks
 
-The core exports `createGoalStage`, `goalRuleCheck`, `createGoalReview`, and
-`analyzeGoals`. Supply a `ModelProvider`, model name, output token limit and
-standards text (the goal definition plus labeling requirements; add `CHECK.md`
-for the reviewer). The labeler sees actions, never reasoning or extracted intents.
-The reviewer receives intent excerpts through `createActionIntentCheck`.
-`analyzeGoals` records checks per round and stops on acceptance, a repair limit,
-or no reduction in errors. It enforces call and reported token budgets and
-requires provider usage accounting. Input usage is known after each call; a
-concrete provider must enforce any hard pre-request input limit. Returned rejected
-snapshots are inspectable and must not be committed as accepted results.
-
-`@tracemetis/model-cli` uses existing `claude` and `codex` CLI authentication.
-Every call starts a fresh process in an empty temporary directory, disables tools
-and integrations, and does not resume a conversation. Claude reports the model
-identity; Codex records the explicitly requested model because its JSONL protocol
-does not report a resolved model. These identities are not attestations of a gateway
-backend. Diagnostics are withheld to avoid exposing credentials.
-See the [official Codex non-interactive documentation](https://developers.openai.com/codex/noninteractive)
-for the JSONL invocation protocol.
-
-### AnyAgent SDK sessions
-
-Select `--engine anyagent` in incremental mode. Each batch starts a labeler
-session in an empty workspace. Revisions continue that session. Every reviewer
-call opens a fresh session. Claude uses the Claude Agent SDK. Codex requires
-the `codex` executable on PATH with App Server support for environment-free
-threads (tested with 0.167.2). Both use the selected backend's authentication.
-For Claude gateway authentication, export `ANTHROPIC_BASE_URL` and
-`ANTHROPIC_AUTH_TOKEN` in the calling environment. The text-only SDK profile
-disables user/project settings. The original CLI engine remains the default.
-
-Run the three-action fixture in a new output directory:
+`analyze-goals` uses one incremental pipeline for complete files and growing
+Claude Code/Codex logs. The core exports `goalBatches`, `analyzeGoalBatch` and
+`checkGoals`. Each batch produces a delta over the existing goal tree, then
+runs structural validation and independent semantic review. Stable goal IDs,
+progress, pending assignments and change reasons carry forward between batches.
 
 ```sh
+# Replay a completed file, publishing each batch and finalizing its short tail.
 npm start -- analyze-goals claude-code examples/sdk-smoke/trace.jsonl \
   --engine anyagent --standards_dir examples/sdk-smoke/standards \
   --label_model claude-opus-5.5 --review_model gpt-6.1-sol \
-  --out /tmp/sdk-smoke/session.goals.json
+  --run_dir /tmp/sdk-smoke/run --out /tmp/sdk-smoke/session.goals.json --finish
+
+# Watch a running agent; Ctrl-C saves progress without declaring completion.
+npm start -- analyze-goals codex /path/to/rollout.jsonl \
+  --standards_dir . --label_model claude-opus-5.5 --review_model gpt-6.1-sol \
+  --run_dir /tmp/live/run --out /tmp/live/session.goals.json --watch
+
+# Once the agent has actually finished, resume with the same configuration.
+npm start -- analyze-goals codex /path/to/rollout.jsonl \
+  --standards_dir . --label_model claude-opus-5.5 --review_model gpt-6.1-sol \
+  --run_dir /tmp/live/run --out /tmp/live/session.goals.json --resume --finish
 ```
 
-Use `--services services.json` with `--label_service <name>` and/or
-`--review_service <name>` to select your own endpoints. Claude expects the
-Anthropic Messages protocol, and Codex expects the Responses protocol.
-The role's explicit model flag selects the model at that endpoint. Example
-service file for a gateway serving both protocols:
+Without `--watch` or `--finish`, the command processes the currently available
+stable batches and returns. Temporary EOF never finalizes a tree. `--watch`
+polls every 1,000 ms (`--poll_ms` changes this interval); `--finish` explicitly
+marks the observed input as complete. Both file modes use the same natural
+boundaries of 8–14 actions. A growing log retains the unstable last action and
+short tail until a boundary or explicit finish. A finish-only update can resolve
+pending judgments without adding an action. A late tool result can update an
+already assigned action. Appending to a finished run reopens it.
+
+`--resume --run_dir <directory>` restores the source cursor, buffered events,
+goal tree and batch state. The reader verifies the previously consumed byte
+prefix; append is allowed, rewriting/truncating consumed input is rejected.
+Models, source path, standards and supplied `--material` files must match the
+run manifest. Completed batches are reused; an interrupted attempt is retried.
+A final semantic rejection can be repaired with a higher `--rounds` limit,
+which includes its earlier rounds. Each batch writes a full prefix snapshot,
+state, diff, change reasons, model calls and review rounds. The checkpoint
+selects the committed attempts. The published `.state.json` distinguishes
+`finished`, `accepted`, analyzed actions and buffered actions.
+
+See [incremental analysis and recovery](docs/incremental-analysis.md) for the
+artifact layout, EOF behavior and validation procedure.
+
+### Agent backends and persistent sessions
+
+`--engine anyagent` supports `--labeler` and `--reviewer` values `claude`, `codex`,
+`pi` and `cursor`. Each batch starts a labeler; revisions continue its session.
+Each review starts an independent session. The SDK profile disables tools,
+interactive requests and project context. Claude, Pi and Cursor SDKs are installed
+with the plugin. Codex needs `codex` on PATH with environment-free App Server
+threads (tested with 0.167.2).
+
+All analysis sessions use `~/.tracemetis/agents/<backend>/`:
+
+| Directory         | Purpose                                                                           |
+| ----------------- | --------------------------------------------------------------------------------- |
+| `native/`         | Claude `CLAUDE_CONFIG_DIR`, Codex `CODEX_HOME`, Pi `agentDir`, Cursor `stateRoot` |
+| `sessions/`       | AnyAgent snapshots and event journals, including Pi's complete session tree       |
+| `workspaces/`     | Persistent empty SDK workspaces needed for resume                                 |
+| `cli-workspaces/` | Workspaces for the CLI engine's individual calls                                  |
+
+Cursor adds the AnyAgent session ID below `native/`. Pi stores conversation
+history in `sessions/` instead of writing native Pi session files. Closing a
+provider preserves the state and workspace. A programmatic
+`AnyAgentModelProvider({ client, role: 'labeler', resumeSessionId })` can continue
+a saved session with the same model, service and instructions. The session ID
+is recorded in each call's `.agent.json`. `stateDirectory` overrides the
+`~/.tracemetis` root for embedding/tests. Reviewers always start independently.
+
+Environment overrides are passed only to the child process/SDK query; the host's
+`process.env` is unchanged. The isolated native roots also select authentication
+and configuration. Configure login in those roots or use environment credentials
+or a named service. TraceMetis does not copy the user's login files. For example,
+`CODEX_HOME="$HOME/.tracemetis/agents/codex/native" codex login` configures the
+isolated Codex root. Keep the roots and workspaces when resuming.
+
+`--services services.json` with `--label_service` / `--review_service` selects
+named endpoints; saved `tracemetis config` settings also apply. Claude uses
+Anthropic Messages, Codex uses Responses, and Pi supports Chat Completions and
+Anthropic Messages. Cursor does not support custom endpoints. An explicit
+model flag overrides the service's model. Example:
 
 ```json
 {
@@ -184,63 +224,25 @@ service file for a gateway serving both protocols:
 }
 ```
 
-Set `TEAM_MODEL_KEY` in the invoking process. Each call writes its supplied
-request and effective prompt, normalized response, and SDK metadata to the batch
-directory. The metadata contains the requested and reported model, token counts,
-elapsed time, run and session identifiers, and the backend continuation ID when
-available. Failed runs have an SDK status record. The synthetic example adds
-a reviewer-only title vocabulary to exercise revision and independent re-review.
+The default `--engine cli` supports Claude and Codex. Every call starts an
+independent process with tools/integrations disabled and persists native state
+under the same isolated roots. The CLI engine supplies the request context on
+each call. AnyAgent provides conversation continuation during labeler repairs.
 
-Run fresh labeling and independent review from raw events (no previous snapshot
-or historical labels are loaded):
+Reported usage is required. Claude requests an output-token limit; all four
+SDK backends and both CLI backends check output usage at completion. Input
+usage is accounted after each response. The batch budget covers both labeling
+and review. SDK metadata records run/session IDs and requested/reported model
+identity when available; these are not gateway attestations. Failed backend
+diagnostics are withheld. CI tests use local fixtures, without paid model calls.
 
-```sh
-npm start -- analyze-goals claude-code examples/g5c/raw/session.jsonl \
-  --out examples/g5c/session.goals.json --standards_dir . \
-  --labeler claude --label_model claude-opus-5.5 \
-  --reviewer codex --review_model gpt-6.1-sol --rounds 3 \
-  --material examples/g5c/materials/BRIEF.md \
-  --material examples/g5c/materials/research-refine-pipeline_SKILL.md
-```
-
-The default incremental mode follows the Python natural boundaries of 8–14
-actions (the last batch may be shorter). Each labeler receives the previous
-snapshot, progress, pending assignments, user messages, latest plan, ten prior
-actions, and new actions with their intent excerpts. Explicit `--material` paths
-should contain task references available at the outset. Each reviewer runs in a
-fresh request. The last review sees the entire observed action stream.
-`--rounds` counts the initial annotation and revisions **per batch**.
-`--mode full` selects the former whole-session flow with reviewer-only intents.
-
-A fresh run uses a new directory. To continue an interrupted incremental run, pass
-`--resume --run_dir <same-directory>` with the original input, materials, and model
-settings. Completed batches are verified and the incomplete attempt is archived
-before its batch is retried. The next attempt can use a higher `--rounds` limit. If the final batch has a completed but rejected verdict, increasing this limit resumes its reviewed delta and remaining issues in a new session. The limit then counts the earlier rounds too. Rejected attempts are archived and linked from the new attempt. `batches.json` records the inclusive one-based
-ranges. Inside each `batch-NN/`, `snapshot.json` covers the entire prefix,
-`state.json` records progress and pending assignments, `diff.json` records
-computed changes, and `changes.json` gives the current action and reason for
-revisiting prior judgments. The run keeps each candidate, check, model request,
-raw response, and reported usage. Structural errors prevent handoff. Remaining
-semantic issues are recorded and passed to the next batch. The published check
-report and exit code describe the final candidate and the report lists historical
-batch verdicts. These artifacts use local node IDs and action numbers in the
-sidecars and canonical source references in the snapshot.
-
-The Claude client sets its native output-token environment limit. Codex CLI has
-no matching per-call flag: output usage is checked after completion. Reported
-usage is required for budgets; missing usage is an error. CLI-reported zero token
-counts are retained rather than estimated. No CI test makes a paid model call.
-
-To validate an existing new-format candidate without model calls:
+Validate a candidate without making model calls:
 
 ```sh
 npm start -- goals examples/g5c/session.actions.jsonl \
   --candidate examples/g5c/session.goals.json --out /tmp/session.goals.json
+node tooling/audit-goal-run.mjs /tmp/sdk-smoke/session.goals.json
 ```
-
-`node tooling/g5c-goals.mjs` remains a historical migration utility, writing only
-to `examples/g5c/legacy-replay/`. Its synthetic event IDs are not interchangeable
-with raw-event IDs. It is not used by `analyze-goals`.
 
 ## Structure
 

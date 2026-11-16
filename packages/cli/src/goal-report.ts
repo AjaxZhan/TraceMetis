@@ -44,7 +44,7 @@ export function goalReport(
     '',
     provenance.engine === 'anyagent'
       ? '每批从独立的标注会话开始，修订沿用本批会话。每次语义核查使用新会话。'
-      : '本次从原始日志生成动作，不读取历史标注或参考答案。模型仅接收当前调用的输入，不能使用文件和命令工具。',
+      : '每批基于已提交的目标树和新增证据更新。模型仅接收当前调用的输入，不能使用文件和命令工具。',
     '',
     `输入 SHA-256：${provenance.inputHash}；完整运行记录：${provenance.runDirectory}`,
     '',
@@ -139,7 +139,7 @@ export function goalReport(
 }
 
 export function incrementalReport(
-  ranges: readonly { from: number; to: number }[],
+  ranges: readonly { from: number; to: number; directory?: string; last?: boolean }[],
   batches: GoalBatchResult[],
   runDirectory: string,
   outDirectory: string,
@@ -155,15 +155,17 @@ export function incrementalReport(
   ];
   const relativeRun = relative(outDirectory, runDirectory);
   for (const [i, b] of batches.entries()) {
-    const dir = relativeRun + '/batch-' + String(i + 1).padStart(2, '0');
+    const dir =
+      relativeRun + '/' + (ranges[i]!.directory ?? 'batch-' + String(i + 1).padStart(2, '0'));
     const reassign = b.diff.assignments.filter((a) => a.revised && a.before !== a.after);
     const issues = b.rounds.at(-1)!.issues;
     lines.push(
-      `| [${i + 1}](${dir}/snapshot.json) | ${ranges[i]!.from}–${ranges[i]!.to} | ${b.snapshot.goals.length} | ${b.diff.pending.length} | [${reassign.length}](${dir}/diff.json) | ${b.rounds.length} | ${issues.filter((v) => v.severity === 'error').length} / ${issues.filter((v) => v.severity === 'warning').length} |`,
+      `| [${i + 1}](${dir}/snapshot.json) | ${ranges[i]!.from > ranges[i]!.to ? (ranges[i]!.last ? '收尾' : '证据更新') : ranges[i]!.from + '–' + ranges[i]!.to} | ${b.snapshot.goals.length} | ${b.diff.pending.length} | [${reassign.length}](${dir}/diff.json) | ${b.rounds.length} | ${issues.filter((v) => v.severity === 'error').length} / ${issues.filter((v) => v.severity === 'warning').length} |`,
     );
   }
   for (const [i, b] of batches.entries()) {
-    const dir = relativeRun + '/batch-' + String(i + 1).padStart(2, '0');
+    const dir =
+      relativeRun + '/' + (ranges[i]!.directory ?? 'batch-' + String(i + 1).padStart(2, '0'));
     lines.push(
       '',
       '### 第 ' + (i + 1) + ' 批',

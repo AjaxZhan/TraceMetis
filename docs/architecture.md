@@ -258,6 +258,12 @@ an incremental algorithm. A `StageRecord` allows reuse when stage identity,
 configuration and inputs are unchanged. Locale must participate in the reuse key
 for presentation stages, since it is supplied through context.
 
+The CLI goal analyzer implements the incremental algorithm through `GoalRun` and
+`analyzeGoalBatch`: bounded source reads, ordered event observation, 8–14 action
+batches, late-evidence updates and explicit finalization. Its durable checkpoint
+selects immutable batch outputs and preserves pending state across appends.
+See [incremental analysis](incremental-analysis.md) for the run layout and lifecycle.
+
 Node identity and revision rules:
 
 - Goal and constraint IDs stay stable when their content, status or parent/scope

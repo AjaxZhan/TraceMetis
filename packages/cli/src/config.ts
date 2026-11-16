@@ -60,7 +60,8 @@ function validate(
       break;
     case 'labeler':
     case 'reviewer':
-      if (!['claude', 'codex'].includes(value)) throw new Error(`${key} must be claude or codex`);
+      if (!['claude', 'codex', 'pi', 'cursor'].includes(value))
+        throw new Error(`${key} must be claude, codex, pi or cursor`);
       break;
     case 'service':
     case 'label_service':

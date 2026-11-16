@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { mkdir, mkdtemp } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
 import type { ModelProvider, ModelRequest, ModelResponse, RunContext } from '@tracemetis/core';
 
 export interface CliModelCall {
@@ -14,6 +14,7 @@ export interface CliModelCall {
   readonly rawOutput: string;
 }
 export interface CliModelOptions {
+  readonly stateDirectory?: string;
   readonly client: 'claude' | 'codex';
   readonly executable?: string;
   readonly timeoutMs?: number;
@@ -104,7 +105,16 @@ export class CliModelProvider implements ModelProvider {
       request.maxOutputTokens < 1
     )
       throw new Error('Invalid model request');
-    const directory = await mkdtemp(join(tmpdir(), 'tracemetis-model-'));
+    const root = resolve(
+      this.options.stateDirectory ?? join(homedir(), '.tracemetis'),
+      'agents',
+      this.options.client,
+    );
+    const native = join(root, 'native');
+    const workspaces = join(root, 'cli-workspaces');
+    await mkdir(native, { recursive: true, mode: 0o700 });
+    await mkdir(workspaces, { recursive: true, mode: 0o700 });
+    const directory = await mkdtemp(join(workspaces, 'call-'));
     const started = Date.now();
     const { client } = this.options;
     const system = request.messages
@@ -129,7 +139,6 @@ export class CliModelProvider implements ModelProvider {
             '--mcp-config',
             '{"mcpServers":{}}',
             '--disable-slash-commands',
-            '--no-session-persistence',
             '--setting-sources',
             'user',
             '--system-prompt',
@@ -138,7 +147,6 @@ export class CliModelProvider implements ModelProvider {
         : [
             'exec',
             '--ignore-user-config',
-            '--ephemeral',
             '--skip-git-repo-check',
             '--sandbox',
             'read-only',
@@ -156,66 +164,70 @@ export class CliModelProvider implements ModelProvider {
             '-',
           ];
     const prompt = client === 'claude' ? user : `${system}\n\n${user}`;
-    try {
-      const raw = await new Promise<string>((resolve, reject) => {
-        const child = spawn(this.options.executable ?? client, args, {
-          cwd: directory,
-          stdio: ['pipe', 'pipe', 'pipe'],
-          signal: context.signal,
-          env: { ...process.env, CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(request.maxOutputTokens) },
-        });
-        let stdout = '';
-        let bytes = 0;
-        let failure: Error | undefined;
-        const fail = (error: Error) => {
-          failure = error;
-          child.kill('SIGKILL');
-        };
-        const timer = setTimeout(
-          () => fail(new Error('Model CLI timeout')),
-          this.options.timeoutMs ?? 1_200_000,
-        );
-        child.stdout.setEncoding('utf8');
-        child.stdout.on('data', (chunk: string) => {
-          bytes += Buffer.byteLength(chunk);
-          if (bytes > (this.options.maxResponseBytes ?? 16_000_000))
-            fail(new Error('Model CLI response too large'));
-          else stdout += chunk;
-        });
-        // Never surface stderr: provider diagnostics can contain authentication material.
-        child.stderr.resume();
-        child.on('error', (error) => {
-          clearTimeout(timer);
-          reject(context.signal.aborted ? context.signal.reason : error);
-        });
-        child.on('close', (code) => {
-          clearTimeout(timer);
-          if (failure) reject(failure);
-          else if (code !== 0)
-            reject(new Error(`Model CLI exited ${String(code)} (${client}); diagnostics withheld`));
-          else resolve(stdout);
-        });
-        child.stdin.on('error', (error) => fail(error));
-        child.stdin.end(prompt);
-      });
-      await this.options.onRawOutput?.(raw, request);
-      const response = decodeCliResponse(client, raw, request.model);
-      await this.options.onCall?.(
-        {
-          client,
-          requestedModel: request.model,
-          reportedModel: response.model,
-          response,
-          elapsedMs: Date.now() - started,
-          rawOutput: raw,
+    const raw = await new Promise<string>((resolve, reject) => {
+      const child = spawn(this.options.executable ?? client, args, {
+        cwd: directory,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        signal: context.signal,
+        env: {
+          ...process.env,
+          ...(client === 'claude'
+            ? {
+                CLAUDE_CONFIG_DIR: native,
+                CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(request.maxOutputTokens),
+              }
+            : { CODEX_HOME: native }),
         },
-        request,
+      });
+      let stdout = '';
+      let bytes = 0;
+      let failure: Error | undefined;
+      const fail = (error: Error) => {
+        failure = error;
+        child.kill('SIGKILL');
+      };
+      const timer = setTimeout(
+        () => fail(new Error('Model CLI timeout')),
+        this.options.timeoutMs ?? 1_200_000,
       );
-      if (response.outputTokens! > request.maxOutputTokens)
-        throw new Error('Model CLI exceeded requested output token budget');
-      return response;
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk: string) => {
+        bytes += Buffer.byteLength(chunk);
+        if (bytes > (this.options.maxResponseBytes ?? 16_000_000))
+          fail(new Error('Model CLI response too large'));
+        else stdout += chunk;
+      });
+      // Never surface stderr: provider diagnostics can contain authentication material.
+      child.stderr.resume();
+      child.on('error', (error) => {
+        clearTimeout(timer);
+        reject(context.signal.aborted ? context.signal.reason : error);
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        if (failure) reject(failure);
+        else if (code !== 0)
+          reject(new Error(`Model CLI exited ${String(code)} (${client}); diagnostics withheld`));
+        else resolve(stdout);
+      });
+      child.stdin.on('error', (error) => fail(error));
+      child.stdin.end(prompt);
+    });
+    await this.options.onRawOutput?.(raw, request);
+    const response = decodeCliResponse(client, raw, request.model);
+    await this.options.onCall?.(
+      {
+        client,
+        requestedModel: request.model,
+        reportedModel: response.model,
+        response,
+        elapsedMs: Date.now() - started,
+        rawOutput: raw,
+      },
+      request,
+    );
+    if (response.outputTokens! > request.maxOutputTokens)
+      throw new Error('Model CLI exceeded requested output token budget');
+    return response;
   }
 }
