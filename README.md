@@ -8,7 +8,8 @@ inspectable goal structures, evidence-backed summaries, and readable views.
 ## Current status
 
 This branch supports trajectory processing and an offline model-backed goal-analysis
-command. The general plugin host and viewer are still under development.
+command and an offline HTML exporter. The general plugin host and live viewer are
+still under development.
 
 - Implemented infrastructure: npm workspaces, strict TypeScript builds, a small
   explicit plugin registry, CLI help/version, and architecture checks.
@@ -25,8 +26,10 @@ command. The general plugin host and viewer are still under development.
   review, wire validation, structural checks and a bounded repair loop. The offline
   CLI validates candidate snapshots and runs fresh labeling/review through isolated
   Claude and Codex model clients.
+- Implemented HTML export: an `exporter` plugin with a goal diagram, action timeline,
+  attribution details and evidence navigation in a standalone offline page.
 - Remaining analysis work includes presentation stages,
-  the general stage runner, the plugin host and visualization.
+  the general stage runner, the plugin host and live visualization.
 
 ## Development
 
@@ -58,6 +61,27 @@ See the [work directory layout](plugins/README.md#resume-a-trajectory).
 
 The executable is named `tracemetis`. npm packages are local, private development
 packages at this stage; nothing in this repository has been published by this work.
+
+## Export a goal tree as an offline page
+
+```sh
+npm start -- export-html examples/g5c/anyagent/session.goals.json \
+  --actions examples/g5c/anyagent/session.actions.jsonl \
+  --out examples/g5c/anyagent/session.html --title "G5-C · AnyAgent"
+```
+
+Open the resulting HTML directly in a browser. It includes the goal diagram,
+constraints, action timeline, searchable assignments and evidence locations.
+`--events <events.jsonl>` embeds normalized raw events for action inspection;
+without it the page shows action descriptions and recorded source locations.
+`--presentation <presentation.json>` supplies reader-facing titles and typed detail
+sections. Otherwise the existing goal titles and outcomes are used unchanged.
+Export is deterministic and makes no model calls.
+
+The command creates and registers `@tracemetis/html-export` through the plugin SDK's
+`exporter` capability. The plugin writes through an injected `ArtifactStore`; the CLI
+publishes the resulting artifact to `--out`. See the [plugin guide](plugins/html-export/README.md)
+for the rendering rules and programmatic integration.
 
 ## User configuration
 

@@ -83,7 +83,8 @@ stable goal IDs, reparenting and recovery before connecting a live file watcher.
 - [x] Local artifact storage, action-stage provenance and trajectory checkpoint recovery.
 - [ ] Checkpoint recovery for downstream goal and presentation stages.
 - [ ] Debug inspection by run, session and revision, including an explicitly selected check's evidence.
-- [ ] One HTML exporter/viewer with evidence navigation.
+- [x] Offline HTML exporter plugin with evidence navigation, rule-based expansion,
+      action attribution, optional presentation input and `export-html` CLI.
 - [ ] End-to-end CLI on held-out logs, without manual content editing.
 
 ## Extensibility validation

@@ -29,7 +29,8 @@ compatibility policy, install all packed dependency packages in a clean director
 and test the CLI there. Releases should pin the workspace dependency versions and
 publish dependencies before the CLI. Publishing remains a deliberate release step.
 
-The future viewer may be bundled into an HTML exporter. Its source and frontend
-build tooling should not become dependencies of the data contracts or core.
+The `@tracemetis/html-export` package bundles the offline viewer and its `assets/`
+styles. It has no browser runtime dependencies. Its implementation stays outside
+the data contracts and core.
 
 Reference: [npm package files and executable entries](https://docs.npmjs.com/cli/v11/configuring-npm/package-json/).

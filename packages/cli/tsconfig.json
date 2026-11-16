@@ -22,6 +22,9 @@
     },
     {
       "path": "../../plugins/model-anyagent"
+    },
+    {
+      "path": "../../plugins/html-export"
     }
   ]
 }

@@ -14,6 +14,8 @@ Usage: tracemetis [--help | --version]
          --standards_dir <repo> [--label_model <model>] [--review_model <model>] [--engine cli|anyagent] [--rounds 3] [--mode incremental|full] [--material <path>]
          [--service <name>] [--services <file>] [--label_service <name>] [--review_service <name>]
        tracemetis goals <actions.jsonl> --candidate <snapshot.json> --out <session.goals.json>
+       tracemetis export-html <session.goals.json> --actions <session.actions.jsonl> --out <session.html>
+         [--events <events.jsonl>] [--presentation <presentation.json>] [--title <title>]
 
 Read a trajectory and save its artifacts. Repeat the command to resume after an append.
 The work directory defaults to ~/.tracemetis. Override with TRACEMETIS_WORK_DIR
@@ -25,6 +27,11 @@ export function runCli(
   version: string,
   output: CliOutput,
 ): number | Promise<number> {
+  if (args[0] === 'export-html') {
+    return import('./export-html.js').then(({ runExportHtml }) =>
+      runExportHtml(args.slice(1), output),
+    );
+  }
   if (args[0] === 'config') {
     return import('./config.js').then(({ runConfig }) => runConfig(args.slice(1), output));
   }

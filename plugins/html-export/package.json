@@ -1,0 +1,27 @@
+{
+  "name": "@tracemetis/html-export",
+  "version": "0.1.0-dev.0",
+  "private": true,
+  "type": "module",
+  "description": "Deterministic offline goal-tree HTML exporter.",
+  "engines": {
+    "node": ">=24"
+  },
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src",
+    "assets",
+    "!dist/.tsbuildinfo"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@tracemetis/core": "0.1.0-dev.0",
+    "@tracemetis/plugin-sdk": "0.1.0-dev.0"
+  }
+}

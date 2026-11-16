@@ -131,3 +131,10 @@ To repeat the Codex test with a local single-session rollout that includes
 readable reasoning and a later action, set `TRACEMETIS_TEST_CODEX_ROLLOUT` to
 its path. The test appends to a temporary copy and compares full actions and
 check-only intent associations with a one-shot read.
+
+## Export an offline goal tree
+
+`@tracemetis/html-export` is an `exporter` plugin with an explicit `store` dependency.
+The `export-html` CLI registers it and publishes its HTML artifact. It renders
+validated `SessionView` inputs without reading source paths or invoking a model.
+See its [configuration, rules and SDK example](html-export/README.md).
