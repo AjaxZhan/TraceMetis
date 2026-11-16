@@ -59,6 +59,48 @@ See the [work directory layout](plugins/README.md#resume-a-trajectory).
 The executable is named `tracemetis`. npm packages are local, private development
 packages at this stage; nothing in this repository has been published by this work.
 
+## User configuration
+
+`tracemetis config` saves user defaults in `~/.tracemetis/config.json`. Use
+`config <key> <value>` to set a value and `config <key>` to read it. The
+`set`, `get`, `unset`, and `list` subcommands and the Git-style `--get`,
+`--unset`, and `--list` forms are also available. The optional leading
+`--global` selects the same user file. Source checkouts can run these commands
+with `npm start -- config ...`.
+
+```sh
+tracemetis config engine anyagent
+tracemetis config service team
+tracemetis config service.team.type litellm
+tracemetis config service.team.baseURL https://gateway.example.org
+tracemetis config service.team.model team-default
+tracemetis config service.team.apiKeyEnv TEAM_MODEL_KEY
+tracemetis config --list
+```
+
+Set `TEAM_MODEL_KEY` in the environment before analysis. To store the key itself
+in the JSON file, run `tracemetis config set --stdin service.team.apiKey` with
+the value on standard input. For example, in Bash:
+
+```bash
+read -rs -p 'Gateway API key: ' team_key
+printf '%s' "$team_key" | tracemetis config set --stdin service.team.apiKey
+unset team_key
+```
+
+A literal key and an environment reference replace one another. Listing masks
+literal keys. An explicit `config get service.team.apiKey` prints the value.
+Writes request owner-only file permissions on POSIX.
+
+`analyze-goals` applies the saved settings automatically. For each role, the
+service selection order is its CLI flag, `--service`, its saved
+`label_service` or `review_service`, then the saved shared `service`.
+`--services <file>` supplies the endpoint definitions for that invocation.
+The role's CLI model takes precedence over its saved `label_model` or
+`review_model`, followed by the selected endpoint's `model`. Configure the
+backend through `labeler` and `reviewer` (defaults: Claude and Codex).
+Named endpoints are available with `engine anyagent`.
+
 ## Goal generation and checks
 
 The core exports `createGoalStage`, `goalRuleCheck`, `createGoalReview`, and
@@ -149,7 +191,7 @@ fresh request. The last review sees the entire observed action stream.
 A fresh run uses a new directory. To continue an interrupted incremental run, pass
 `--resume --run_dir <same-directory>` with the original input, materials, and model
 settings. Completed batches are verified and the incomplete attempt is archived
-before its batch is retried. The next attempt can use a higher `--rounds` limit. `batches.json` records the inclusive one-based
+before its batch is retried. The next attempt can use a higher `--rounds` limit. If the final batch has a completed but rejected verdict, increasing this limit resumes its reviewed delta and remaining issues in a new session. The limit then counts the earlier rounds too. Rejected attempts are archived and linked from the new attempt. `batches.json` records the inclusive one-based
 ranges. Inside each `batch-NN/`, `snapshot.json` covers the entire prefix,
 `state.json` records progress and pending assignments, `diff.json` records
 computed changes, and `changes.json` gives the current action and reason for

@@ -6,11 +6,13 @@ export interface CliOutput {
 const HELP = `TraceMetis — make sense of every agent run.
 
 Usage: tracemetis [--help | --version]
+       tracemetis config [--global] <key> [<value>]
+       tracemetis config --help
        tracemetis trajectory <claude-code|codex> <file.jsonl> [--work_dir <directory>]
 
        tracemetis analyze-goals <claude-code|codex> <trace.jsonl> --out <session.goals.json>
-         --standards_dir <repo> --label_model <model> --review_model <model> [--engine cli|anyagent] [--rounds 3] [--mode incremental|full] [--material <path>]
-         [--services <file> --label_service <name> --review_service <name>]
+         --standards_dir <repo> [--label_model <model>] [--review_model <model>] [--engine cli|anyagent] [--rounds 3] [--mode incremental|full] [--material <path>]
+         [--service <name>] [--services <file>] [--label_service <name>] [--review_service <name>]
        tracemetis goals <actions.jsonl> --candidate <snapshot.json> --out <session.goals.json>
 
 Read a trajectory and save its artifacts. Repeat the command to resume after an append.
@@ -23,6 +25,9 @@ export function runCli(
   version: string,
   output: CliOutput,
 ): number | Promise<number> {
+  if (args[0] === 'config') {
+    return import('./config.js').then(({ runConfig }) => runConfig(args.slice(1), output));
+  }
   if (args[0] === 'analyze-goals') {
     return import('./analyze.js').then(({ runGoalAnalysis }) =>
       runGoalAnalysis(args.slice(1), output),

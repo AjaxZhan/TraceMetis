@@ -23,8 +23,13 @@ export function parseServices(json: string): Services {
     if (!service || typeof service.apiKey !== 'object' || !service.apiKey?.env)
       throw new Error('Use an environment variable reference in apiKey.env');
   }
-  new AnyAgent({ adapters: [], services });
+  validateServices(services);
   return services;
+}
+
+/** Apply the SDK's complete endpoint schema to a selected service. */
+export function validateServices(services: Services): void {
+  new AnyAgent({ adapters: [], services });
 }
 
 export interface AgentCall {

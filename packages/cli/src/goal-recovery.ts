@@ -1,5 +1,5 @@
 import { readFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import {
   checkGoals,
   parseGoalSnapshot,
@@ -114,4 +114,49 @@ export async function recoveredCalls(
     }
   }
   return calls;
+}
+
+/** Archived rejected attempts and their successors share one logical batch in the report. */
+export async function batchWithRepairHistory(
+  directory: string,
+  runDirectory: string,
+  batch: GoalBatchResult,
+  prefix: readonly Action[],
+  context: SessionStageContext,
+  from: number,
+): Promise<GoalBatchResult> {
+  const history = [...batch.rounds];
+  let current = directory;
+  for (;;) {
+    let meta: { repairSource?: string; roundOffset?: number };
+    try {
+      meta = await savedJson(join(current, 'attempt.json'));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') break;
+      throw error;
+    }
+    if (!meta.repairSource) break;
+    const source = meta.repairSource;
+    if (
+      !source.startsWith(basename(directory) + '.rejected-') ||
+      basename(source) !== source ||
+      source.includes('\\')
+    )
+      throw new Error('Invalid final batch repair source');
+    const archived = join(runDirectory, source);
+    const saved = await restoreBatch(archived, prefix, context, from);
+    if (
+      !saved ||
+      saved.accepted ||
+      !Number.isSafeInteger(meta.roundOffset) ||
+      meta.roundOffset! < saved.rounds.length
+    )
+      throw new Error('Invalid archived final batch');
+    const prior = await savedJson<{ roundOffset?: number }>(join(archived, 'attempt.json'));
+    if ((prior.roundOffset ?? 0) + saved.rounds.length !== meta.roundOffset)
+      throw new Error('Inconsistent final batch repair round offset');
+    history.unshift(...saved.rounds);
+    current = archived;
+  }
+  return { ...batch, rounds: history.map((record, round) => ({ ...record, round })) };
 }

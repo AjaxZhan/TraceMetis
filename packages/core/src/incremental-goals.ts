@@ -6,6 +6,7 @@ import {
   checkGoals,
   compactCodec,
   generateJson,
+  parseModelDocument,
   parseGoalSnapshot,
   shapeCheck,
   type GoalAnalysisResult,
@@ -227,6 +228,8 @@ export async function analyzeGoalBatch(
     from: number;
     last: boolean;
     previous?: Checkpoint;
+    /** A rejected final attempt from this run, validated against the same prefix before repair. */
+    repair?: { content: string; result: GoalBatchResult };
     labeler: GoalModelOptions;
     reviewer: GoalModelOptions;
     materials?: Readonly<Record<string, string>>;
@@ -296,20 +299,24 @@ export async function analyzeGoalBatch(
   };
   function materialize(value: unknown) {
     const patch = object(value);
-    for (const k of Object.keys(patch))
-      if (
-        ![
-          'goals',
-          'constraints',
-          'remove',
-          'assignments',
-          'changes',
-          'progress',
-          'relations',
-          'uncertainties',
-        ].includes(k)
-      )
-        throw new Error('Unknown delta field ' + k);
+    const fields = [
+      'goals',
+      'constraints',
+      'remove',
+      'assignments',
+      'changes',
+      'progress',
+      'relations',
+      'uncertainties',
+    ];
+    const unknown = Object.keys(patch).filter((key) => !fields.includes(key));
+    if (unknown.length)
+      throw new Error(
+        `Unknown delta fields: ${unknown.join(', ')}. Allowed top-level fields: ${fields.join(', ')}. ` +
+          `Return assignments [{action:"aN",target,why}] for a${from} through a${end}. ` +
+          'Put new and edited nodes in goals or constraints with their local id and schema fields. ' +
+          'For array edits, provide the complete replacement array. Omit unchanged node fields and snapshot metadata.',
+      );
     const removed = new Set<string>();
     if (patch.remove !== undefined) {
       shapeCheck(patch.remove, ['string'], 'remove');
@@ -399,7 +406,30 @@ export async function analyzeGoalBatch(
     return { snapshot, state, changes: changes as BatchChange[], diff, delta: patch };
   }
   const rounds: GoalAnalysisResult['rounds'][number][] = [];
+  function repairFeedback(delta: unknown, issues: readonly ValidationIssue[]) {
+    return {
+      rejectedDelta: delta,
+      issues,
+      instruction:
+        'Edit rejectedDelta to address the issues. Return ONLY the corrected delta relative to previous, including new assignments. Omit old assignments unless a current action warrants their revision. Cite action descriptions using optional verbatim quotes; intent excerpts must not be supplied as action-description quotes.',
+    };
+  }
   let feedback: unknown;
+  if (options.repair) {
+    const { content, result } = options.repair;
+    const issues = result.rounds.at(-1)?.issues ?? [];
+    const candidate = materialize(parseModelDocument(content));
+    if (
+      !last ||
+      result.accepted ||
+      !issues.some((issue) => issue.severity === 'error') ||
+      !same(candidate.snapshot, result.snapshot) ||
+      !same(candidate.state, result.state) ||
+      !same(candidate.changes, result.changes)
+    )
+      throw new Error('Saved candidate does not match the rejected final checkpoint');
+    feedback = repairFeedback(candidate.delta, issues);
+  }
   for (let round = 0; ; round++) {
     const candidate = await generateJson(
       labeler,
@@ -506,11 +536,6 @@ export async function analyzeGoalBatch(
     const accepted = !issues.some((v) => v.severity === 'error');
     if (accepted || round >= context.budget.maxRepairRounds)
       return { ...candidate, rounds, accepted, semanticReview, outstanding: issues };
-    feedback = {
-      rejectedDelta: candidate.delta,
-      issues,
-      instruction:
-        'Edit rejectedDelta to address the issues. Return ONLY the corrected delta relative to previous, including new assignments. Omit old assignments unless a current action warrants their revision. Cite action descriptions using optional verbatim quotes; intent excerpts must not be supplied as action-description quotes.',
-    };
+    feedback = repairFeedback(candidate.delta, issues);
   }
 }

@@ -333,6 +333,12 @@ function visibleActions(actions: readonly Action[]) {
     description: a.description,
   }));
 }
+export function parseModelDocument(content: string): unknown {
+  const text = content.trim();
+  const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n```$/u.exec(text);
+  return JSON.parse(fenced?.[1] ?? text) as unknown;
+}
+
 /** A malformed model document gets one correction in the same supplied conversation. */
 export async function generateJson<T>(
   options: GoalModelOptions,
@@ -345,10 +351,7 @@ export async function generateJson<T>(
     context.signal.throwIfAborted();
     const response = await options.provider.generate(current, context);
     try {
-      const text = response.content.trim();
-      // Accept a single complete Markdown wrapper without altering the JSON document.
-      const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n```$/u.exec(text);
-      return parse(JSON.parse(fenced?.[1] ?? text) as unknown);
+      return parse(parseModelDocument(response.content));
     } catch (error) {
       if (attempt === 1) throw error;
       current = {

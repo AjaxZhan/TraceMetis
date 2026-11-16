@@ -14,18 +14,30 @@ import {
   type SessionStageContext,
 } from '@tracemetis/runtime';
 import { claudeCodeSource, codexSource, groupActions } from '@tracemetis/trajectory';
-import { AnyAgentModelProvider, parseServices, type AgentClient } from '@tracemetis/model-anyagent';
+import {
+  AnyAgentModelProvider,
+  parseServices,
+  validateServices,
+  type Services,
+  type AgentClient,
+} from '@tracemetis/model-anyagent';
 import { CliModelProvider } from '@tracemetis/model-cli';
+import { readConfig } from './config.js';
 import { goalReport, incrementalReport } from './goal-report.js';
 import {
   savedJson,
   restoreBatch,
+  batchWithRepairHistory,
   recoveredCalls,
   callSummary,
   type CallSummary,
 } from './goal-recovery.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { CliOutput } from './index.js';
+
+function serviceHash(bindings: unknown[]) {
+  return createHash('sha256').update(JSON.stringify(bindings)).digest('hex');
+}
 
 export async function runGoalAnalysis(args: readonly string[], output: CliOutput): Promise<number> {
   let lock: string | undefined;
@@ -41,11 +53,12 @@ export async function runGoalAnalysis(args: readonly string[], output: CliOutput
         out: { type: 'string' },
         run_dir: { type: 'string' },
         standards_dir: { type: 'string' },
-        labeler: { type: 'string', default: 'claude' },
+        labeler: { type: 'string' },
         label_model: { type: 'string' },
-        reviewer: { type: 'string', default: 'codex' },
+        reviewer: { type: 'string' },
         review_model: { type: 'string' },
-        engine: { type: 'string', default: 'cli' },
+        engine: { type: 'string' },
+        service: { type: 'string' },
         services: { type: 'string' },
         label_service: { type: 'string' },
         review_service: { type: 'string' },
@@ -53,7 +66,49 @@ export async function runGoalAnalysis(args: readonly string[], output: CliOutput
       },
     });
     const [format, input] = parsed.positionals;
-    const v = parsed.values;
+    const flags = parsed.values;
+    const config = await readConfig();
+    const engine = flags.engine ?? config.engine ?? 'cli';
+    const selected = (explicit: string | undefined, saved: string | undefined) =>
+      explicit ?? flags.service ?? (engine === 'anyagent' ? (saved ?? config.service) : undefined);
+    const labelService = selected(flags.label_service, config.label_service);
+    const reviewService = selected(flags.review_service, config.review_service);
+    if (
+      engine !== 'anyagent' &&
+      (flags.services || flags.service || flags.label_service || flags.review_service)
+    )
+      throw new Error('Model services require --engine anyagent');
+    const endpoints = flags.services
+      ? parseServices(await readFile(flags.services, 'utf8'))
+      : config.services;
+    const services: Services = Object.create(null);
+    for (const name of new Set([labelService, reviewService])) {
+      if (!name) continue;
+      if (!Object.hasOwn(endpoints, name)) throw new Error('Unknown model service ' + name);
+      const { baseURL, model, apiKey, type } = endpoints[name]!;
+      if (!baseURL || !model || !apiKey)
+        throw new Error(
+          'Incomplete model service ' + name + '. Set baseURL, model and apiKey or apiKeyEnv.',
+        );
+      services[name] = { baseURL, model, apiKey, ...(type ? { type } : {}) };
+    }
+    validateServices(services);
+    const v = {
+      ...flags,
+      engine,
+      label_service: labelService,
+      review_service: reviewService,
+      labeler: flags.labeler ?? config.labeler ?? 'claude',
+      reviewer: flags.reviewer ?? config.reviewer ?? 'codex',
+      label_model:
+        flags.label_model ??
+        config.label_model ??
+        (labelService ? services[labelService]?.model : undefined),
+      review_model:
+        flags.review_model ??
+        config.review_model ??
+        (reviewService ? services[reviewService]?.model : undefined),
+    };
     const rounds = Number(v.rounds);
     if (
       parsed.positionals.length !== 2 ||
@@ -65,8 +120,6 @@ export async function runGoalAnalysis(args: readonly string[], output: CliOutput
       (v.resume && (!v.run_dir || v.mode !== 'incremental')) ||
       !['cli', 'anyagent'].includes(v.engine!) ||
       (v.engine === 'anyagent' && v.mode !== 'incremental') ||
-      ((v.services || v.label_service || v.review_service) && v.engine !== 'anyagent') ||
-      ((v.label_service || v.review_service) && !v.services) ||
       !['full', 'incremental'].includes(v.mode!) ||
       (format !== 'claude-code' && format !== 'codex') ||
       !['claude', 'codex'].includes(v.labeler!) ||
@@ -76,14 +129,10 @@ export async function runGoalAnalysis(args: readonly string[], output: CliOutput
       rounds > 10
     ) {
       output.stderr(
-        'Usage: tracemetis analyze-goals <claude-code|codex> <trace.jsonl> --out <session.goals.json> --standards_dir <repo> --label_model <model> --review_model <model> [--engine cli|anyagent] [--services <file> --label_service <name> --review_service <name>] [--labeler claude|codex] [--reviewer claude|codex] [--mode incremental|full] [--material <reference.md>] [--rounds 3] [--run_dir <directory>] [--resume]\n',
+        'Usage: tracemetis analyze-goals <claude-code|codex> <trace.jsonl> --out <session.goals.json> --standards_dir <repo> [--label_model <model>] [--review_model <model>] [--engine cli|anyagent] [--service <name>] [--services <file>] [--label_service <name>] [--review_service <name>] [--labeler claude|codex] [--reviewer claude|codex] [--mode incremental|full] [--material <reference.md>] [--rounds 3] [--run_dir <directory>] [--resume]\n',
       );
       return 2;
     }
-    const services = v.services ? parseServices(await readFile(v.services, 'utf8')) : undefined;
-    for (const name of [v.label_service, v.review_service])
-      if (name && (!services || !Object.hasOwn(services, name)))
-        throw new Error('Unknown model service ' + name);
     const out = resolve(v.out);
     const standardsDir = resolve(v.standards_dir);
     const stamp = new Date().toISOString().replaceAll(':', '-');
@@ -165,7 +214,7 @@ export async function runGoalAnalysis(args: readonly string[], output: CliOutput
         const agent = new AnyAgentModelProvider({
           client,
           role,
-          ...(services ? { services } : {}),
+          services,
           ...(service ? { service } : {}),
           async onStart(request, prompt) {
             const prefix = join(callDirectory, String(++sequence).padStart(2, '0') + '-' + role);
@@ -229,15 +278,13 @@ export async function runGoalAnalysis(args: readonly string[], output: CliOutput
             engine: 'anyagent',
             labelService: v.label_service ?? null,
             reviewService: v.review_service ?? null,
-            serviceHash: createHash('sha256')
-              .update(
-                JSON.stringify(
-                  [v.label_service, v.review_service].map((k) =>
-                    k && services ? services[k] : null,
-                  ),
-                ),
-              )
-              .digest('hex'),
+            serviceHash: serviceHash(
+              [labelService, reviewService].map((name) => {
+                if (!name) return null;
+                const { baseURL, model, type } = services[name]!;
+                return { baseURL, model, type: type ?? 'openai-compatible' };
+              }),
+            ),
           }
         : {}),
       mode: v.mode,
@@ -260,7 +307,22 @@ export async function runGoalAnalysis(args: readonly string[], output: CliOutput
     };
     if (v.resume) {
       const prior = await savedJson<typeof manifest>(join(runDirectory, 'manifest.json'));
-      if (!isDeepStrictEqual(prior, { ...manifest, rounds: prior.rounds }))
+      // Older manifests fingerprinted the original --services JSON, including the env reference.
+      // Read those checkpoints using their original field order. Never hash a stored API key.
+      let expectedHash = manifest.serviceHash;
+      if (prior.serviceHash !== expectedHash && flags.services && engine === 'anyagent') {
+        const legacyHash = serviceHash(
+          [labelService, reviewService].map((name) => (name ? endpoints[name] : null)),
+        );
+        if (legacyHash === prior.serviceHash) expectedHash = legacyHash;
+      }
+      if (
+        !isDeepStrictEqual(prior, {
+          ...manifest,
+          ...(expectedHash ? { serviceHash: expectedHash } : {}),
+          rounds: prior.rounds,
+        })
+      )
         throw new Error('Resumed source, materials, standards or models do not match manifest');
     } else
       await writeFile(
@@ -324,6 +386,9 @@ export async function runGoalAnalysis(args: readonly string[], output: CliOutput
           revision: i + 1,
           signal: AbortSignal.timeout(3_600_000),
         };
+        let repair: { content: string; result: GoalBatchResult } | undefined;
+        let repairSource: string | undefined;
+        let roundOffset = 0;
         if (v.resume) {
           const clients = {
             labeler: v.labeler as 'claude' | 'codex',
@@ -332,22 +397,98 @@ export async function runGoalAnalysis(args: readonly string[], output: CliOutput
           const name = basename(directory);
           const existing = await readdir(runDirectory);
           for (const attempt of existing
-            .filter((n) => n === name || n.startsWith(name + '.incomplete-'))
+            .filter(
+              (n) =>
+                n === name ||
+                n.startsWith(name + '.incomplete-') ||
+                n.startsWith(name + '.rejected-'),
+            )
             .sort())
             calls.push(...(await recoveredCalls(join(runDirectory, attempt), clients)));
           if (existing.includes(name)) {
             const completed = await restoreBatch(directory, prefix, batchContext, from);
-            if (completed) {
-              batches.push(completed);
+            if (completed && (!last || completed.accepted)) {
+              batches.push(
+                last
+                  ? await batchWithRepairHistory(
+                      directory,
+                      runDirectory,
+                      completed,
+                      prefix,
+                      batchContext,
+                      from,
+                    )
+                  : completed,
+              );
               continue;
             }
-            await rename(directory, directory + '.incomplete-' + stamp);
+            if (completed) {
+              const attempt = await savedJson<{ roundLimit: number }>(
+                join(directory, 'attempt.json'),
+              );
+              if (rounds <= attempt.roundLimit) {
+                batches.push(
+                  await batchWithRepairHistory(
+                    directory,
+                    runDirectory,
+                    completed,
+                    prefix,
+                    batchContext,
+                    from,
+                  ),
+                );
+                continue;
+              }
+              repairSource = name + '.rejected-' + stamp;
+              await rename(directory, join(runDirectory, repairSource));
+            } else {
+              await rename(directory, directory + '.incomplete-' + stamp);
+            }
+          }
+          if (last) {
+            repairSource ??= existing
+              .filter((n) => n.startsWith(name + '.rejected-'))
+              .sort()
+              .at(-1);
+            if (repairSource) {
+              const sourceDir = join(runDirectory, repairSource);
+              const saved = await restoreBatch(sourceDir, prefix, batchContext, from);
+              if (!saved || saved.accepted)
+                throw new Error('Expected rejected final batch ' + sourceDir);
+              const attempt = await savedJson<{ roundOffset?: number }>(
+                join(sourceDir, 'attempt.json'),
+              );
+              roundOffset = (attempt.roundOffset ?? 0) + saved.rounds.length;
+              if (roundOffset >= rounds)
+                throw new Error('Increase --rounds to continue final-batch repair');
+              const response = (await readdir(sourceDir))
+                .filter((n) => n.endsWith('-labeler.response.json'))
+                .sort()
+                .at(-1);
+              if (!response) throw new Error('Missing saved labeler response ' + sourceDir);
+              const { content } = await savedJson<{ content: string }>(join(sourceDir, response));
+              repair = { result: saved, content };
+              batchContext.budget = {
+                ...batchContext.budget,
+                maxRepairRounds: rounds - roundOffset - 1,
+              };
+            }
           }
         }
         await mkdir(directory);
         await writeFile(
           join(directory, 'attempt.json'),
-          JSON.stringify({ runId, from, to, roundLimit: rounds }, null, 2) + '\n',
+          JSON.stringify(
+            {
+              runId,
+              from,
+              to,
+              roundLimit: rounds,
+              ...(repairSource ? { repairSource, roundOffset } : {}),
+            },
+            null,
+            2,
+          ) + '\n',
         );
         const previous = batches.at(-1);
         output.stderr(`Batch ${i + 1}/${ranges.length}: actions ${from}–${to}\n`);
@@ -357,6 +498,7 @@ export async function runGoalAnalysis(args: readonly string[], output: CliOutput
           last,
           materials,
           ...(previous ? { previous } : {}),
+          ...(repair ? { repair } : {}),
           async onRound(record, candidate) {
             const dir = join(directory, 'round-' + (record.round + 1));
             await mkdir(dir);
@@ -376,7 +518,18 @@ export async function runGoalAnalysis(args: readonly string[], output: CliOutput
         await Promise.all(agentProviders.map((provider) => provider.close()));
         if (batch.rounds.at(-1)!.ruleIssues.length || batch.semanticReview !== 'performed')
           throw new Error('Batch ' + (i + 1) + ' failed structural validation; see ' + directory);
-        batches.push(batch);
+        batches.push(
+          repair
+            ? await batchWithRepairHistory(
+                directory,
+                runDirectory,
+                batch,
+                prefix,
+                batchContext,
+                from,
+              )
+            : batch,
+        );
         for (const [name, doc] of Object.entries({
           snapshot: batch.snapshot,
           state: batch.state,

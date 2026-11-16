@@ -87,6 +87,20 @@ test('natural batches cut before announcements and plans, force a max and permit
   assert.deepEqual(goalBatches([]), []);
   assert.throws(() => goalBatches(examples, 0, 2));
 });
+test('one wire repair identifies all unknown delta fields and the expected batch format', async () => {
+  const prompts: string[] = [];
+  const result = await analyzeGoalBatch(actions.slice(0, 2), events.slice(0, 3), context, {
+    from: 1,
+    last: false,
+    labeler: model([{ schemaVersion: '0.1', goalUpdates: [] }, initial], prompts),
+    reviewer: model([{ issues: [] }]),
+  });
+  assert.equal(result.accepted, true);
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1]!, /schemaVersion, goalUpdates/);
+  assert.match(prompts[1]!, /Allowed top-level fields: goals, constraints, remove, assignments/);
+  assert.match(prompts[1]!, /a1 through a2/);
+});
 test('prefix only, independent review and repaired changes preserve the original handoff', async () => {
   const prompts: string[] = [],
     checks: string[] = [];
@@ -173,5 +187,54 @@ test('future citations, unresolved final pending and changed prefix identity can
       { ...opts, from: 3, previous: end },
     ),
     /prefix/,
+  );
+});
+
+test('repair resumes a rejected final delta and verifies its checkpoint before calling the model', async () => {
+  const endpointContext = { ...context, budget: { ...context.budget, maxRepairRounds: 0 } };
+  const inputs = actions.slice(0, 2);
+  const patch = {
+    ...initial,
+    goals: [
+      {
+        ...initial.goals[0],
+        status: 'achieved',
+        outcome: { text: '报告已保存', basis: 'observed', evidence: [{ action: 'a2' }] },
+      },
+    ],
+    assignments: initial.assignments.map((a) => ({
+      action: a.action,
+      why: a.why,
+      target: a.target,
+    })),
+  };
+  const issue = { code: 'goal.semantic', severity: 'error', message: '补充结果依据' };
+  const rejected = await analyzeGoalBatch(inputs, events.slice(0, 3), endpointContext, {
+    last: true,
+    from: 1,
+    labeler: model([patch]),
+    reviewer: model([{ issues: [issue] }]),
+  });
+  assert.equal(rejected.accepted, false);
+  const prompts: string[] = [];
+  const options = {
+    last: true,
+    from: 1,
+    repair: { content: JSON.stringify(patch), result: rejected },
+    labeler: model([patch], prompts),
+    reviewer: model([{ issues: [] }]),
+  };
+  const result = await analyzeGoalBatch(inputs, events.slice(0, 3), context, options);
+  assert.deepEqual(JSON.parse(prompts[0]!).feedback.issues, [issue]);
+  assert.equal(result.accepted, true);
+  await assert.rejects(
+    analyzeGoalBatch(inputs, events.slice(0, 3), context, {
+      ...options,
+      repair: {
+        result: rejected,
+        content: JSON.stringify({ ...patch, progress: { g1: '修改后的进度' } }),
+      },
+    }),
+    /does not match/,
   );
 });
