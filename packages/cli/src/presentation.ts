@@ -1,0 +1,311 @@
+import { createHash } from 'node:crypto';
+import { mkdir, open, readFile, unlink, readdir } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { PluginRegistry, parseGoalSnapshot, type SessionStageContext } from '@tracemetis/runtime';
+import {
+  AnyAgentModelProvider,
+  parseServices,
+  validateServices,
+  type Services,
+  type AgentClient,
+} from '@tracemetis/model-anyagent';
+import {
+  displayPlugin,
+  detailsPlugin,
+  type Inputs,
+  type DisplayStage,
+  type DetailsStage,
+} from '@tracemetis/presentation';
+import {
+  parseActions,
+  parseEvents,
+  parsePresentation,
+  buildPage,
+  defaultPresentation,
+} from '@tracemetis/html-export';
+import { writeJson } from './goal-run.js';
+import { readConfig } from './config.js';
+import { runExportHtml } from './export-html.js';
+import type { CliOutput } from './index.js';
+
+const usage =
+  'Usage: tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl> --out <presentation.json> --html <session.html> --run_dir <directory> [--events <events.jsonl>] [--material <file>] [--client claude|codex|pi|cursor] [--model <model>] [--service <name>] [--services <file>] [--concurrency 3] [--state_dir <directory>] [--resume] [--retry_output_tokens <limit>]\n';
+const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+async function jsonl(path: string): Promise<unknown[]> {
+  return (await readFile(path, 'utf8'))
+    .split('\n')
+    .filter((s) => s.trim())
+    .map((s) => JSON.parse(s) as unknown);
+}
+export async function runPresentation(args: readonly string[], output: CliOutput): Promise<number> {
+  const controller = new AbortController(),
+    stop = () => controller.abort();
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+  let lock: string | undefined, provider: AnyAgentModelProvider | undefined;
+  const disposers: (() => Promise<void>)[] = [];
+  try {
+    const parsed = parseArgs({
+        args: [...args],
+        allowPositionals: true,
+        options: {
+          actions: { type: 'string' },
+          events: { type: 'string' },
+          out: { type: 'string' },
+          html: { type: 'string' },
+          run_dir: { type: 'string' },
+          state_dir: { type: 'string' },
+          material: { type: 'string', multiple: true },
+          client: { type: 'string' },
+          model: { type: 'string' },
+          service: { type: 'string' },
+          services: { type: 'string' },
+          concurrency: { type: 'string', default: '3' },
+          retry_output_tokens: { type: 'string' },
+          resume: { type: 'boolean' },
+          help: { type: 'boolean', short: 'h' },
+        },
+      }),
+      v = parsed.values,
+      [file] = parsed.positionals;
+    if (v.help) {
+      output.stdout(usage);
+      return 0;
+    }
+    if (parsed.positionals.length !== 1 || !file || !v.actions || !v.out || !v.html || !v.run_dir) {
+      output.stderr(usage);
+      return 2;
+    }
+    const config = await readConfig(),
+      service = v.service ?? config.label_service ?? config.service;
+    const endpoints = v.services
+      ? parseServices(await readFile(v.services, 'utf8'))
+      : config.services;
+    const services: Services = Object.create(null);
+    if (service) {
+      if (!Object.hasOwn(endpoints, service)) throw new Error('Unknown model service ' + service);
+      const { baseURL, model, apiKey, type } = endpoints[service]!;
+      if (!baseURL || !model || !apiKey) throw new Error('Incomplete model service ' + service);
+      services[service] = { baseURL, model, apiKey, ...(type ? { type } : {}) };
+    }
+    validateServices(services);
+    const model = v.model ?? config.label_model ?? (service ? services[service]!.model : undefined),
+      client = v.client ?? config.labeler ?? 'claude';
+    if (!model || !['claude', 'codex', 'pi', 'cursor'].includes(client))
+      throw new Error(
+        'Specify --model and a supported --client (or configure label_model/labeler)',
+      );
+    const directory = resolve(v.run_dir),
+      out = resolve(v.out),
+      html = resolve(v.html);
+    const sources = [file, v.actions, v.events, ...(v.material ?? [])]
+      .filter((p): p is string => !!p)
+      .map((p) => resolve(p));
+    if (out === html || sources.some((p) => p === out || p === html))
+      throw new Error('Outputs must be distinct and must not overwrite inputs');
+    const snapshot = parseGoalSnapshot(JSON.parse(await readFile(file, 'utf8')) as unknown),
+      actions = parseActions(await jsonl(v.actions)),
+      events = v.events ? parseEvents(await jsonl(v.events)) : [];
+    const materials: Record<string, string> = Object.create(null);
+    for (const path of v.material ?? []) {
+      const name = basename(path);
+      if (Object.hasOwn(materials, name)) throw new Error('Duplicate material ' + name);
+      materials[name] = await readFile(path, 'utf8');
+    }
+    const inputs: Inputs = {
+      'analysis.snapshot': snapshot,
+      'trace.actions': actions,
+      'trace.events': events,
+      'presentation.materials': materials,
+    };
+    const options = displayPlugin.parseConfig({
+      model,
+      directory: join(directory, 'display'),
+      concurrency: Number(v.concurrency),
+      ...(v.retry_output_tokens ? { retryOutputTokens: Number(v.retry_output_tokens) } : {}),
+    });
+    // Validate the entire source before making paid calls or reserving an audit directory.
+    buildPage({
+      sessions: [
+        {
+          sessionId: snapshot.sessionId,
+          snapshot,
+          actions,
+          events,
+          presentation: defaultPresentation(snapshot),
+        },
+      ],
+    });
+    await mkdir(dirname(directory), { recursive: true });
+    if (!v.resume) await mkdir(directory);
+    const handle = await open(join(directory, '.running'), 'wx', 0o600);
+    lock = join(directory, '.running');
+    try {
+      await handle.writeFile(
+        JSON.stringify({ pid: process.pid, started: new Date().toISOString() }),
+      );
+    } finally {
+      await handle.close();
+    }
+    const binding = service ? services[service]! : undefined;
+    const manifest = {
+      version: 1,
+      engine: 'anyagent',
+      client,
+      model,
+      service: service ?? null,
+      bindingHash: hash(
+        binding
+          ? { baseURL: binding.baseURL, model: binding.model, type: binding.type }
+          : { native: true },
+      ),
+      inputHash: hash(inputs),
+      sourcePaths: sources,
+      stages: [displayPlugin.manifest.id, detailsPlugin.manifest.id],
+    };
+    const manifestPath = join(directory, 'manifest.json');
+    if (v.resume) {
+      if (hash(JSON.parse(await readFile(manifestPath, 'utf8'))) !== hash(manifest))
+        throw new Error('Resume inputs, models or service binding differ from saved manifest');
+    } else await writeJson(manifestPath, manifest);
+    await mkdir(join(directory, 'agent-calls'), { recursive: true });
+    provider = new AnyAgentModelProvider({
+      client: client as AgentClient,
+      role: 'labeler',
+      services,
+      ...(service ? { service } : {}),
+      ...(v.state_dir ? { stateDirectory: resolve(v.state_dir) } : {}),
+      onResult: async (call) => {
+        await writeJson(join(directory, 'agent-calls', call.runId + '.json'), call);
+        output.stderr(
+          `${call.client} ${call.reportedModel ?? call.requestedModel} ${call.status} ${Math.round(call.elapsedMs / 1000)}s input=${call.inputTokens ?? 0} output=${call.outputTokens ?? 0}\n`,
+        );
+      },
+    });
+    const lifetime = {
+      signal: controller.signal,
+      logger: {
+        debug() {},
+        info: (s: string) => output.stderr(s + '\n'),
+        warn: (s: string) => output.stderr(s + '\n'),
+        error: (s: string) => output.stderr(s + '\n'),
+      },
+    };
+    const context: SessionStageContext = {
+      runId: snapshot.runId,
+      sessionId: snapshot.sessionId,
+      revision: snapshot.revision,
+      locale: 'zh-CN',
+      signal: controller.signal,
+      budget: {
+        maxModelCalls: 400,
+        maxInputTokens: 6_000_000,
+        maxOutputTokens: 500_000,
+        maxRepairRounds: 1,
+      },
+    };
+    const registry = new PluginRegistry('stage');
+    const displayInstance = await displayPlugin.create(options, { model: provider }, lifetime);
+    disposers.push(() => displayInstance.dispose());
+    registry.register(displayPlugin.manifest, displayInstance.service);
+    output.stderr(
+      `Generating display for ${snapshot.goals.length + snapshot.constraints.length} nodes with ${client}/${model}\n`,
+    );
+    const display = await (registry.resolve(displayPlugin.manifest.id) as DisplayStage).run(
+      { inputs },
+      context,
+    );
+    await writeJson(join(directory, 'display.presentation.json'), display);
+    const detailsInstance = await detailsPlugin.create(
+      { ...options, directory: join(directory, 'nodes') },
+      { model: provider },
+      lifetime,
+    );
+    disposers.push(() => detailsInstance.dispose());
+    registry.register(detailsPlugin.manifest, detailsInstance.service);
+    const presentation = await (registry.resolve(detailsPlugin.manifest.id) as DetailsStage).run(
+      { inputs: { ...inputs, 'presentation.display': display } },
+      context,
+    );
+    parsePresentation(presentation, snapshot);
+    buildPage({
+      sessions: [{ sessionId: snapshot.sessionId, snapshot, actions, events, presentation }],
+    });
+    await mkdir(dirname(out), { recursive: true });
+    await writeJson(out, presentation);
+    const code = await runExportHtml(
+      [
+        file,
+        '--actions',
+        v.actions,
+        '--presentation',
+        out,
+        '--out',
+        html,
+        ...(v.events ? ['--events', v.events] : []),
+      ],
+      output,
+    );
+    if (code !== 0) return code;
+    // Sum durable responses, including interrupted/repair attempts, so resume cannot hide costs.
+    const responses: {
+      inputTokens: number;
+      outputTokens: number;
+      conversationId?: string;
+      model: string;
+    }[] = [];
+    let failedRequests = 0;
+    async function collect(dir: string): Promise<void> {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) await collect(path);
+        else if (entry.name.endsWith('.response.json'))
+          responses.push(JSON.parse(await readFile(path, 'utf8')) as (typeof responses)[number]);
+        else if (entry.name.endsWith('.failure.json')) failedRequests++;
+      }
+    }
+    await collect(directory);
+    const report = {
+      completed: true,
+      presentation: out,
+      html,
+      nodes: presentation.nodes.length,
+      actions: actions.length,
+      detailRounds: 3,
+      calls: responses.length + failedRequests,
+      completedResponses: responses.length,
+      failedRequests,
+      tokenUsageComplete: failedRequests === 0,
+      conversations: new Set(responses.map((r) => r.conversationId)).size,
+      models: [...new Set(responses.map((r) => r.model))],
+      inputTokens: responses.reduce((n, r) => n + r.inputTokens, 0),
+      outputTokens: responses.reduce((n, r) => n + r.outputTokens, 0),
+      checks: [
+        'node coverage',
+        'title widths',
+        'evidence references',
+        'section coverage',
+        'lossless fact layout',
+      ],
+      factReview:
+        'Evidence references are checked structurally; no independent semantic fact review was run.',
+    };
+    await writeJson(join(directory, 'report.json'), report);
+    output.stdout(JSON.stringify(report) + '\n');
+    return 0;
+  } catch (error) {
+    output.stderr('TraceMetis: ' + (error instanceof Error ? error.message : String(error)) + '\n');
+    return 1;
+  } finally {
+    controller.abort();
+    await Promise.allSettled(disposers.map((dispose) => dispose()));
+    try {
+      await provider?.close();
+    } finally {
+      if (lock) await unlink(lock);
+      process.removeListener('SIGINT', stop);
+      process.removeListener('SIGTERM', stop);
+    }
+  }
+}

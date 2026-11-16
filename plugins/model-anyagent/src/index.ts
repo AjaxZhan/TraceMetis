@@ -12,7 +12,13 @@ import {
   type AgentSession,
   type LlmServiceConfig,
 } from '@chao-peng/anyagent';
-import type { ModelProvider, ModelRequest, ModelResponse, RunContext } from '@tracemetis/core';
+import type {
+  ModelConversation,
+  ModelProvider,
+  ModelRequest,
+  ModelResponse,
+  RunContext,
+} from '@tracemetis/core';
 
 export type AgentClient = 'claude' | 'codex' | 'pi' | 'cursor';
 export type Services = Record<string, LlmServiceConfig>;
@@ -72,6 +78,7 @@ interface Session {
 export class AnyAgentModelProvider implements ModelProvider {
   private labeler?: Session;
   private busy = false;
+  private readonly conversations = new Set<ModelConversation>();
 
   private resumeId: string | undefined;
 
@@ -141,11 +148,35 @@ export class AnyAgentModelProvider implements ModelProvider {
   }
 
   async close(): Promise<void> {
+    await Promise.all([...this.conversations].map((c) => c.close()));
     if (this.labeler) {
       const current = this.labeler;
       delete this.labeler;
       await this.release(current);
     }
+  }
+
+  async openConversation(context: RunContext): Promise<ModelConversation> {
+    context.signal.throwIfAborted();
+    // A child owns its native session. Different nodes never share a labeler history.
+    const options = { ...this.options };
+    delete options.resumeSessionId;
+    const child = new AnyAgentModelProvider({ ...options, role: 'labeler' });
+    const lifetime = new AbortController();
+    const conversation: ModelConversation = {
+      generate(request, run) {
+        const signal = AbortSignal.any([context.signal, run.signal, lifetime.signal]);
+        signal.throwIfAborted();
+        return child.generate(request, { ...run, signal });
+      },
+      close: async () => {
+        lifetime.abort();
+        await child.close();
+        this.conversations.delete(conversation);
+      },
+    };
+    this.conversations.add(conversation);
+    return conversation;
   }
 
   async generate(request: ModelRequest, context: RunContext): Promise<ModelResponse> {
@@ -240,6 +271,8 @@ export class AnyAgentModelProvider implements ModelProvider {
         content: result.output,
         inputTokens: inputTokens!,
         outputTokens: outputTokens!,
+        conversationId: result.sessionId,
+        invocationId: result.runId,
       };
     } finally {
       try {

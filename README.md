@@ -244,23 +244,54 @@ npm start -- goals examples/g5c/session.actions.jsonl \
 node tooling/audit-goal-run.mjs /tmp/sdk-smoke/session.goals.json
 ```
 
+## Generate display text and detail cards
+
+After accepting a goal snapshot, generate reader-facing content through AnyAgent
+and export an offline page:
+
+```sh
+npm start -- generate-presentation examples/g5c/anyagent/session.goals.json \
+  --actions examples/g5c/anyagent/session.actions.jsonl \
+  --material examples/g5c/materials/BRIEF.md \
+  --material examples/g5c/materials/research-refine-pipeline_SKILL.md \
+  --client claude --model claude-opus-5.5 \
+  --run_dir /tmp/g5c-presentation \
+  --out /tmp/g5c.presentation.json --html /tmp/g5c.html
+```
+
+Use `--events <normalized-events.jsonl>` to supply raw evidence excerpts and
+enable raw-log navigation in the page. `--service` / `--services` select a named
+endpoint; saved `labeler`, `label_model`, `label_service` and `service` settings
+also apply. This command always uses AnyAgent. Native SDK login/environment
+credentials work as described above. `--concurrency` defaults to 3.
+
+The display stage writes short titles, conclusions and version labels. Each node
+then gets an independent agent conversation with three turns: reader questions,
+fact card, and layout without changing any facts. Model calls and checks are
+saved under `--run_dir`. To recover, rerun the same command with `--resume`;
+completed nodes are reused, while partial nodes restart all three turns. The
+original snapshot and attribution remain unchanged. See the
+[presentation plugin](plugins/presentation/README.md) for schemas and limits.
+
 ## Structure
 
-| Location              | Responsibility                                             |
-| --------------------- | ---------------------------------------------------------- |
-| `packages/contracts`  | Framework-independent data and wire-format types           |
-| `packages/core`       | Stage graph, ports and pipeline contracts                  |
-| `packages/plugin-sdk` | Extension points, configuration and lifecycle contracts    |
-| `packages/runtime`    | Explicit registration and composition boundaries           |
-| `packages/cli`        | The `tracemetis` executable                                |
-| `plugins/template`    | Independently packaged, compile-checked authoring template |
-| `plugins/trajectory`  | Claude Code and Codex sources and action grouping          |
-| `plugins/local-store` | Local file storage and revision-checked commits            |
-| `viewer`              | Boundary and requirements for a future viewer              |
-| `schemas`             | Plan for runtime validation of external data               |
-| `evals`               | Separate model-quality and reader-task evaluation plan     |
-| `tests`               | Package boundaries, registry behavior and type contracts   |
-| `tooling`             | Package dependency rules shared by tests and lint          |
+| Location               | Responsibility                                             |
+| ---------------------- | ---------------------------------------------------------- |
+| `packages/contracts`   | Framework-independent data and wire-format types           |
+| `packages/core`        | Stage graph, ports and pipeline contracts                  |
+| `packages/plugin-sdk`  | Extension points, configuration and lifecycle contracts    |
+| `packages/runtime`     | Explicit registration and composition boundaries           |
+| `packages/cli`         | The `tracemetis` executable                                |
+| `plugins/template`     | Independently packaged, compile-checked authoring template |
+| `plugins/trajectory`   | Claude Code and Codex sources and action grouping          |
+| `plugins/local-store`  | Local file storage and revision-checked commits            |
+| `plugins/presentation` | Short display text and three-turn node detail generation   |
+| `plugins/html-export`  | Offline goal-tree page and evidence navigation             |
+| `viewer`               | Boundary and requirements for a future viewer              |
+| `schemas`              | Plan for runtime validation of external data               |
+| `evals`                | Separate model-quality and reader-task evaluation plan     |
+| `tests`                | Package boundaries, registry behavior and type contracts   |
+| `tooling`              | Package dependency rules shared by tests and lint          |
 
 Dependency direction:
 

@@ -1,0 +1,31 @@
+{
+  "name": "@tracemetis/presentation",
+  "version": "0.1.0-dev.0",
+  "private": true,
+  "type": "module",
+  "description": "Model stages for display text and three-turn node detail cards.",
+  "engines": {
+    "node": ">=24"
+  },
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src",
+    "prompts",
+    "!dist/.tsbuildinfo"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./details": {
+      "types": "./dist/details.d.ts",
+      "import": "./dist/details.js"
+    }
+  },
+  "dependencies": {
+    "@tracemetis/core": "0.1.0-dev.0",
+    "@tracemetis/plugin-sdk": "0.1.0-dev.0"
+  }
+}

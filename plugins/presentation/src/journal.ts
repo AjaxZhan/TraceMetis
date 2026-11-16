@@ -1,0 +1,168 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { ModelProvider, ModelRequest, ModelResponse, RunContext } from '@tracemetis/core';
+
+export const digest = (value: unknown) =>
+  createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export async function save(path: string, value: unknown): Promise<void> {
+  const temp = path + '.' + randomUUID() + '.tmp';
+  await writeFile(temp, JSON.stringify(value, null, 2) + '\n');
+  await rename(temp, path);
+}
+export async function load(path: string): Promise<unknown | undefined> {
+  try {
+    return JSON.parse(await readFile(path, 'utf8')) as unknown;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw e;
+  }
+}
+export interface Usage {
+  calls: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+export const usage = (): Usage => ({ calls: 0, inputTokens: 0, outputTokens: 0 });
+
+function document(content: string): unknown {
+  const clean = content.trim(),
+    fence = /^```(?:json)?\s*\n([\s\S]*?)\n```$/u.exec(clean);
+  return JSON.parse(fence?.[1] ?? clean) as unknown;
+}
+export interface ConversationJob {
+  ask<T>(phase: string, prompt: string, parse: (value: unknown) => T): Promise<T>;
+  save(name: string, value: unknown): Promise<void>;
+  text(name: string, value: string): Promise<void>;
+}
+
+/** Accepted jobs are reusable; interrupted attempts are retained and restarted in a fresh conversation. */
+export async function job<T>(options: {
+  directory: string;
+  identity: unknown;
+  model: string;
+  system: string;
+  maxOutputTokens: number;
+  /** Explicitly increased cap for fresh attempts after an interruption or failure. */
+  retryOutputTokens?: number;
+  provider: ModelProvider;
+  context: RunContext;
+  usage: Usage;
+  parse: (value: unknown) => T;
+  run: (conversation: ConversationJob) => Promise<T>;
+}): Promise<T> {
+  const { directory, context, provider } = options;
+  context.signal.throwIfAborted();
+  if (!provider.openConversation)
+    throw new Error(
+      'Presentation stages require a provider with isolated conversations (use AnyAgent)',
+    );
+  await mkdir(directory, { recursive: true });
+  const hash = digest({
+    input: options.identity,
+    model: options.model,
+    system: options.system,
+    outputLimit: options.maxOutputTokens,
+  });
+  const existing = (await load(join(directory, 'accepted.json'))) as
+    { inputHash: string; result: unknown; resultHash: string } | undefined;
+  if (existing) {
+    if (existing.inputHash !== hash || existing.resultHash !== digest(existing.result))
+      throw new Error(
+        'Saved presentation job differs from its inputs or result hash: ' + directory,
+      );
+    return options.parse(existing.result);
+  }
+  const attempts = (await readdir(directory)).filter((n) => /^attempt-\d+$/.test(n)).sort();
+  const attempt = join(directory, 'attempt-' + String(attempts.length + 1).padStart(3, '0'));
+  await mkdir(attempt);
+  await save(join(attempt, 'input.json'), { inputHash: hash, input: options.identity });
+  const conversation = await provider.openConversation(context);
+  const history: ModelRequest['messages'][number][] = [{ role: 'system', content: options.system }];
+  let sequence = 0;
+  const ask: ConversationJob['ask'] = async (phase, prompt, parse) => {
+    history.push({ role: 'user', content: prompt });
+    for (let repair = 0; ; repair++) {
+      context.signal.throwIfAborted();
+      if (
+        options.usage.calls >= context.budget.maxModelCalls ||
+        options.usage.inputTokens >= context.budget.maxInputTokens ||
+        options.usage.outputTokens >= context.budget.maxOutputTokens
+      )
+        throw new Error('Presentation model budget exhausted');
+      options.usage.calls++;
+      const prefix = join(attempt, String(++sequence).padStart(2, '0') + '-' + phase);
+      const request: ModelRequest = {
+        model: options.model,
+        messages: [...history],
+        maxOutputTokens: Math.min(
+          attempts.length
+            ? (options.retryOutputTokens ?? options.maxOutputTokens)
+            : options.maxOutputTokens,
+          context.budget.maxOutputTokens - options.usage.outputTokens,
+        ),
+      };
+      await save(prefix + '.request.json', request);
+      let response: ModelResponse;
+      try {
+        response = await conversation.generate(request, context);
+      } catch (error) {
+        await save(prefix + '.failure.json', {
+          status: 'failed',
+          name: error instanceof Error ? error.name : 'Error',
+        });
+        throw error;
+      }
+      await save(prefix + '.response.json', response);
+      if (
+        ![response.inputTokens, response.outputTokens].every(
+          (n) => Number.isSafeInteger(n) && n! >= 0,
+        )
+      )
+        throw new Error('Model omitted token usage');
+      options.usage.inputTokens += response.inputTokens!;
+      options.usage.outputTokens += response.outputTokens!;
+      if (
+        options.usage.inputTokens > context.budget.maxInputTokens ||
+        options.usage.outputTokens > context.budget.maxOutputTokens
+      )
+        throw new Error('Presentation model budget exceeded');
+      history.push({ role: 'assistant', content: response.content });
+      try {
+        const result = parse(document(response.content));
+        await save(prefix + '.check.json', { passed: true, repair });
+        await save(join(attempt, phase + '.json'), result);
+        return result;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        await save(prefix + '.check.json', { passed: false, repair, issues: [message] });
+        if (repair >= context.budget.maxRepairRounds)
+          throw new Error(phase + ' validation failed: ' + message, { cause: error });
+        history.push({
+          role: 'user',
+          content:
+            '程序检查发现以下问题。请在本对话中修正，返回完整 JSON，不改变当前阶段的任务：\n' +
+            message,
+        });
+      }
+    }
+  };
+  try {
+    const result = options.parse(
+      await options.run({
+        ask,
+        save: (name, value) => save(join(attempt, name), value),
+        text: (name, value) => writeFile(join(attempt, name), value),
+      }),
+    );
+    await save(join(directory, 'accepted.json'), {
+      inputHash: hash,
+      resultHash: digest(result),
+      attempt: attempts.length + 1,
+      result,
+    });
+    return result;
+  } finally {
+    await conversation.close();
+  }
+}

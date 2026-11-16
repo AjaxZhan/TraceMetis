@@ -13,3 +13,9 @@ docs/RELATED_WORK.md
 DISPLAY_TEXT.md
 GOAL_DEFINITION.md
 PLAN.md
+README.python.md
+incremental/
+integrations/echo_controller/
+panel/
+# Kept byte-for-byte from the original Python/Skill instructions.
+plugins/presentation/prompts/

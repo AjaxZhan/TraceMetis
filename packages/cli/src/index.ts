@@ -17,6 +17,9 @@ Usage: tracemetis [--help | --version]
        tracemetis goals <actions.jsonl> --candidate <snapshot.json> --out <session.goals.json>
        tracemetis export-html <session.goals.json> --actions <session.actions.jsonl> --out <session.html>
          [--events <events.jsonl>] [--presentation <presentation.json>] [--title <title>]
+       tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl>
+         --out <presentation.json> --html <session.html> --run_dir <directory>
+         [--model <model>] [--client claude|codex|pi|cursor] [--events <events.jsonl>] [--material <file>] [--resume]
 
 Analyze trajectories in incremental batches. Use --finish when the run has ended,
 --watch for continuous reads, and --resume --run_dir <directory> to continue.
@@ -30,6 +33,11 @@ export function runCli(
   version: string,
   output: CliOutput,
 ): number | Promise<number> {
+  if (args[0] === 'generate-presentation') {
+    return import('./presentation.js').then(({ runPresentation }) =>
+      runPresentation(args.slice(1), output),
+    );
+  }
   if (args[0] === 'export-html') {
     return import('./export-html.js').then(({ runExportHtml }) =>
       runExportHtml(args.slice(1), output),

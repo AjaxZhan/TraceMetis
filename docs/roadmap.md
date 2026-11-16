@@ -83,9 +83,13 @@ fixture coverage; real-model acceptance remains a separate evaluation.
       and per-round audit records for both complete and growing logs.
 - [x] Goal-run checkpoint recovery, append verification, live watching and explicit completion.
 - [x] Claude, Codex, Pi and Cursor SDK session isolation under `~/.tracemetis`.
-- [ ] Automatic title, summary and detail generation.
+- [x] Display and detail stage plugins with AnyAgent conversations; per-node reader
+      questions, fact cards and lossless layout in three turns. The
+      `generate-presentation` command publishes the presentation and offline HTML.
 - [x] Local artifact storage, action-stage provenance and trajectory checkpoint recovery.
 - [ ] Presentation-stage checkpoint recovery.
+      Per-job audit recovery is implemented (completed nodes reused, partial nodes
+      restarted); integration with the general committed stage graph remains open.
 - [ ] Debug inspection by run, session and revision, including an explicitly selected check's evidence.
 - [x] Offline HTML exporter plugin with evidence navigation, rule-based expansion,
       action attribution, optional presentation input and `export-html` CLI.

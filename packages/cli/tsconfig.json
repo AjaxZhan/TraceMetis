@@ -25,6 +25,9 @@
     },
     {
       "path": "../../plugins/html-export"
+    },
+    {
+      "path": "../../plugins/presentation"
     }
   ]
 }

@@ -31,6 +31,50 @@ const request: ModelRequest = {
     { role: 'user', content: 'label this action' },
   ],
 };
+test('independent conversation handles retain their own three-turn history and close with the provider', async (t) => {
+  const prompts: AdapterContext[] = [];
+  const provider = new AnyAgentModelProvider({
+    stateDirectory: await storage(t),
+    client: 'codex',
+    role: 'reviewer',
+    adapter: adapter(async (c) => {
+      prompts.push(c);
+      return { output: '{}', usage: { inputTokens: 1, outputTokens: 1 } };
+    }),
+  });
+  const a = await provider.openConversation(ctx),
+    b = await provider.openConversation(ctx);
+  const first = await a.generate(request, ctx),
+    other = await b.generate(request, ctx);
+  const next = {
+    ...request,
+    messages: [
+      ...request.messages,
+      { role: 'assistant' as const, content: '{}' },
+      { role: 'user' as const, content: 'second turn' },
+    ],
+  };
+  const second = await a.generate(next, ctx);
+  const third = await a.generate(
+    {
+      ...next,
+      messages: [
+        ...next.messages,
+        { role: 'assistant', content: '{}' },
+        { role: 'user', content: 'third turn' },
+      ],
+    },
+    ctx,
+  );
+  assert.equal(first.conversationId, second.conversationId);
+  assert.equal(first.conversationId, third.conversationId);
+  assert.notEqual(first.conversationId, other.conversationId);
+  assert.equal(prompts[2]?.prompt, 'second turn');
+  assert.equal(prompts[3]?.prompt, 'third turn');
+  await provider.close();
+  await assert.rejects(async () => a.generate(request, ctx), /abort/i);
+  await assert.rejects(async () => b.generate(request, ctx), /abort/i);
+});
 function adapter(run: AgentAdapter['run']): AgentAdapter {
   return {
     id: 'codex',

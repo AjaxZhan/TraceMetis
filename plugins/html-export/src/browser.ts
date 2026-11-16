@@ -65,7 +65,7 @@ export function mountPage(data: PageData): void {
       case 'fields':
         return `<dl>${b.fields.map((f) => `<dt>${esc(f.label)}</dt><dd>${claim(f.value)}</dd>`).join('')}</dl>`;
       case 'table':
-        return `<div class="scroll-x"><table><thead><tr>${b.columns.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${b.rows.map((row) => `<tr>${row.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${b.evidence.map(evidence).join('')}`;
+        return `<div class="scroll-x"><table><thead><tr>${b.columns.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${b.rows.map((row) => `<tr>${row.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${b.evidence.length ? `<details class="sources"><summary>依据 · ${b.evidence.length}</summary>${b.evidence.map(evidence).join('')}</details>` : ''}`;
       case 'quote':
         return `${evidence(b.evidence)}${b.translation ? `<p>${esc(b.translation)}</p>` : ''}`;
     }
@@ -200,6 +200,7 @@ export function mountPage(data: PageData): void {
     const g = n.goal,
       c = n.constraint,
       p = n.presentation;
+    const fullTitle = g?.title ?? c?.description;
     const path: string[] = [];
     let parent = g?.parentId ?? c?.goalId;
     while (parent) {
@@ -249,8 +250,18 @@ export function mountPage(data: PageData): void {
       );
     el('detail').innerHTML =
       `<p class="crumb">${path.map(choose).join(' › ')}</p><h3>${mark(n)}${esc(p.title)}</h3><div class="chips"><span class="chip">${status[g?.status ?? c?.status ?? 'unknown']}</span>${g ? `<span class="chip">${kinds[g.kind]}</span>` : `<span class="chip">作用范围：${c?.goalId ? esc(title(c.goalId)) : '整个运行'}</span>`}</div>
+      ${fullTitle && fullTitle !== p.title ? `<p class="working-title">${esc(fullTitle)}</p>` : ''}
       ${p.summary ? section('结果', claim(p.summary)) : '<p class="muted">没有记录结果</p>'}
-      ${p.sections.map((s) => section(esc(s.heading), `${s.note ? `<p class="muted">${esc(s.note)}</p>` : ''}${s.blocks.map(block).join('')}`)).join('')}
+      ${p.sections
+        .map((s, i) =>
+          i === 0 && s.heading === '结论' && s.blocks.length === 1 && s.blocks[0]?.kind === 'text'
+            ? `<blockquote class="conclusion">${claim(s.blocks[0].claim)}</blockquote>`
+            : section(
+                esc(s.heading),
+                `${s.note ? `<p class="muted">${esc(s.note)}</p>` : ''}${s.blocks.map(block).join('')}`,
+              ),
+        )
+        .join('')}
       ${section('目标版本', (g?.versions ?? []).map((v) => `<details class="version"><summary>v${v.version} · ${esc(v.description)}</summary>${v.producedBy ? `<p>来自 ${choose(v.producedBy)}</p>` : ''}${claims(v.requirements)}${v.evidence.map(evidence).join('')}</details>`).join(''))}
       ${section('要求', claims(g?.requirements ?? []))}${section('停止条件与参数', claims(g?.parameters ?? []))}
       ${section(

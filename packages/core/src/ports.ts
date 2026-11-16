@@ -61,10 +61,20 @@ export interface ModelResponse {
   readonly model: string;
   readonly inputTokens?: number;
   readonly outputTokens?: number;
+  /** Durable SDK conversation and invocation identities, when the provider exposes them. */
+  readonly conversationId?: string;
+  readonly invocationId?: string;
+}
+
+export interface ModelConversation {
+  generate(request: ModelRequest, context: RunContext): Promise<ModelResponse>;
+  close(): Promise<void>;
 }
 
 export interface ModelProvider {
   generate(request: ModelRequest, context: RunContext): Promise<ModelResponse>;
+  /** An isolated conversation; successive generations retain its native history. */
+  openConversation?(context: RunContext): Promise<ModelConversation>;
 }
 
 /** Existing exporter name for the shared, framework-independent session view. */

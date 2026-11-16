@@ -49,6 +49,7 @@ export const BOUNDARIES = [
       '@tracemetis/model-cli',
       '@tracemetis/model-anyagent',
       '@tracemetis/html-export',
+      '@tracemetis/presentation',
     ],
     node: true,
     external: false,
