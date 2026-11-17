@@ -148,6 +148,7 @@ export interface AnalysisData {
   /** Encoded relative to the previous frame; see `decodeFrames`. */
   readonly frames: readonly FrameDelta[];
   readonly presentation?: Presentation;
+  readonly pendingDetails?: readonly string[];
   /** Static pages embed events; the service returns them per action. */
   readonly events?: readonly TraceEvent[];
 }
@@ -158,6 +159,8 @@ export interface AnalysisSnapshot {
   readonly actions: readonly Action[];
   readonly frames: readonly TimelineFrame[];
   readonly presentation?: Presentation;
+  /** Targets whose detail card the unfinished presentation phase has not written yet. */
+  readonly pendingDetails?: readonly string[];
 }
 
 export interface ActionDetail {
@@ -189,7 +192,11 @@ export type AnalysisEvent =
   | { readonly type: 'frames'; readonly from: number; readonly frames: readonly FrameDelta[] }
   | { readonly type: 'actions'; readonly from: number; readonly actions: readonly Action[] }
   | { readonly type: 'summary'; readonly summary: AnalysisSummary }
-  | { readonly type: 'presentation'; readonly presentation: Presentation };
+  | {
+      readonly type: 'presentation';
+      readonly presentation: Presentation;
+      readonly pendingDetails?: readonly string[];
+    };
 
 /* Configuration editor. API keys never leave the host; the browser sees only how they are set. */
 

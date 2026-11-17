@@ -8,8 +8,8 @@ import type {
 } from '@tracemetis/core';
 import { checkGoals } from '@tracemetis/core';
 import { PLUGIN_API_VERSION, type PluginDefinition } from '@tracemetis/plugin-sdk';
-import { makeContext, type Inputs } from './context.js';
-import { job, save, usage } from './journal.js';
+import { makeContext, type Inputs, type PresentationContext } from './context.js';
+import { digest, job, load, save, usage } from './journal.js';
 import {
   record,
   string,
@@ -130,6 +130,53 @@ export async function generateDisplay(
   return display(result, ctx, run.locale);
 }
 
+/** References a node's card may cite: its own data, plus actions its context mentions. */
+function allowedRefs(data: ReturnType<PresentationContext['forNode']>): Set<string> {
+  const allowed = new Set([...data.actions.map((a) => a.id), ...data.materials.map((m) => m.id)]);
+  // Parent and descendant descriptions in the explicit context may cite additional actions.
+  for (const match of JSON.stringify(data).matchAll(/"(a\d+|m\d+)"/g)) allowed.add(match[1]!);
+  return allowed;
+}
+
+function detail(value: unknown, ctx: PresentationContext, allowed: ReadonlySet<string>) {
+  const o = record(value),
+    qs = questions({ questions: o.questions }),
+    draft = card(o.card, qs, ctx, allowed),
+    plan = layout(o.layout, draft);
+  return { questions: qs, card: draft, layout: plan };
+}
+
+/**
+ * Reads the detail cards accepted so far without calling a model, for showing an unfinished
+ * details stage. Nodes without an accepted card keep their display text; `done` lists the
+ * targets whose card is included.
+ */
+export async function acceptedDetails(
+  directory: string,
+  inputs: Inputs & { 'presentation.display': Presentation },
+): Promise<{ presentation: Presentation; done: string[] }> {
+  const ctx = makeContext(inputs),
+    base = inputs['presentation.display'];
+  const done: string[] = [];
+  const nodes = await Promise.all(
+    base.nodes.map(async (node) => {
+      const alias = ctx.aliases.get(node.target.id);
+      if (!alias) return node;
+      const saved = (await load(join(directory, alias, 'accepted.json')).catch(() => undefined)) as
+        { result?: unknown; resultHash?: string } | undefined;
+      if (!saved?.result || saved.resultHash !== digest(saved.result)) return node;
+      try {
+        const d = detail(saved.result, ctx, allowedRefs(ctx.forNode(node.target.id)));
+        done.push(node.target.id);
+        return { ...node, sections: sections(d.card, d.layout, ctx) };
+      } catch {
+        return node;
+      }
+    }),
+  );
+  return { presentation: { ...base, nodes }, done };
+}
+
 export async function generateDetails(
   config: Config,
   model: ModelProvider,
@@ -165,19 +212,8 @@ export async function generateDetails(
         alias = ctx.aliases.get(entity.id)!,
         data = ctx.forNode(entity.id),
         node = base.nodes.find((n) => n.target.id === entity.id)!;
-      const allowed = new Set([
-        ...data.actions.map((a) => a.id),
-        ...data.materials.map((m) => m.id),
-      ]);
-      // Parent and descendant descriptions in the explicit context may cite additional actions.
-      for (const match of JSON.stringify(data).matchAll(/"(a\d+|m\d+)"/g)) allowed.add(match[1]!);
-      const validate = (value: unknown) => {
-        const o = record(value),
-          qs = questions({ questions: o.questions }),
-          draft = card(o.card, qs, ctx, allowed),
-          plan = layout(o.layout, draft);
-        return { questions: qs, card: draft, layout: plan };
-      };
+      const allowed = allowedRefs(data);
+      const validate = (value: unknown) => detail(value, ctx, allowed);
       try {
         const detail = await job({
           directory: join(config.directory, alias),

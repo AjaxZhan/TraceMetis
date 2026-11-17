@@ -20,6 +20,9 @@ export interface DetailContext {
   readonly actions: readonly Action[];
   /** Reader-facing cards; they describe the final frame only. */
   readonly presentation?: Presentation | undefined;
+  /** Targets of the presentation whose detail card is not written yet. */
+  readonly pending?: ReadonlySet<string>;
+  readonly pendingLabel?: string;
   readonly select: (key: string) => void;
   readonly seek: (index: number) => void;
   readonly openAction: (index: number) => void;
@@ -322,6 +325,10 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
     ctx.presentation && ctx.presentation.snapshotRevision === model.frame.revision
       ? ctx.presentation.nodes.find((n) => n.target.id === key.slice(2))
       : undefined;
+  const pending =
+    card &&
+    ctx.pending?.has(card.target.id) &&
+    h('span', { class: 'chip pending' }, ctx.pendingLabel ?? '详情生成中');
 
   if (constraint) {
     const c = constraint.constraint;
@@ -335,6 +342,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
           { class: 'd-head' },
           h('span', { class: `chip st st-${c.status}` }, STATUS_LABEL[c.status]),
           h('span', { class: 'chip' }, 'constraint'),
+          pending,
           h('h2', null, card?.title ?? constraint.title),
         ),
         h('p', null, c.description),
@@ -383,6 +391,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
         h('span', { class: `chip st st-${g.status}` }, STATUS_LABEL[g.status]),
         g.kind !== 'goal' && h('span', { class: 'chip' }, g.kind),
         g.track === 'side' && h('span', { class: 'chip' }, 'side work'),
+        pending,
         h('h2', null, card?.title ?? node.title),
       ),
       node.result && h('p', { class: 'result-line' }, node.result),

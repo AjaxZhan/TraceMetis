@@ -1,11 +1,16 @@
-import { readFile, stat } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { readFile, readdir, stat } from 'node:fs/promises';
+import { basename, join, sep } from 'node:path';
 import {
   defaultPresentation,
   parsePresentation,
   validateSessionView,
+  type Action,
+  type GoalSnapshot,
+  type Presentation,
   type SessionView,
+  type TraceEvent,
 } from '@tracemetis/runtime';
+import { acceptedDetails } from '@tracemetis/presentation';
 import {
   renderStaticPage,
   viewAnalysis,
@@ -23,6 +28,7 @@ export const analysisPaths = (directory: string) => ({
   lock: join(directory, '.running'),
   run: join(directory, 'goals'),
   presentation: join(directory, 'session.presentation.json'),
+  presentationRun: join(directory, 'presentation'),
   page: join(directory, 'session.html'),
 });
 
@@ -158,9 +164,76 @@ export async function readAnalysisFiles(directory: string): Promise<AnalysisFile
   };
 }
 
+export interface PresentationState {
+  readonly presentation?: Presentation;
+  /** Targets whose detail card is not written yet; empty once the phase has finished. */
+  readonly pending: readonly string[];
+}
+
+/**
+ * Detail cards for the latest tree. While the presentation phase is unfinished, the cards
+ * accepted so far are merged into the display titles and conclusions; the rest are pending.
+ */
+export async function readPresentation(
+  directory: string,
+  snapshot: GoalSnapshot,
+  input: { readonly actions: readonly Action[]; readonly events: readonly TraceEvent[] },
+): Promise<PresentationState> {
+  const paths = analysisPaths(directory);
+  const saved = await optional<unknown>(paths.presentation);
+  if (saved !== undefined)
+    try {
+      return { presentation: parsePresentation(saved, snapshot), pending: [] };
+    } catch {
+      // A presentation of an older revision no longer matches; try the unfinished run.
+    }
+  const display = await optional<unknown>(join(paths.presentationRun, 'display.presentation.json'));
+  if (display === undefined) return { pending: [] };
+  try {
+    const base = parsePresentation(display, snapshot);
+    const manifest = await optional<{ sourcePaths?: unknown }>(
+      join(paths.presentationRun, 'manifest.json'),
+    );
+    const materialDirectory = join(directory, 'inputs', 'materials') + sep;
+    const materials: Record<string, string> = Object.create(null);
+    for (const path of Array.isArray(manifest?.sourcePaths) ? manifest.sourcePaths : [])
+      if (typeof path === 'string' && path.startsWith(materialDirectory))
+        materials[basename(path)] = await readFile(path, 'utf8');
+    const { presentation, done } = await acceptedDetails(join(paths.presentationRun, 'nodes'), {
+      'analysis.snapshot': snapshot,
+      'trace.actions': input.actions,
+      'trace.events': input.events,
+      'presentation.materials': materials,
+      'presentation.display': base,
+    });
+    const written = new Set(done);
+    return {
+      presentation: parsePresentation(presentation, snapshot),
+      pending: presentation.nodes.map((n) => n.target.id).filter((id) => !written.has(id)),
+    };
+  } catch {
+    return { pending: [] };
+  }
+}
+
+/** Accepted cards of an unfinished presentation phase, for change detection. */
+export async function acceptedCards(directory: string): Promise<string> {
+  const nodes = join(analysisPaths(directory).presentationRun, 'nodes');
+  const names = await readdir(nodes).catch(() => [] as string[]);
+  const found = await Promise.all(
+    names.map((name) =>
+      stat(join(nodes, name, 'accepted.json')).then(
+        (info) => name + '@' + info.mtimeMs,
+        () => '',
+      ),
+    ),
+  );
+  return found.filter(Boolean).sort().join(',');
+}
+
 /**
  * The analysis as an exportable view with its timeline. An unfinished analysis shows its
- * latest committed tree; detail cards exist only once the presentation phase has run.
+ * latest committed tree with the detail cards written so far.
  */
 export async function analysisView(directory: string, reader?: RunReader): Promise<SessionView> {
   const run = reader ?? new RunReader(analysisPaths(directory).run);
@@ -169,15 +242,9 @@ export async function analysisView(directory: string, reader?: RunReader): Promi
   if (!last) throw new Error('The analysis has no committed batch yet');
   const { events, actions } = await run.latestInput();
   const snapshot = last.snapshot;
-  const saved = await optional<unknown>(analysisPaths(directory).presentation);
-  let presentation = defaultPresentation(snapshot);
-  if (saved !== undefined) {
-    try {
-      presentation = parsePresentation(saved, snapshot);
-    } catch {
-      // A presentation of an older revision no longer matches; keep the plain tree.
-    }
-  }
+  const presentation =
+    (await readPresentation(directory, snapshot, { events, actions })).presentation ??
+    defaultPresentation(snapshot);
   const view: SessionView = {
     sessionId: snapshot.sessionId,
     events,

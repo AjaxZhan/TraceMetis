@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { appendFile, mkdir, readFile, readdir, stat } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
-import { parsePresentation, type GoalSnapshot, type Presentation } from '@tracemetis/runtime';
+import type { GoalSnapshot } from '@tracemetis/runtime';
 import {
   HostError,
   type ActionDetail,
@@ -24,11 +24,14 @@ import {
   type WebHost,
 } from '@tracemetis/web';
 import {
+  acceptedCards,
   agentUsage,
   analysisPaths,
   readAnalysisFiles,
+  readPresentation,
   renderAnalysisPage,
   type AnalysisFiles,
+  type PresentationState,
 } from './analysis-files.js';
 import { readConfig, type UserConfig } from './config.js';
 import { configView, discoverModels, saveConfigView } from './config-editor.js';
@@ -92,7 +95,7 @@ interface Tracked {
   log: string[];
   /** Error of the last run this process started, until the next one starts. */
   lastError?: string;
-  presentation?: { key: string; value: Presentation | undefined };
+  presentation?: { key: string; value: PresentationState };
 }
 
 const LOG_LINES = 2000;
@@ -402,7 +405,14 @@ export class Workbench implements WebHost {
         t.checkedAt = now;
         const paths = analysisPaths(t.record.directory);
         const signature = await signatureOf(
-          [paths.state, paths.goalState, paths.lock, paths.page, join(paths.run, 'batches.json')],
+          [
+            paths.state,
+            paths.goalState,
+            paths.lock,
+            paths.page,
+            paths.presentation,
+            join(paths.run, 'batches.json'),
+          ],
           paths.run,
         );
         if (signature === t.signature) continue;
@@ -669,18 +679,22 @@ export class Workbench implements WebHost {
     return t.summary!;
   }
 
-  private async presentation(t: Tracked, snapshot: GoalSnapshot) {
-    const path = analysisPaths(t.record.directory).presentation;
-    const info = await stat(path).catch(() => undefined);
-    const key = info ? `${info.mtimeMs}:${info.size}:${snapshot.revision}` : '';
+  private async presentation(t: Tracked, snapshot: GoalSnapshot): Promise<PresentationState> {
+    const { directory } = t.record;
+    const paths = analysisPaths(directory);
+    const version = (path: string) =>
+      stat(path).then(
+        (info) => `${info.mtimeMs}:${info.size}`,
+        () => '',
+      );
+    const key = [
+      snapshot.revision,
+      await version(paths.presentation),
+      await version(join(paths.presentationRun, 'display.presentation.json')),
+      await acceptedCards(directory),
+    ].join('|');
     if (t.presentation?.key === key) return t.presentation.value;
-    let value: Presentation | undefined;
-    if (info)
-      try {
-        value = parsePresentation(JSON.parse(await readFile(path, 'utf8')) as unknown, snapshot);
-      } catch {
-        value = undefined;
-      }
+    const value = await readPresentation(directory, snapshot, await t.reader.latestInput());
     t.presentation = { key, value };
     return value;
   }
@@ -691,12 +705,13 @@ export class Workbench implements WebHost {
     await this.refresh(t);
     const progress = await t.reader.read(false);
     const last = progress.frames.at(-1);
-    const presentation = last ? await this.presentation(t, last.snapshot) : undefined;
+    const shown = last ? await this.presentation(t, last.snapshot) : { pending: [] };
     return {
       summary: t.summary!,
       actions: progress.actions,
       frames: progress.frames,
-      ...(presentation ? { presentation } : {}),
+      ...(shown.presentation ? { presentation: shown.presentation } : {}),
+      ...(shown.presentation && shown.pending.length ? { pendingDetails: shown.pending } : {}),
     };
   }
 

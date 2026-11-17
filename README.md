@@ -188,7 +188,7 @@ npm start -- export /tmp/g5c-complete --out /tmp/g5c.html --title "G5-C"
 `~/.tracemetis/analyses/`). The page holds the tree, detail cards, raw events and every
 committed batch, so the timeline replays how the tree was built. It opens from disk and
 loads nothing from the network. An unfinished analysis exports the tree committed so
-far. Export is deterministic and makes no model calls. Programs can render the same page
+far, with the detail cards written so far. Export is deterministic and makes no model calls. Programs can render the same page
 with `renderExport` or the `tracemetis.web-export` exporter plugin; see the
 [web plugin guide](plugins/web/README.md#static-export).
 
@@ -333,7 +333,7 @@ The published `.state.json` carries the same position as `current`
 (`{stage, from, to}`) and the agents of each stage, so the web app shows the step,
 the action count and the agents and models in use. While the detail cards are written,
 `analysis.state.json` carries `details` (`{done, total, failed}`) and the page shows
-"Writing node details 12 of 110…".
+"Writing node details 12 of 110…". Each card appears as soon as it is accepted; nodes without one keep their tree title and conclusion and are marked 详情生成中 (详情未生成 once the run has stopped).
 
 ## Goal generation and checks
 

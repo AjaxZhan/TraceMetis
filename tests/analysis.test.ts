@@ -11,6 +11,7 @@ import { emptyConfig, type UserConfig } from '../packages/cli/dist/config.js';
 import { Workbench, type AnalysisRunner } from '../packages/cli/dist/workbench.js';
 import { announceAnalysis } from '../packages/cli/dist/service.js';
 import { RunReader } from '../packages/cli/dist/frames.js';
+import { readPresentation } from '../packages/cli/dist/analysis-files.js';
 import {
   parseActions,
   parseEvents,
@@ -159,6 +160,11 @@ const message = (i: number) => ({
 });
 const jsonl = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
 const json = async (path: string) => JSON.parse(await readFile(path, 'utf8'));
+const jsonLines = async (path: string) =>
+  (await readFile(path, 'utf8'))
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as unknown);
 /** The short fixture logs keep several batches with the earlier 8–14 limits. */
 const smallBatches = ['--batch_min', '8', '--batch_max', '14'];
 async function fixture(t: TestContext, format = 'claude-code', count = 17) {
@@ -308,8 +314,22 @@ test('an interrupted presentation resumes without repeating goal analysis or nam
   assert.equal(await f.run(), 1);
   assert.equal((await json(join(f.out, 'analysis.state.json'))).phase, 'presentation');
   await assert.rejects(readFile(join(f.out, 'session.html')), /ENOENT/);
+  // The web service already shows the cards accepted before the failure.
+  const snapshot = parseGoalSnapshot(await json(join(f.out, 'session.goals.json')));
+  const input = {
+    actions: parseActions(await jsonLines(join(f.out, 'session.actions.jsonl'))),
+    events: parseEvents(await jsonLines(join(f.out, 'session.events.jsonl'))),
+  };
+  const partial = await readPresentation(f.out, snapshot, input);
+  const failed = snapshot.goals[0]!.id;
+  assert.deepEqual(partial.pending, [failed]);
+  for (const node of partial.presentation!.nodes)
+    assert.equal(node.sections.length > 0, node.target.id !== failed, node.target.id);
   const before = f.model.calls.length;
   assert.equal(await f.run(['--resume']), 0, f.errors());
+  const finished = await readPresentation(f.out, snapshot, input);
+  assert.deepEqual(finished.pending, []);
+  assert.ok(finished.presentation!.nodes.every((n) => n.sections.length > 0));
   assert.deepEqual(
     f.model.calls.slice(before).map((c) => c.phase),
     ['questions', 'card', 'layout'],

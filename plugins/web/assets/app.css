@@ -275,6 +275,11 @@ a:focus-visible,
   color: var(--live);
 }
 
+.chip.pending {
+  background: color-mix(in srgb, var(--run) 12%, transparent);
+  color: var(--run);
+}
+
 .badge {
   display: inline-flex;
   align-items: center;

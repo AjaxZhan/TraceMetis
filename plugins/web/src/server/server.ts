@@ -140,6 +140,7 @@ export function analysisData(snapshot: AnalysisSnapshot): AnalysisData {
     actions: snapshot.actions,
     frames: encodeFrames(snapshot.frames),
     ...(snapshot.presentation ? { presentation: snapshot.presentation } : {}),
+    ...(snapshot.pendingDetails ? { pendingDetails: snapshot.pendingDetails } : {}),
   };
 }
 
@@ -201,9 +202,14 @@ class AnalysisStream {
       this.write({ type: 'actions', from: actionFrom, actions: after.actions.slice(actionFrom) });
     if (
       after.presentation &&
-      JSON.stringify(after.presentation) !== JSON.stringify(before.presentation)
+      (JSON.stringify(after.presentation) !== JSON.stringify(before.presentation) ||
+        JSON.stringify(after.pendingDetails) !== JSON.stringify(before.pendingDetails))
     )
-      this.write({ type: 'presentation', presentation: after.presentation });
+      this.write({
+        type: 'presentation',
+        presentation: after.presentation,
+        ...(after.pendingDetails ? { pendingDetails: after.pendingDetails } : {}),
+      });
     if (JSON.stringify(after.summary) !== JSON.stringify(before.summary))
       this.write({ type: 'summary', summary: after.summary });
   }

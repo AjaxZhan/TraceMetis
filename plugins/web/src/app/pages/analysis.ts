@@ -80,6 +80,7 @@ export const analysisPage: Page = (container, ctx, id) => {
           actions: event.data.actions,
           frames,
           presentation: event.data.presentation,
+          pendingDetails: event.data.pendingDetails,
         });
         showSummary(event.data.summary);
         return;
@@ -96,7 +97,7 @@ export const analysisPage: Page = (container, ctx, id) => {
         showSummary(event.summary);
         return;
       case 'presentation':
-        viewer.setPresentation(event.presentation);
+        viewer.setPresentation(event.presentation, event.pendingDetails);
         return;
     }
   });

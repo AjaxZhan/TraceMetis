@@ -20,6 +20,7 @@ export interface ViewerData {
   readonly actions: readonly Action[];
   readonly frames: readonly TimelineFrame[];
   readonly presentation?: Presentation | undefined;
+  readonly pendingDetails?: readonly string[] | undefined;
 }
 
 const LEVELS: readonly Level[] = ['auto', 0, 1, 2, 3, 'all'];
@@ -43,6 +44,7 @@ export class Viewer {
   private users: number[] = [];
   private summary: AnalysisSummary | undefined;
   private presentation: Presentation | undefined;
+  private pending: ReadonlySet<string> = new Set();
   private index = -1;
   private following: boolean;
   private playing = false;
@@ -210,6 +212,7 @@ export class Viewer {
     this.setActionsInternal(data.actions);
     this.summary = data.summary;
     this.presentation = data.presentation;
+    this.pending = new Set(data.pendingDetails);
     this.models.clear();
     this.index = this.frames.length - 1;
     this.shown = undefined;
@@ -244,8 +247,9 @@ export class Viewer {
     this.updateTimeline();
   }
 
-  setPresentation(presentation: Presentation) {
+  setPresentation(presentation: Presentation, pending: readonly string[] = []) {
     this.presentation = presentation;
+    this.pending = new Set(pending);
     this.renderDetail();
   }
 
@@ -397,6 +401,11 @@ export class Viewer {
       frames: this.frames,
       actions: this.actions,
       presentation: this.index === this.frames.length - 1 ? this.presentation : undefined,
+      pending: this.pending,
+      pendingLabel:
+        this.summary?.state === 'running' && this.summary.phase === 'presentation'
+          ? '详情生成中'
+          : '详情未生成',
       select: (key) => this.select(key),
       seek: (index) => {
         this.pause();
