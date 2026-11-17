@@ -71,7 +71,13 @@ export function analysisButtons(s: AnalysisSummary, options: ButtonOptions): HTM
         () => options.control('cancel'),
       ),
     );
-  if (s.managed && s.mode === 'live' && s.state !== 'complete' && s.state !== 'queued')
+  // An ended run has no job here, but any process may resume or finish it.
+  if (
+    s.mode === 'live' &&
+    s.state !== 'complete' &&
+    s.state !== 'queued' &&
+    (s.managed || s.state !== 'running')
+  )
     result.push(
       button(
         'Finish',
@@ -80,7 +86,7 @@ export function analysisButtons(s: AnalysisSummary, options: ButtonOptions): HTM
         'primary',
       ),
     );
-  if (s.managed && (s.state === 'stopped' || s.state === 'failed' || s.state === 'cancelled'))
+  if (s.state === 'stopped' || s.state === 'failed' || s.state === 'cancelled')
     result.push(
       button(
         s.mode === 'live' ? 'Resume watching' : 'Resume',
