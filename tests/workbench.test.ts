@@ -11,6 +11,7 @@ import { claudeCodeSource, codexSource } from '@tracemetis/trajectory';
 import { SessionLibrary } from '../packages/cli/dist/library.js';
 import { configView, discoverModels, saveConfigView } from '../packages/cli/dist/config-editor.js';
 import { readConfig, serializeConfig } from '../packages/cli/dist/config.js';
+import { Workbench } from '../packages/cli/dist/workbench.js';
 
 const jsonl = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
 
@@ -436,4 +437,77 @@ test('model discovery asks the provider with its protocol and never echoes the k
   );
   assert.match(failure!, /rejected the API key \(HTTP 401\).*Type the model name/);
   assert.ok(!failure!.includes(secret));
+});
+
+test('start dialog choices become analysis flags, are validated and are remembered', async (t) => {
+  const root = await temporary(t);
+  const configPath = join(root, 'config.json');
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      prefill: 'settings',
+      agent: { client: 'claude' },
+      models: { fast: { model: 'haiku' }, deep: { model: 'opus' } },
+    }),
+  );
+  const file = join(root, 'log.jsonl');
+  await writeFile(file, jsonl(claudeRows('dialog', '/work/dialog', 'Explain the cache')));
+  const calls: string[][] = [];
+  const workbench = await Workbench.open({
+    workDirectory: join(root, 'work'),
+    configPath,
+    version: 'test',
+    mode: 'service',
+    runAnalysis: async (args) => {
+      calls.push([...args]);
+      return 1;
+    },
+  });
+  t.after(() => workbench.close());
+  const entry = await workbench.importSession(file);
+  const before = await workbench.config();
+  assert.equal(before.prefill, 'settings');
+  assert.equal(before.lastUsed, undefined);
+
+  await assert.rejects(
+    workbench.startAnalyses({
+      sessions: [entry.id],
+      agents: { agent: { model: 'missing' }, stages: {} },
+    }),
+    /“missing” is not defined/,
+  );
+  await assert.rejects(
+    workbench.startAnalyses({
+      sessions: [entry.id],
+      agents: { agent: { client: 'nobody' }, stages: {} },
+    }),
+    /Unsupported agent/,
+  );
+  assert.equal(calls.length, 0);
+
+  const agents = {
+    agent: { client: 'codex', model: 'deep' },
+    stages: { name: { model: 'fast' }, present: { client: 'claude' } },
+  };
+  const [started] = await workbench.startAnalyses({ sessions: [entry.id], agents });
+  const deadline = Date.now() + 10_000;
+  while (!calls.length && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+  const args = calls[0]!;
+  const flag = (name: string) => args[args.indexOf(name) + 1];
+  assert.equal(flag('--agent'), 'codex');
+  assert.equal(flag('--model'), 'deep');
+  assert.equal(flag('--name_model'), 'fast');
+  assert.equal(flag('--present_agent'), 'claude');
+  assert.ok(!args.includes('--label_agent'), 'stages without a choice follow the default');
+  assert.deepEqual((await workbench.config()).lastUsed, agents);
+
+  // A run that failed before writing anything starts again with the same choices.
+  while (
+    (await workbench.analyses()).find((a) => a.id === started!.id)!.managed &&
+    Date.now() < deadline
+  )
+    await new Promise((r) => setTimeout(r, 20));
+  await workbench.control(started!.id, 'resume');
+  while (calls.length < 2 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(calls[1], args);
 });

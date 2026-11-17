@@ -5,7 +5,9 @@ import type { GoalSnapshot } from '@tracemetis/runtime';
 import {
   HostError,
   type ActionDetail,
+  type AgentChoices,
   type AgentFormat,
+  type AgentSetting,
   type AnalysisControl,
   type AnalysisMode,
   type AnalysisSnapshot,
@@ -33,7 +35,8 @@ import {
   type AnalysisFiles,
   type PresentationState,
 } from './analysis-files.js';
-import { readConfig, type UserConfig } from './config.js';
+import { resolveAgents } from './agents.js';
+import { STAGES, readConfig, type UserConfig } from './config.js';
 import { configView, discoverModels, saveConfigView } from './config-editor.js';
 import { RunReader } from './frames.js';
 import { writeJson } from './goal-run.js';
@@ -72,6 +75,46 @@ interface AnalysisRecord {
   readonly origin: 'service' | 'command';
   /** Why the first run failed before it wrote anything. */
   readonly error?: string;
+  /** Agent and model flags chosen when it was started; a resume reads them from its manifest. */
+  readonly agentArgs?: readonly string[];
+}
+
+/** Flags of `tracemetis analyze` for choices made in the start dialog. */
+function agentArgs(config: UserConfig, choices: AgentChoices | undefined): string[] {
+  if (choices === undefined) return [];
+  if (!choices || typeof choices !== 'object' || !choices.agent || !choices.stages)
+    throw new HostError('Expected agent choices with agent and stages');
+  const args: string[] = [];
+  const add = (prefix: string, setting: AgentSetting | undefined, where: string) => {
+    if (setting === undefined) return;
+    if (!setting || typeof setting !== 'object') throw new HostError(`Invalid choice for ${where}`);
+    const { client, model } = setting;
+    if (client !== undefined && typeof client !== 'string')
+      throw new HostError(`Invalid agent for ${where}`);
+    // A flag may also name a raw model; the dialog offers only model configurations.
+    if (model !== undefined && (typeof model !== 'string' || !Object.hasOwn(config.models, model)))
+      throw new HostError(`${where}: model configuration “${String(model)}” is not defined`);
+    if (client) args.push(`--${prefix}agent`, client);
+    if (model) args.push(`--${prefix}model`, model);
+  };
+  add('', choices.agent, 'the default');
+  for (const [stage, setting] of Object.entries(choices.stages)) {
+    if (!STAGES.some((s) => s === stage)) throw new HostError('Unknown stage ' + stage);
+    add(stage + '_', setting, stage);
+  }
+  const pick = (setting: AgentSetting | undefined) => ({
+    ...(setting?.client ? { client: setting.client } : {}),
+    ...(setting?.model ? { model: setting.model } : {}),
+  });
+  try {
+    resolveAgents(config, {
+      default: pick(choices.agent),
+      ...Object.fromEntries(STAGES.map((s) => [s, pick(choices.stages[s])])),
+    });
+  } catch (error) {
+    throw new HostError((error as Error).message);
+  }
+  return args;
 }
 
 interface Job {
@@ -240,9 +283,18 @@ export class Workbench implements WebHost {
     return this.requireLibrary().import(path, format);
   }
 
-  config(): Promise<ConfigView> {
+  private get lastUsedPath() {
+    return join(this.options.workDirectory, 'analyses', 'last-agents.json');
+  }
+
+  async config(): Promise<ConfigView> {
     this.requireLibrary();
-    return configView(this.options.configPath);
+    const view = await configView(this.options.configPath);
+    const last = await readFile(this.lastUsedPath, 'utf8').then(
+      (text) => JSON.parse(text) as AgentChoices,
+      () => undefined,
+    );
+    return last ? { ...view, lastUsed: last } : view;
   }
 
   async saveConfig(input: ConfigInput): Promise<ConfigView> {
@@ -508,6 +560,7 @@ export class Workbench implements WebHost {
     if (new Set(entries).size !== entries.length)
       throw new HostError('A session is listed more than once', 409);
     const live = request.live === true;
+    const chosen = agentArgs(await readConfig(this.options.configPath), request.agents);
     const started: AnalysisSummary[] = [];
     for (const entry of entries) {
       const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
@@ -523,6 +576,7 @@ export class Workbench implements WebHost {
         session: entry.id,
         createdAt: new Date().toISOString(),
         origin: 'service',
+        ...(chosen.length ? { agentArgs: chosen } : {}),
       };
       await this.saveRecord(record);
       await library.linkAnalysis(entry.id, record.id);
@@ -530,6 +584,7 @@ export class Workbench implements WebHost {
       this.enqueue(t, this.arguments(t, live ? 'watch' : 'start'));
       started.push(t.summary!);
     }
+    if (request.agents) await writeJson(this.lastUsedPath, request.agents);
     this.analysesChanged();
     return started;
   }
@@ -576,8 +631,8 @@ export class Workbench implements WebHost {
     const source = files?.manifest?.sourcePath ?? record.source;
     if (!format || !source) throw new HostError('The analysis does not record its source log', 409);
     const args = [format, source, '--out', record.directory];
-    if (step === 'start') return args;
-    if (step === 'watch') return [...args, '--watch'];
+    if (step === 'start') return [...args, ...(record.agentArgs ?? [])];
+    if (step === 'watch') return [...args, ...(record.agentArgs ?? []), '--watch'];
     const manifest = files?.manifest;
     // Resume with the models and inputs the analysis started with, not today's settings.
     const extra: string[] = [];

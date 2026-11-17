@@ -3,6 +3,7 @@ import {
   estimateTokens,
   type AgentFormat,
   type AnalysisSummary,
+  type ConfigView,
   type ConsentState,
   type ScanProgress,
   type SessionEntry,
@@ -11,6 +12,7 @@ import { api } from '../api.js';
 import type { Page } from '../app.js';
 import { bytes, compact, h, modal, plural, relative, replace, stamp, toast } from '../dom.js';
 import { newActions } from '../agents.js';
+import { agentPicker, prefilled } from './agent-picker.js';
 import { STATE_LABEL, active, runsBySession, sessionRunsHref } from './common.js';
 
 const ACTIVE_MS = 10 * 60 * 1000;
@@ -594,13 +596,63 @@ export const sessionsPage: Page = (container, ctx) => {
   }
 
   function confirmStart(chosen: readonly SessionEntry[], live: boolean) {
-    const t = tokens(chosen);
     const runCount = (s: SessionEntry) => Math.max(runs.get(s.id)?.length ?? 0, s.analyses.length);
     const again = chosen.filter((s) => runCount(s) > 0);
     const repeat = chosen.length === 1 && again.length === 1;
+    const title = live
+      ? 'Watch a running session'
+      : repeat
+        ? 'Re-analyze this session'
+        : chosen.length === 1
+          ? 'Analyze this session'
+          : `Analyze ${chosen.length} sessions`;
+    if (!again.length) {
+      chooseAgents(chosen, live, title, repeat);
+      return;
+    }
+    const proceed = h('button', { class: 'button primary' }, 'Continue');
+    const warning = modal(
+      h(
+        'div',
+        { class: 'confirm' },
+        h(
+          'p',
+          { class: 'warn-note' },
+          h(
+            'b',
+            null,
+            repeat
+              ? `This session was analyzed ${runCount(chosen[0]!) === 1 ? 'once' : `${runCount(chosen[0]!)} times`} before. `
+              : `${again.length} of these sessions were analyzed before. `,
+          ),
+          'Starting creates another, separate analysis and repeats every model call; earlier analyses are kept and stay available.',
+        ),
+        h(
+          'div',
+          { class: 'modal-actions' },
+          h('button', { class: 'button quiet', onclick: () => warning.close() }, 'Cancel'),
+          proceed,
+        ),
+      ),
+      { title },
+    );
+    proceed.addEventListener('click', () => {
+      warning.close();
+      chooseAgents(chosen, live, title, repeat);
+    });
+  }
+
+  /** Confirms the sessions with the agents and models to use, prefilled as Settings ask. */
+  function chooseAgents(
+    chosen: readonly SessionEntry[],
+    live: boolean,
+    title: string,
+    repeat: boolean,
+  ) {
+    const t = tokens(chosen);
     const start = h(
       'button',
-      { class: 'button primary' },
+      { class: 'button primary', disabled: true },
       live
         ? 'Start watching'
         : repeat
@@ -609,20 +661,31 @@ export const sessionsPage: Page = (container, ctx) => {
             ? 'Start analysis'
             : `Start ${chosen.length} analyses`,
     );
-    const warning =
-      again.length > 0 &&
-      h(
-        'p',
-        { class: 'warn-note' },
-        h(
-          'b',
-          null,
-          repeat
-            ? `This session was analyzed ${runCount(chosen[0]!) === 1 ? 'once' : `${runCount(chosen[0]!)} times`} before. `
-            : `${again.length} of these sessions were analyzed before. `,
-        ),
-        'Starting creates another, separate analysis and repeats every model call; earlier analyses are kept and stay available.',
-      );
+    let picker: ReturnType<typeof agentPicker> | undefined;
+    const agents = h('div', { class: 'agents-choice' }, h('p', { class: 'muted' }, 'Loading…'));
+    const note = h('span', { class: 'muted small' });
+    const show = (view: ConfigView) => {
+      if (!picker) {
+        const { choices, from } = prefilled(view);
+        picker = agentPicker(choices);
+        note.textContent =
+          from === 'last'
+            ? 'Prefilled with the choices of your last analysis.'
+            : 'Prefilled from Settings.';
+        agents.replaceChildren(picker.element);
+      }
+      picker.show(view);
+      start.disabled = false;
+    };
+    const load = () =>
+      api.get<ConfigView>('/api/config').then(show, (error: unknown) => {
+        agents.replaceChildren(h('p', { class: 'warn' }, (error as Error).message));
+      });
+    // Providers and models added in Settings, in another tab, show up here.
+    const off = ctx.on((event) => {
+      if (event.type === 'config') void load();
+    });
+    void load();
     const dialog = modal(
       h(
         'div',
@@ -643,7 +706,7 @@ export const sessionsPage: Page = (container, ctx) => {
           : h(
               'p',
               null,
-              `Each session is analyzed separately with the agent and model service chosen in Settings. Analyses run two at a time, and you can watch every tree being built.`,
+              `Each session is analyzed separately with the agents and models below. Analyses run two at a time, and you can watch every tree being built.`,
             ),
         h(
           'ul',
@@ -660,8 +723,30 @@ export const sessionsPage: Page = (container, ctx) => {
             ),
           chosen.length > 12 && h('li', { class: 'muted' }, `and ${chosen.length - 12} more`),
         ),
-        warning,
         estimateNote(t),
+        h(
+          'section',
+          { class: 'agents-section' },
+          h(
+            'div',
+            { class: 'agents-head' },
+            h('h3', null, 'Agents and models'),
+            h('span', { class: 'grow' }),
+            h(
+              'a',
+              {
+                class: 'button small quiet',
+                href: '#/settings',
+                target: '_blank',
+                rel: 'opener',
+                title: 'Opens Settings in a new tab; saved changes show up here',
+              },
+              'Manage providers and models',
+            ),
+          ),
+          note,
+          agents,
+        ),
         h(
           'div',
           { class: 'modal-actions' },
@@ -669,22 +754,16 @@ export const sessionsPage: Page = (container, ctx) => {
           start,
         ),
       ),
-      {
-        title: live
-          ? 'Watch a running session'
-          : repeat
-            ? 'Re-analyze this session'
-            : chosen.length === 1
-              ? 'Analyze this session'
-              : `Analyze ${chosen.length} sessions`,
-      },
+      { title, wide: true, onClose: off },
     );
     start.addEventListener('click', async () => {
+      if (!picker) return;
       start.disabled = true;
       try {
         const started = await api.post<AnalysisSummary[]>('/api/analyses', {
           sessions: chosen.map((s) => s.id),
           ...(live ? { live: true } : {}),
+          agents: picker.value(),
         });
         dialog.close();
         for (const s of chosen) selected.delete(s.id);

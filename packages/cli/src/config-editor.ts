@@ -158,6 +158,7 @@ export async function configView(path: string): Promise<ConfigView> {
     path,
     exists: await exists(path),
     ...(config.engine ? { engine: config.engine } : {}),
+    ...(config.prefill ? { prefill: config.prefill } : {}),
     agent: { ...config.agent },
     stages: Object.fromEntries(
       STAGES.flatMap((s) => (config.stages[s] ? [[s, { ...config.stages[s] }]] : [])),
@@ -210,6 +211,7 @@ export async function saveConfigView(path: string, input: ConfigInput): Promise<
     // The form does not edit budgets; they stay as the file has them.
     const config = { ...emptyConfig(), budgets: old.budgets };
     if (input.engine) apply(config, 'engine', input.engine);
+    if (input.prefill) apply(config, 'prefill', input.prefill);
     const providers = new Set<string>();
     for (const provider of input.providers) {
       const name = unique('Provider', providers, provider?.name);

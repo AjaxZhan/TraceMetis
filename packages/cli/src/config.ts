@@ -50,8 +50,13 @@ export const DEFAULT_BUDGETS = {
   },
 } as const satisfies Record<BudgetName, BudgetSetting>;
 
+export const PREFILLS = ['last', 'settings'] as const;
+export type Prefill = (typeof PREFILLS)[number];
+
 export type UserConfig = {
   engine?: 'anyagent' | 'cli';
+  /** What the web service's start dialog proposes: the last start's choices (default) or these settings. */
+  prefill?: Prefill;
   agent: AgentSetting;
   stages: Partial<Record<Stage, AgentSetting>>;
   providers: Record<string, ProviderConfig>;
@@ -88,6 +93,7 @@ const retiredKeys = ['reviewer', 'review_service', 'review_model'];
 const usage = `Usage: tracemetis config [--global] <key> [<value>]
        tracemetis config [--global] get <key> | set [--stdin] <key> [<value>] | unset <key> | list
 Keys: engine
+      prefill                               ${PREFILLS.join('|')}: what the web start dialog proposes
       agent.{client,model}                  default agent and model configuration
       stage.<${STAGES.join('|')}>.{client,model}
       provider.<name>.{${providerFields.join(',')}}
@@ -100,6 +106,7 @@ List masks API keys. An explicit get prints the selected value.
 
 type Path =
   | { readonly kind: 'engine' }
+  | { readonly kind: 'prefill' }
   | { readonly kind: 'agent'; readonly field: (typeof agentFields)[number] }
   | { readonly kind: 'stage'; readonly stage: Stage; readonly field: (typeof agentFields)[number] }
   | {
@@ -117,6 +124,7 @@ function keyPath(key: string): Path {
   const parts = key.split('.');
   const section = parts[0]!.toLowerCase();
   if (parts.length === 1 && section === 'engine') return { kind: 'engine' };
+  if (parts.length === 1 && section === 'prefill') return { kind: 'prefill' };
   if (parts.length === 2 && section === 'agent') {
     const field = pick(agentFields, parts[1]);
     if (field) return { kind: 'agent', field };
@@ -148,8 +156,8 @@ function keyPath(key: string): Path {
 }
 
 const label = (path: Path) =>
-  path.kind === 'engine'
-    ? 'engine'
+  path.kind === 'engine' || path.kind === 'prefill'
+    ? path.kind
     : path.kind === 'agent'
       ? `agent.${path.field}`
       : path.kind === 'stage'
@@ -160,10 +168,17 @@ function check(path: Path, value: unknown): asserts value is string {
   const key = label(path);
   if (typeof value !== 'string' || !value.trim() || /[\r\n\0]/u.test(value))
     throw new Error(`Expected a non-empty single-line value for ${key}`);
-  const field = path.kind === 'engine' || path.kind === 'budget' ? path.kind : path.field;
+  const field =
+    path.kind === 'engine' || path.kind === 'prefill' || path.kind === 'budget'
+      ? path.kind
+      : path.field;
   switch (field) {
     case 'engine':
       if (!['anyagent', 'cli'].includes(value)) throw new Error('engine must be anyagent or cli');
+      break;
+    case 'prefill':
+      if (!PREFILLS.some((p) => p === value))
+        throw new Error('prefill must be ' + PREFILLS.join(' or '));
       break;
     case 'client':
       if (!AGENT_CLIENTS.some((c) => c === value))
@@ -223,6 +238,9 @@ function setPath(config: UserConfig, path: Path, value: unknown) {
     case 'engine':
       config.engine = value as 'anyagent' | 'cli';
       return;
+    case 'prefill':
+      config.prefill = value as Prefill;
+      return;
     case 'agent':
       if (path.field === 'client') config.agent.client = value as AgentClientName;
       else config.agent.model = value;
@@ -257,6 +275,8 @@ function unsetPath(config: UserConfig, path: Path): boolean {
   switch (path.kind) {
     case 'engine':
       return drop(config, 'engine');
+    case 'prefill':
+      return drop(config, 'prefill');
     case 'agent':
       return drop(config.agent, path.field);
     case 'stage': {
@@ -385,7 +405,8 @@ export async function readConfig(path = defaultConfigPath()): Promise<UserConfig
       }
       switch (k) {
         case 'engine':
-          setPath(config, { kind: 'engine' }, v);
+        case 'prefill':
+          setPath(config, { kind: k }, v);
           break;
         case 'agent':
           config.agent = readAgent(v, (field) => keyPath('agent.' + field));
@@ -443,6 +464,7 @@ export async function readConfig(path = defaultConfigPath()): Promise<UserConfig
 export function serializeConfig(config: UserConfig): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (config.engine) out.engine = config.engine;
+  if (config.prefill) out.prefill = config.prefill;
   if (Object.keys(config.agent).length) out.agent = { ...config.agent };
   const stages = STAGES.filter((s) => config.stages[s] && Object.keys(config.stages[s]).length);
   if (stages.length) out.stages = Object.fromEntries(stages.map((s) => [s, config.stages[s]]));
@@ -456,6 +478,7 @@ export function serializeConfig(config: UserConfig): Record<string, unknown> {
 function entries(config: UserConfig) {
   const result = new Map<string, string>();
   if (config.engine) result.set('engine', config.engine);
+  if (config.prefill) result.set('prefill', config.prefill);
   for (const field of agentFields) {
     const value = config.agent[field];
     if (value) result.set('agent.' + field, value);

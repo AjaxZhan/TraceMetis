@@ -23,7 +23,11 @@ tracemetis serve --open     # also opens the browser
 | Settings | Providers, models (with **Discover models**) and each stage's agent and model in `~/.tracemetis/config.json`; API keys never reach the browser       |
 
 Select one or more sessions and choose **Analyze** (a completed log) or **Watch live**
-(a log that is still being written). Live analyses start at once; completed ones run two at a
+(a log that is still being written). The start dialog shows the agent and model of the default
+and of each stage for confirmation. It proposes the choices of the last analysis started here,
+or the saved settings when **New analyses propose** in Settings says so (`prefill` in the
+file). An empty choice keeps what Settings say. **Manage providers and models** opens Settings
+in another tab, and what is saved there appears in the open dialog. Live analyses start at once; completed ones run two at a
 time. A watched analysis can be finished from its page once the agent has ended, which runs
 the final batch and the detail cards.
 
@@ -33,7 +37,9 @@ analysis page is opened), so the total rises as the agent writes. When the log o
 analysis has grown, its page shows **Analyze N new actions** and Sessions marks **View** with
 `+N`. Continuing reuses the batches and cards that are unchanged.
 
-Settings shows each provider and model configuration as a tab (`+` adds one). A tab's
+Settings shows each provider and model configuration as a tab (`+` adds one). An unnamed
+model configuration is named from its provider and model, such as `team-gpt-5`, and the name
+follows them until it is edited. Discovered models are listed under the model name field. A tab's
 **Save** and **Delete** write only that item and leave other unsaved edits pending; the bottom
 bar saves everything. **Restore defaults** clears the default agent and model, each stage's
 choices and the engine, and keeps providers and models.

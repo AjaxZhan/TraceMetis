@@ -9,6 +9,7 @@ import type {
 } from '../../shared/protocol.js';
 import { api } from '../api.js';
 import type { Page } from '../app.js';
+import { combo } from '../combo.js';
 import { h, modal, replace, toast, type Child } from '../dom.js';
 
 interface DraftProvider {
@@ -41,6 +42,8 @@ interface DraftAgent {
 
 interface Draft {
   engine: string;
+  /** Empty means `last`, the default. */
+  prefill: string;
   agent: DraftAgent;
   stages: Record<AnalysisStage, DraftAgent>;
   providers: DraftProvider[];
@@ -56,6 +59,19 @@ interface Discovery {
 }
 
 const STAGES: readonly AnalysisStage[] = ['label', 'organize', 'name', 'present'];
+const PREFILL_OPTIONS: readonly ConfigOption[] = [
+  {
+    id: 'last',
+    label: 'The last choices',
+    description:
+      'The agents and models of the last analysis you started; these settings until there is one.',
+  },
+  {
+    id: 'settings',
+    label: 'The settings below',
+    description: 'The default and stage choices below, every time.',
+  },
+];
 const NAME = /^[a-zA-Z][\w-]{0,63}$/;
 const ENV = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -66,6 +82,7 @@ function draftOf(view: ConfigView): Draft {
   });
   return {
     engine: view.engine ?? '',
+    prefill: view.prefill ?? '',
     agent: agent(view.agent),
     stages: Object.fromEntries(STAGES.map((s) => [s, agent(view.stages[s])])) as Draft['stages'],
     providers: view.providers.map((p) => ({
@@ -120,8 +137,10 @@ function inputOf(draft: Draft): ConfigInput {
     return { ...(client ? { client } : {}), ...(model ? { model } : {}) };
   };
   const engine = opt(draft.engine);
+  const prefill = draft.prefill === 'last' || draft.prefill === 'settings' ? draft.prefill : '';
   return {
     ...(engine ? { engine } : {}),
+    ...(prefill ? { prefill } : {}),
     agent: agent(draft.agent),
     stages: Object.fromEntries(
       STAGES.flatMap((s) => {
@@ -200,6 +219,7 @@ function preview(draft: Draft): string {
   const input = inputOf(draft);
   const out: Record<string, unknown> = {};
   if (input.engine) out.engine = input.engine;
+  if (input.prefill) out.prefill = input.prefill;
   if (Object.keys(input.agent).length) out.agent = input.agent;
   if (Object.keys(input.stages).length) out.stages = input.stages;
   if (input.providers.length)
@@ -259,7 +279,9 @@ function savingOne(saved: Draft, draft: Draft, kind: Kind, item: Item, remove: b
 }
 
 const isDefault = (d: Draft) =>
-  !d.engine && [d.agent, ...STAGES.map((s) => d.stages[s])].every((a) => !a.client && !a.model);
+  !d.engine &&
+  !d.prefill &&
+  [d.agent, ...STAGES.map((s) => d.stages[s])].every((a) => !a.client && !a.model);
 
 export const settingsPage: Page = (container, ctx) => {
   let view: ConfigView | undefined;
@@ -292,10 +314,11 @@ export const settingsPage: Page = (container, ctx) => {
     {
       class: 'button quiet',
       title:
-        'Clear the default agent and model, each stage’s choices and the engine. Providers and models stay. Save to apply.',
+        'Clear what new analyses propose, the default agent and model, each stage’s choices and the engine. Providers and models stay. Save to apply.',
       onclick: () => {
         if (!draft) return;
         draft.engine = '';
+        draft.prefill = '';
         draft.agent = { client: '', model: '' };
         for (const s of STAGES) draft.stages[s] = { client: '', model: '' };
         render();
@@ -608,15 +631,48 @@ export const settingsPage: Page = (container, ctx) => {
   };
 
   /** Renames move every reference along, so a renamed provider or model stays selected. */
+  // An empty name is no reference: empty choices mean the default or the agent's own login.
   const renameProvider = (p: DraftProvider, name: string) => {
-    for (const m of draft!.models) if (m.provider === p.name) m.provider = name;
+    if (p.name) for (const m of draft!.models) if (m.provider === p.name) m.provider = name;
     p.name = name;
   };
   const renameModel = (m: DraftModel, name: string) => {
     const d = draft!;
-    for (const a of [d.agent, ...STAGES.map((s) => d.stages[s])])
-      if (a.model === m.name) a.model = name;
+    if (m.name)
+      for (const a of [d.agent, ...STAGES.map((s) => d.stages[s])])
+        if (a.model === m.name) a.model = name;
     m.name = name;
+  };
+
+  /** Names filled in from the provider and model, which keep following them until edited. */
+  const autoNames = new WeakMap<DraftModel, string>();
+  const suggestName = (m: DraftModel): string => {
+    const model = m.model.trim();
+    if (!model) return '';
+    let base = [m.provider, model]
+      .filter(Boolean)
+      .join('-')
+      .replace(/[^\w-]+/g, '-')
+      .replace(/-{2,}/g, '-')
+      .replace(/^-+|-+$/g, '');
+    if (!/^[a-zA-Z]/.test(base)) base = 'm-' + base;
+    base = base.slice(0, 64);
+    const taken = new Set(draft!.models.filter((o) => o !== m).map((o) => o.name.trim()));
+    let name = base;
+    for (let n = 2; taken.has(name); n++) name = `${base.slice(0, 60)}-${n}`;
+    return name;
+  };
+  /** Fills in an unnamed model configuration, or one whose name was filled in this way. */
+  const autoName = (m: DraftModel) => {
+    if (m.name.trim() && m.name !== autoNames.get(m)) return;
+    const name = suggestName(m);
+    if (!name || name === m.name) return;
+    renameModel(m, name);
+    autoNames.set(m, name);
+    const input = body.querySelector<HTMLInputElement>(
+      '.tabbed[data-kind="model"] .item-panel .service-name',
+    );
+    if (input) input.value = name;
   };
 
   const issuesFor = (prefix: string) =>
@@ -827,30 +883,18 @@ export const settingsPage: Page = (container, ctx) => {
 
   function modelCard(m: DraftModel, i: number): HTMLElement {
     const found = discoveries.get(m);
-    const listId = `models-${i}`;
-    const nameInput = text(m.model, (v) => (m.model = v), {
-      placeholder: m.provider ? 'claude-sonnet-4-5, gpt-5, …' : 'opus, gpt-5, …',
-      list: listId,
-      'aria-label': 'Model name',
-    });
-    const picker =
-      found?.found?.length &&
-      h(
-        'select',
-        {
-          'aria-label': 'Discovered models',
-          onchange: (e: Event) => {
-            const value = (e.target as HTMLSelectElement).value;
-            if (!value) return;
-            m.model = value;
-            nameInput.value = value;
-            update();
-          },
-        },
-        h('option', { value: '' }, `Choose from ${found.found.length} discovered models…`),
-        found.found.map((name) => h('option', { value: name }, name)),
-      );
-    if (picker && found.found!.includes(m.model)) picker.value = m.model;
+    const nameInput = text(
+      m.model,
+      (v) => {
+        m.model = v;
+        autoName(m);
+      },
+      {
+        class: 'model-name',
+        placeholder: m.provider ? 'claude-sonnet-4-5, gpt-5, …' : 'opus, gpt-5, …',
+        'aria-label': 'Model name',
+      },
+    );
     const effort = h(
       'select',
       {
@@ -872,7 +916,7 @@ export const settingsPage: Page = (container, ctx) => {
         { class: 'service-head' },
         text(m.name, (v) => renameModel(m, v), {
           class: 'service-name',
-          placeholder: 'name',
+          placeholder: 'name (filled in from the model)',
           'aria-label': 'Model configuration name',
         }),
       ),
@@ -883,7 +927,10 @@ export const settingsPage: Page = (container, ctx) => {
         listSelect(
           'providers',
           () => m.provider,
-          (v) => (m.provider = v),
+          (v) => {
+            m.provider = v;
+            autoName(m);
+          },
           {
             'data-empty': 'Agent’s own login',
             'aria-label': 'Provider',
@@ -902,7 +949,7 @@ export const settingsPage: Page = (container, ctx) => {
           h(
             'div',
             { class: 'inline tight' },
-            nameInput,
+            combo(nameInput, found?.found ?? []),
             m.provider &&
               h(
                 'button',
@@ -916,12 +963,6 @@ export const settingsPage: Page = (container, ctx) => {
                 found?.busy ? 'Discovering…' : 'Discover models',
               ),
           ),
-          h(
-            'datalist',
-            { id: listId },
-            (found?.found ?? []).map((name) => h('option', { value: name })),
-          ),
-          picker && h('div', { class: 'inline' }, picker),
           found?.message &&
             h('div', { class: `discovery${found.failed ? ' failed' : ''}` }, found.message),
         ),
@@ -985,7 +1026,12 @@ export const settingsPage: Page = (container, ctx) => {
             list.push(item);
             open[kind] = item;
             render();
-            body.querySelector<HTMLInputElement>('.item-panel .service-name')?.select();
+            // A new model's configuration name follows its model name, so that comes first.
+            body
+              .querySelector<HTMLInputElement>(
+                `.tabbed[data-kind="${kind}"] .item-panel ${kind === 'model' ? '.model-name' : '.service-name'}`,
+              )
+              ?.select();
           },
         },
         '+',
@@ -993,7 +1039,7 @@ export const settingsPage: Page = (container, ctx) => {
     );
     return h(
       'div',
-      { class: 'tabbed' },
+      { class: 'tabbed', 'data-kind': kind },
       bar,
       shown
         ? h('div', { class: 'item-panel', role: 'tabpanel' }, panel(shown, list.indexOf(shown)))
@@ -1071,6 +1117,11 @@ export const settingsPage: Page = (container, ctx) => {
           'Turning the log into actions is mechanical. The other stages each run on a coding agent and a model; a stage without its own choice uses the default.',
         ),
         field(
+          'New analyses propose',
+          'Starting an analysis always shows these choices for confirmation first.',
+          choices(PREFILL_OPTIONS, d.prefill, 'last', (x) => (d.prefill = x)),
+        ),
+        field(
           'Default agent',
           null,
           choices(v.options.agents, d.agent.client, 'claude', (x) => (d.agent.client = x)),
@@ -1126,10 +1177,9 @@ export const settingsPage: Page = (container, ctx) => {
           d.models,
           (m, i) => modelCard(m as DraftModel, i),
           () => {
-            let n = d.models.length + 1;
-            while (d.models.some((m) => m.name === `model${n}`)) n++;
+            // Named from its provider and model once the model name is entered.
             return {
-              name: `model${n}`,
+              name: '',
               provider: d.providers.length === 1 ? d.providers[0]!.name : '',
               model: '',
               effort: '',

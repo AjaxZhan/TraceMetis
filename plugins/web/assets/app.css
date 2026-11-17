@@ -2769,6 +2769,105 @@ body.static .page.page-analysis {
   margin-top: 0;
 }
 
+/* A text input with its own suggestion list, opened right below it */
+
+.combo {
+  position: relative;
+  flex: 1;
+  max-width: 340px;
+}
+
+.combo input[type='text'] {
+  width: 100%;
+  max-width: none !important;
+}
+
+.combo.has-list input[type='text'] {
+  padding-right: 30px;
+}
+
+.combo-toggle {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  bottom: 1px;
+  width: 28px;
+  border: 0;
+  border-radius: 0 7px 7px 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.combo-toggle:hover {
+  color: var(--text);
+  background: var(--surface-3);
+}
+
+.combo-list {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 260px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.combo-list li {
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.combo-list li:hover,
+.combo-list li.on {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.combo-list li.note {
+  font-family: var(--font);
+  color: var(--muted);
+  cursor: default;
+  background: none;
+}
+
+/* Agents and models in the start dialog */
+
+.agents-section {
+  margin-top: 14px;
+}
+
+.agents-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.agents-head h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.agents-section .stage-row.default-row {
+  background: var(--surface-2);
+}
+
+.agents-section .stage-name .small {
+  font-size: 12px;
+}
+
 .discovery {
   margin-top: 6px;
   font-size: 12.5px;

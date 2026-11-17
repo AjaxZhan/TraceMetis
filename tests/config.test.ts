@@ -40,6 +40,9 @@ test('config reads and writes across processes, masks listed secrets and replace
   await assert.rejects(stat(file), { code: 'ENOENT' });
   assert.equal((await config('--global', 'engine', 'anyagent')).code, 0);
   assert.equal((await config('engine')).stdout, 'anyagent\n');
+  assert.equal((await config('prefill', 'settings')).code, 0);
+  assert.equal((await config('prefill')).stdout, 'settings\n');
+  assert.equal((await config('unset', 'prefill')).code, 0);
   assert.equal(
     (await config('set', '--global', 'provider.Team.baseurl', 'https://gateway.example')).code,
     0,
@@ -132,6 +135,7 @@ test('failed, interrupted and competing edits preserve the config and do not pri
     1,
   );
   assert.equal((await config('engine', 'bogus')).code, 1);
+  assert.equal((await config('prefill', 'sometimes')).code, 1);
   assert.equal(await readFile(file, 'utf8'), '{}\n');
   await assert.rejects(stat(file + '.lock'), { code: 'ENOENT' });
 });

@@ -178,6 +178,8 @@ export interface StartAnalysesRequest {
   readonly sessions: readonly string[];
   /** Follow growing logs instead of analyzing a fixed copy. */
   readonly live?: boolean;
+  /** Agents and models for these analyses instead of the saved settings. */
+  readonly agents?: AgentChoices;
 }
 
 export type AnalysisControl = 'cancel' | 'resume' | 'finish';
@@ -250,10 +252,24 @@ export interface ConfigIssue {
   readonly message: string;
 }
 
+/** An agent and model for every stage; empty fields fall back to the saved settings. */
+export interface AgentChoices {
+  /** Default for every stage. */
+  readonly agent: AgentSetting;
+  readonly stages: Readonly<Partial<Record<AnalysisStage, AgentSetting>>>;
+}
+
+/** What the start dialog proposes: the choices of the last start, or the saved settings. */
+export type Prefill = 'last' | 'settings';
+
 export interface ConfigView {
   readonly path: string;
   readonly exists: boolean;
   readonly engine?: string;
+  /** Unset means `last`. */
+  readonly prefill?: Prefill;
+  /** The choices of the last analysis started from this service, if any. */
+  readonly lastUsed?: AgentChoices;
   /** Default for every stage. */
   readonly agent: AgentSetting;
   readonly stages: Readonly<Partial<Record<AnalysisStage, AgentSetting>>>;
@@ -288,6 +304,7 @@ export interface ModelInput {
 
 export interface ConfigInput {
   readonly engine?: string;
+  readonly prefill?: Prefill;
   readonly agent: AgentSetting;
   readonly stages: Readonly<Partial<Record<AnalysisStage, AgentSetting>>>;
   readonly providers: readonly ProviderInput[];
