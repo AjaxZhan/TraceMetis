@@ -994,6 +994,11 @@ table.sessions {
   justify-content: flex-start;
 }
 
+/* Log is always last; it sits at the right edge, apart from the actions. */
+.analysis-row .buttons > :last-child {
+  margin-left: auto;
+}
+
 /* One block per session; its analyses are rows inside it */
 
 .session-block {
