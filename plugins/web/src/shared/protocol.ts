@@ -124,6 +124,11 @@ export interface AnalysisSummary {
   readonly analyzedActions: number;
   /** Actions read from the log so far. */
   readonly observedActions: number;
+  /**
+   * Actions in the source log now, read or not, when the service tracks the log. More than
+   * `analyzedActions` on a complete analysis means it can continue with the new ones.
+   */
+  readonly sourceActions?: number;
   /** Actions of the batch the model is working on, and which stage of the batch it is in. */
   readonly analyzing?: {
     readonly from: number;

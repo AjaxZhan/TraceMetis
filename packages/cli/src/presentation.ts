@@ -182,10 +182,21 @@ export async function runPresentation(
         : [displayPlugin.manifest.id, detailsPlugin.manifest.id],
     };
     const manifestPath = join(directory, 'manifest.json');
-    if (v.resume) {
-      if (hash(JSON.parse(await readFile(manifestPath, 'utf8'))) !== hash(manifest))
-        throw new Error('Resume inputs, models or service binding differ from saved manifest');
-    } else await writeJson(manifestPath, manifest);
+    // A tree that grew since keeps the cards whose inputs did not change; only the settings
+    // must match.
+    const settings = (value: typeof manifest) => {
+      const rest: Record<string, unknown> = { ...value };
+      delete rest.inputHash;
+      delete rest.displayHash;
+      return hash(rest);
+    };
+    if (
+      v.resume &&
+      settings(JSON.parse(await readFile(manifestPath, 'utf8')) as typeof manifest) !==
+        settings(manifest)
+    )
+      throw new Error('Resume models, service binding or sources differ from saved manifest');
+    await writeJson(manifestPath, manifest);
     await mkdir(join(directory, 'agent-calls'), { recursive: true });
     provider = new AnyAgentModelProvider({
       client,

@@ -163,10 +163,13 @@ export async function acceptedDetails(
       const alias = ctx.aliases.get(node.target.id);
       if (!alias) return node;
       const saved = (await load(join(directory, alias, 'accepted.json')).catch(() => undefined)) as
-        { result?: unknown; resultHash?: string } | undefined;
+        { result?: unknown; resultHash?: string; key?: string } | undefined;
       if (!saved?.result || saved.resultHash !== digest(saved.result)) return node;
+      const data = ctx.forNode(node.target.id);
+      // A card written for an earlier tree waits for its replacement.
+      if (saved.key !== undefined && saved.key !== digest({ data, node })) return node;
       try {
-        const d = detail(saved.result, ctx, allowedRefs(ctx.forNode(node.target.id)));
+        const d = detail(saved.result, ctx, allowedRefs(data));
         done.push(node.target.id);
         return { ...node, sections: sections(d.card, d.layout, ctx) };
       } catch {
@@ -218,6 +221,7 @@ export async function generateDetails(
         const detail = await job({
           directory: join(config.directory, alias),
           identity: { data, node, rules, locale: run.locale, version: '1' },
+          key: digest({ data, node }),
           model: config.model,
           system,
           maxOutputTokens: config.maxOutputTokens,

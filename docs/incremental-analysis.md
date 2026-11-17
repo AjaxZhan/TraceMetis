@@ -99,6 +99,13 @@ an already assigned action, such as a delayed tool result, creates an evidence
 update. A finalization without new actions creates a final-only batch. These may
 have `from = to + 1`; `updatedActions` lists affected prior action numbers.
 
+`tracemetis analyze` uses this to continue complete analyses. Its goal run reads
+`inputs/session.jsonl`, a copy that grows in place (same inode, the read prefix unchanged)
+with the whole lines appended to the original. After a `--finish` pass the copy is extended
+again, and reading goes on while it grows. The presentation stage then reuses each node's
+accepted card when the node's input is unchanged. Otherwise it moves the node's records to
+`superseded/NNN/` and writes the card again.
+
 ## Durable state and recovery
 
 A run directory contains:

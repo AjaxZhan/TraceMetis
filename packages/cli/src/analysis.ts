@@ -81,6 +81,58 @@ async function exists(path: string): Promise<boolean> {
     throw error;
   }
 }
+const SNAPSHOT = 'inputs/session.jsonl';
+function complete(line: Uint8Array): boolean {
+  try {
+    JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(line));
+    return true;
+  } catch {
+    return false;
+  }
+}
+/**
+ * Brings the analysis's copy of a log up to the original, which may only have grown since.
+ * Whole lines are appended in place: the goal reader's cursor records the file's identity
+ * and a hash of what it read. Returns whether the copy grew.
+ */
+export async function syncSnapshot(original: string, copy: string): Promise<boolean> {
+  const rewritten = () =>
+    new Error(
+      'The log was changed, not only extended, since this analysis copied it; start a new analysis of it',
+    );
+  const kept = await readFile(copy).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  });
+  const source = await open(original, 'r');
+  try {
+    const size = (await source.stat()).size,
+      have = kept?.length ?? 0;
+    if (size < have) throw rewritten();
+    const bytes = Buffer.alloc(size);
+    for (let at = 0; at < size;) {
+      const { bytesRead } = await source.read(bytes, at, size - at, at);
+      if (!bytesRead) break;
+      at += bytesRead;
+    }
+    if (kept && !bytes.subarray(0, have).equals(kept)) throw rewritten();
+    // A last line still being written waits for the next sync.
+    let end = Math.max(bytes.lastIndexOf(0x0a) + 1, have);
+    if (end < size && complete(bytes.subarray(end))) end = size;
+    if (end === have && kept) return false;
+    await mkdir(dirname(copy), { recursive: true });
+    const target = await open(copy, 'a', 0o600);
+    try {
+      await target.writeFile(bytes.subarray(have, end));
+      await target.sync();
+    } finally {
+      await target.close();
+    }
+    return end > have;
+  } finally {
+    await source.close();
+  }
+}
 async function lines(path: string): Promise<unknown[]> {
   return (await readFile(path, 'utf8'))
     .split('\n')
@@ -202,13 +254,12 @@ export async function runAnalysis(
       ...(v.retry_output_tokens ? { retryOutputTokens: Number(v.retry_output_tokens) } : {}),
     });
 
-    // Freeze source bytes and reference documents before the first model call. Downstream
-    // stages read these snapshots even if the originals change during this offline run. A
-    // live run follows the original log and archives only the documents.
+    // Freeze reference documents before the first model call. Downstream stages read these
+    // snapshots even if the originals change during the run. A complete run reads a copy of
+    // the log that only ever grows with it; a live run follows the original.
     const inputPath = resolve(file),
       standards = await readStandards(v.standards_dir);
     const inputs: Record<string, string | Uint8Array> = {};
-    if (!live) inputs['inputs/session.jsonl'] = await readFile(inputPath);
     for (const [name, text] of Object.entries(standards)) inputs['inputs/standards/' + name] = text;
     const materialNames = new Set<string>();
     for (const path of v.material ?? []) {
@@ -263,20 +314,27 @@ export async function runAnalysis(
       await handle.close();
     }
     const manifestPath = join(directory, 'analysis.manifest.json');
+    const snapshotPath = join(directory, SNAPSHOT);
     if (v.resume) {
-      if (identity(JSON.parse(await readFile(manifestPath, 'utf8'))) !== identity(manifest))
+      const saved = JSON.parse(await readFile(manifestPath, 'utf8')) as typeof manifest;
+      // Older analyses recorded a hash of the copy; it is checked against the original instead.
+      const savedHashes = { ...saved.inputHashes };
+      delete savedHashes[SNAPSHOT];
+      if (identity({ ...saved, inputHashes: savedHashes }) !== identity(manifest))
         throw new Error(
           'Resume input, materials, standards or models differ from the saved analysis; use a new output directory',
         );
       for (const [name, expected] of Object.entries(manifest.inputHashes))
         if (digest(await readFile(join(directory, name))) !== expected)
           throw new Error('Archived input was changed: ' + name);
+      if (!live) await syncSnapshot(inputPath, snapshotPath);
     } else {
       for (const [name, bytes] of Object.entries(inputs)) {
         const path = join(directory, name);
         await mkdir(dirname(path), { recursive: true });
         await writeText(path, bytes);
       }
+      if (!live) await syncSnapshot(inputPath, snapshotPath);
       await writeJson(manifestPath, manifest);
     }
     verified = true;
@@ -313,7 +371,7 @@ export async function runAnalysis(
     exitCode = await runGoalAnalysis(
       [
         format!,
-        live ? inputPath : join(directory, 'inputs/session.jsonl'),
+        live ? inputPath : snapshotPath,
         '--out',
         goals,
         '--run_dir',
@@ -337,7 +395,12 @@ export async function runAnalysis(
         ...((await exists(join(goalsDirectory, 'manifest.json'))) ? ['--resume'] : []),
       ],
       { stderr: (s) => output.stderr(s), stdout: (s) => output.stderr('Goals: ' + s) },
-      { signal, agents, configuration: config },
+      {
+        signal,
+        agents,
+        configuration: config,
+        ...(live ? {} : { refreshInput: () => syncSnapshot(inputPath, snapshotPath) }),
+      },
     );
     if (exitCode !== 0)
       throw new Error(

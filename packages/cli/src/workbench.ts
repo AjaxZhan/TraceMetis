@@ -92,6 +92,8 @@ interface Tracked {
   summary?: AnalysisSummary;
   signature: string;
   checkedAt: number;
+  /** When the source log was last measured. */
+  sourceCheckedAt: number;
   log: string[];
   /** Error of the last run this process started, until the next one starts. */
   lastError?: string;
@@ -172,6 +174,7 @@ export class Workbench implements WebHost {
     for (const job of this.jobs.values()) job.controller.abort();
     await Promise.allSettled([...this.running]);
     await this.library?.close();
+    await Promise.allSettled([...this.sourceChecks.values()]);
     this.listeners.clear();
   }
 
@@ -283,6 +286,7 @@ export class Workbench implements WebHost {
       reader: new RunReader(analysisPaths(record.directory).run),
       signature: '',
       checkedAt: 0,
+      sourceCheckedAt: 0,
       log: [],
     };
     this.tracked.set(record.id, tracked);
@@ -318,6 +322,9 @@ export class Workbench implements WebHost {
         ? (files?.state?.error ?? t.lastError ?? record.error)
         : t.lastError;
     const analyzed = files?.goals?.actions ?? 0;
+    const source = record.session
+      ? this.library?.get(record.session)?.conversion?.actions
+      : undefined;
     return {
       id: record.id,
       directory: record.directory,
@@ -342,6 +349,7 @@ export class Workbench implements WebHost {
       goals: files?.goals?.goals ?? 0,
       analyzedActions: analyzed,
       observedActions: Math.max(files?.goals?.observedActions ?? 0, analyzed),
+      ...(source !== undefined ? { sourceActions: source } : {}),
       ...(t.analyzing
         ? {
             analyzing: {
@@ -368,9 +376,43 @@ export class Workbench implements WebHost {
   }
 
   async analyses(): Promise<readonly AnalysisSummary[]> {
+    for (const t of this.tracked.values()) void this.checkSource(t);
     return [...this.tracked.values()]
       .map((t) => t.summary ?? this.summarize(t))
       .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
+  }
+
+  private readonly sourceChecks = new Map<string, Promise<void>>();
+
+  /**
+   * Converts the log an analysis reads again when it has grown, so the summary counts every
+   * action the agent has written so far, analyzed or not.
+   */
+  private checkSource(t: Tracked, force = false): Promise<void> {
+    const session = t.record.session;
+    if (!this.library || !session || this.closed) return Promise.resolve();
+    const now = Date.now();
+    if (!force && now - t.sourceCheckedAt < 5000) return Promise.resolve();
+    t.sourceCheckedAt = now;
+    let check = this.sourceChecks.get(session);
+    if (!check) {
+      const before = this.library.get(session)?.conversion?.actions;
+      check = this.library
+        .refresh(session)
+        .then((entry) => {
+          if (entry.conversion?.actions === before) return;
+          for (const other of this.tracked.values())
+            if (other.record.session === session) {
+              other.summary = this.summarize(other);
+              this.emit({ type: 'analysis', id: other.record.id });
+            }
+          this.analysesChanged();
+        })
+        .catch(() => {})
+        .finally(() => this.sourceChecks.delete(session));
+      this.sourceChecks.set(session, check);
+    }
+    return check;
   }
 
   /** Throttled rather than debounced, so a busy analysis cannot hold back the list. */
@@ -401,6 +443,7 @@ export class Workbench implements WebHost {
       }
       for (const t of this.tracked.values()) {
         const hot = this.jobs.has(t.record.id) || t.files?.active;
+        if (hot) void this.checkSource(t);
         if (!hot && now - t.checkedAt < 5000) continue;
         t.checkedAt = now;
         const paths = analysisPaths(t.record.directory);
@@ -653,7 +696,15 @@ export class Workbench implements WebHost {
         break;
       case 'resume':
         if (job || foreign) throw new HostError('The analysis is already running', 409);
-        if (t.summary?.state === 'complete') throw new HostError('The analysis is complete', 409);
+        if (t.summary?.state === 'complete') {
+          // Continue a complete analysis with what its agent has written since.
+          await this.checkSource(t, true);
+          const summary = this.summarize(t);
+          if ((summary.sourceActions ?? 0) <= summary.analyzedActions)
+            throw new HostError('The analysis is complete and its log has no new actions', 409);
+          this.enqueue(t, this.arguments(t, summary.mode === 'live' ? 'finish' : 'resume'));
+          break;
+        }
         this.enqueue(
           t,
           this.arguments(
@@ -709,6 +760,7 @@ export class Workbench implements WebHost {
     const t = this.get(id);
     // Frames are read now, so the summary must not lag behind them until the next poll.
     await this.refresh(t);
+    void this.checkSource(t, true);
     const progress = await t.reader.read(false);
     const last = progress.frames.at(-1);
     const shown = last ? await this.presentation(t, last.snapshot) : { pending: [] };

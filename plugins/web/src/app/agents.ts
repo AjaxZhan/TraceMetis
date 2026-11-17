@@ -65,7 +65,6 @@ const ANALYZING: Readonly<Record<'label' | 'organize' | 'name', string>> = {
   name: 'Naming goals for actions',
 };
 
-/** `Grouping actions 23–56 of 120…` while a batch is in progress. */
 /** "Writing node details 12 of 110…", or without counts before the first card. */
 export function detailsText(s: AnalysisSummary): string {
   const d = s.details;
@@ -74,9 +73,18 @@ export function detailsText(s: AnalysisSummary): string {
   return `Writing node details ${d.done} of ${d.total}${failed}…`;
 }
 
+/** Every action known so far: those read, or the source log's count when that is larger. */
+export const totalActions = (s: AnalysisSummary) =>
+  Math.max(s.observedActions, s.analyzedActions, s.sourceActions ?? 0);
+
+/** Actions a complete analysis can still continue with. */
+export const newActions = (s: AnalysisSummary) =>
+  s.state === 'complete' ? Math.max(0, (s.sourceActions ?? 0) - s.analyzedActions) : 0;
+
+/** `Grouping actions 23–56 of 120…` while a batch is in progress. */
 export function analyzingText(s: AnalysisSummary): string | undefined {
   const a = s.analyzing;
   if (!a) return undefined;
-  const total = Math.max(s.observedActions, a.to);
+  const total = Math.max(totalActions(s), a.to);
   return `${ANALYZING[a.stage ?? 'label']} ${a.from}–${a.to} of ${total}…`;
 }

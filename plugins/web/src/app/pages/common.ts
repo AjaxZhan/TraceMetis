@@ -1,6 +1,6 @@
 import type { AnalysisControl, AnalysisState, AnalysisSummary } from '../../shared/protocol.js';
 import { api } from '../api.js';
-import { analyzingText, detailsText } from '../agents.js';
+import { analyzingText, detailsText, newActions, totalActions } from '../agents.js';
 import { h, modal, plural } from '../dom.js';
 
 export const STATE_LABEL: Readonly<Record<AnalysisState, string>> = {
@@ -59,11 +59,13 @@ export function describe(s: AnalysisSummary): string {
   const analyzing = analyzingText(s);
   if (analyzing) parts.push(analyzing.replace(/…$/, ''));
   if (s.batches) parts.push(plural(s.batches, 'batch', 'batches'));
-  parts.push(
-    s.observedActions > s.analyzedActions
-      ? `${s.analyzedActions} of ${plural(s.observedActions, 'action')} done`
-      : plural(s.analyzedActions, 'action'),
-  );
+  const total = totalActions(s),
+    fresh = newActions(s);
+  if (fresh) parts.push(plural(s.analyzedActions, 'action'), `${fresh} new in the log`);
+  else if (total > s.analyzedActions) {
+    parts.push(`${s.analyzedActions} of ${plural(total, 'action')} done`);
+    if (active(s) && s.observedActions < total) parts.push(`${s.observedActions} read`);
+  } else parts.push(plural(s.analyzedActions, 'action'));
   if (s.goals) parts.push(plural(s.goals, 'goal'));
   if (s.phase === 'presentation' && s.state === 'running')
     parts.push(detailsText(s).replace(/…$/, '').replace('Writing node details', 'details'));
@@ -119,6 +121,16 @@ export function analysisButtons(s: AnalysisSummary, options: ButtonOptions): HTM
         s.mode === 'live' ? 'Resume watching' : 'Resume',
         'Continue from the last committed batch',
         () => options.control('resume'),
+      ),
+    );
+  const fresh = newActions(s);
+  if (fresh)
+    result.push(
+      button(
+        `Analyze ${plural(fresh, 'new action')}`,
+        'The log has grown since this analysis finished: analyze the new actions, then update the details and the page',
+        () => options.control('resume'),
+        'primary',
       ),
     );
   if (s.state === 'complete')

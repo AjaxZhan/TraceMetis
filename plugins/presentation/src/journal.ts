@@ -36,10 +36,24 @@ export interface ConversationJob {
   text(name: string, value: string): Promise<void>;
 }
 
+/** Moves the records of a job whose inputs have changed aside, kept for audit. */
+async function supersede(directory: string): Promise<void> {
+  const names = await readdir(directory);
+  const target = join(directory, 'superseded');
+  await mkdir(target, { recursive: true });
+  const earlier = (await readdir(target)).filter((n) => /^\d+$/.test(n)).length;
+  const into = join(target, String(earlier + 1).padStart(3, '0'));
+  await mkdir(into);
+  for (const name of names)
+    if (name !== 'superseded') await rename(join(directory, name), join(into, name));
+}
+
 /** Accepted jobs are reusable; interrupted attempts are retained and restarted in a fresh conversation. */
 export async function job<T>(options: {
   directory: string;
   identity: unknown;
+  /** Saved with the result, so readers can tell whether it is still current. */
+  key?: string;
   model?: string | undefined;
   system: string;
   maxOutputTokens: number;
@@ -67,11 +81,10 @@ export async function job<T>(options: {
   const existing = (await load(join(directory, 'accepted.json'))) as
     { inputHash: string; result: unknown; resultHash: string } | undefined;
   if (existing) {
-    if (existing.inputHash !== hash || existing.resultHash !== digest(existing.result))
-      throw new Error(
-        'Saved presentation job differs from its inputs or result hash: ' + directory,
-      );
-    return options.parse(existing.result);
+    if (existing.resultHash !== digest(existing.result))
+      throw new Error('Saved presentation job differs from its result hash: ' + directory);
+    if (existing.inputHash === hash) return options.parse(existing.result);
+    await supersede(directory);
   }
   const attempts = (await readdir(directory)).filter((n) => /^attempt-\d+$/.test(n)).sort();
   const attempt = join(directory, 'attempt-' + String(attempts.length + 1).padStart(3, '0'));
@@ -157,6 +170,7 @@ export async function job<T>(options: {
     );
     await save(join(directory, 'accepted.json'), {
       inputHash: hash,
+      ...(options.key !== undefined ? { key: options.key } : {}),
       resultHash: digest(result),
       attempt: attempts.length + 1,
       result,

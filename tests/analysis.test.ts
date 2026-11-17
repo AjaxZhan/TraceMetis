@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import {
+  appendFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -169,7 +178,12 @@ const jsonLines = async (path: string) =>
 const smallBatches = ['--batch_min', '8', '--batch_max', '14'];
 async function fixture(t: TestContext, format = 'claude-code', count = 17) {
   const root = await mkdtemp(join(tmpdir(), 'tracemetis-analysis-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  // Services over the fixture close before it is removed.
+  const closing: (() => Promise<void>)[] = [];
+  t.after(async () => {
+    for (const close of closing.reverse()) await close();
+    await rm(root, { recursive: true, force: true });
+  });
   const input = join(root, 'trace.jsonl'),
     out = join(root, 'output');
   const rows =
@@ -221,6 +235,7 @@ async function fixture(t: TestContext, format = 'claude-code', count = 17) {
     runAnalysis([...args, ...extra], output, { configuration, ...(signal ? { signal } : {}) });
   return {
     root,
+    closing,
     input,
     out,
     args,
@@ -426,6 +441,37 @@ test('resume rejects changed sources, archived evidence and model settings befor
   await writeFile(join(f.out, 'inputs/session.jsonl'), raw + '\n');
   assert.equal(await f.run(['--resume']), 1);
   assert.equal(f.model.calls.length, before);
+  assert.equal((await json(join(f.out, 'analysis.state.json'))).status, 'complete');
+});
+test('resuming a complete analysis after its log grew analyzes only the new actions', async (t) => {
+  const f = await fixture(t);
+  assert.equal(await f.run(), 0, f.errors());
+  const copy = join(f.out, 'inputs/session.jsonl');
+  const inode = (await stat(copy)).ino,
+    labels = f.model.calls.filter((c) => c.phase === 'label').length,
+    before = f.model.calls.length;
+  // The last line is still being written: it waits for the next resume.
+  await appendFile(f.input, jsonl([message(17), message(18)]) + '{"sessionId":');
+  assert.equal(await f.run(['--resume']), 0, f.errors());
+  const added = f.model.calls.slice(before);
+  assert.deepEqual(
+    added.filter((c) => c.phase === 'label').map((c) => c.from),
+    [18],
+    'only the new actions are labeled; earlier batches are kept',
+  );
+  assert.equal(f.model.calls.filter((c) => c.phase === 'label').length, labels + 1);
+  assert.equal((await stat(copy)).ino, inode, 'the copy grows in place');
+  const report = await json(join(f.out, 'analysis.report.json'));
+  assert.equal(report.actions, 19);
+  assert.ok(
+    added.some((c) => c.phase === 'card'),
+    'the changed card is written again',
+  );
+  const superseded = await readdir(join(f.out, 'presentation', 'nodes', 'n1', 'superseded'));
+  assert.deepEqual(superseded, ['001']);
+  assert.equal((await json(join(f.out, 'analysis.state.json'))).status, 'complete');
+  const html = await readFile(join(f.out, 'session.html'), 'utf8');
+  assert.equal(embedded(html).analyses[0]!.actions.length, 19);
 });
 test('system defaults flow through all stages and resume without injecting model overrides', async (t) => {
   const f = await fixture(t);
@@ -535,7 +581,7 @@ test('saved providers and models are applied per stage without recording credent
   assert.equal(await f.run(['--resume']), 1);
   assert.equal(f.model.calls.length, before);
 });
-test('offline input snapshots stay fixed when the original log and material change during labeling', async (t) => {
+test('a complete run reads lines appended to its log while it runs; materials stay fixed', async (t) => {
   const f = await fixture(t, 'claude-code', 1),
     material = join(f.root, 'brief.md');
   await writeFile(material, 'Original brief');
@@ -549,7 +595,11 @@ test('offline input snapshots stay fixed when the original log and material chan
     }
   });
   assert.equal(await f.run(['--material', material]), 0, f.errors());
-  assert.equal((await json(join(f.out, 'analysis.report.json'))).actions, 1);
+  assert.equal((await json(join(f.out, 'analysis.report.json'))).actions, 2);
+  assert.equal(
+    await readFile(join(f.out, 'inputs/session.jsonl'), 'utf8'),
+    await readFile(f.input, 'utf8'),
+  );
   assert.equal(await readFile(join(f.out, 'inputs/materials/brief.md'), 'utf8'), 'Original brief');
   assert.ok(f.model.calls.find((c) => c.phase === 'questions')!.prompt.includes('Original brief'));
   assert.ok(!f.model.calls.find((c) => c.phase === 'questions')!.prompt.includes('Later brief'));
@@ -618,7 +668,7 @@ async function until<T>(
 }
 
 /** A service over a temporary work directory; agent state stays inside the fixture. */
-async function service(t: TestContext, f: Awaited<ReturnType<typeof fixture>>) {
+async function service(f: Awaited<ReturnType<typeof fixture>>) {
   const configPath = join(f.root, 'config.json');
   await writeFile(
     configPath,
@@ -649,7 +699,7 @@ async function service(t: TestContext, f: Awaited<ReturnType<typeof fixture>>) {
     pollMs: 30,
     runAnalysis: runner,
   });
-  t.after(() => workbench.close());
+  f.closing.push(() => workbench.close());
   const events: HostEvent[] = [];
   workbench.subscribe((event) => events.push(event));
   await workbench.setConsent(true);
@@ -663,7 +713,7 @@ test('the service analyzes a selected session and commits its tree batch by batc
   f.model.intercept(async (_c, phase) => {
     if (phase === 'label') await new Promise((r) => setTimeout(r, 120));
   });
-  const { workbench, events, summary } = await service(t, f);
+  const { workbench, events, summary } = await service(f);
   const entry = await workbench.importSession(f.input);
   const [started] = await workbench.startAnalyses({ sessions: [entry.id] });
   assert.equal(started!.mode, 'complete');
@@ -732,9 +782,52 @@ test('the service analyzes a selected session and commits its tree batch by batc
   assert.deepEqual((await workbench.sessions())[0]!.analyses, [again!.id, started!.id]);
 });
 
+test('the service counts actions added to a finished log and continues the analysis with them', async (t) => {
+  const f = await fixture(t, 'claude-code', 9);
+  const { workbench, summary } = await service(f);
+  const entry = await workbench.importSession(f.input);
+  const [started] = await workbench.startAnalyses({ sessions: [entry.id] });
+  const id = started!.id;
+  const log = async () => (await workbench.log(id)).join('\n');
+  const finished = async (actions: number) =>
+    until(
+      async () => {
+        const s = await summary(id);
+        return (
+          ((s.state === 'complete' && s.analyzedActions === actions) || s.state === 'failed') && s
+        );
+      },
+      `${actions} analyzed actions`,
+      log,
+    );
+  const first = await finished(9);
+  assert.equal(first.state, 'complete', await log());
+  assert.equal(first.sourceActions, 9);
+
+  await appendFile(f.input, jsonl(Array.from({ length: 4 }, (_, i) => message(9 + i))));
+  // Opening the analysis measures its log again.
+  await workbench.analysis(id);
+  const grown = await until(
+    async () => {
+      const s = await summary(id);
+      return s.sourceActions === 13 && s;
+    },
+    'the grown log',
+    log,
+  );
+  assert.equal(grown.state, 'complete');
+  assert.equal(grown.analyzedActions, 9);
+
+  await workbench.control(id, 'resume');
+  const done = await finished(13);
+  assert.equal(done.state, 'complete', await log());
+  assert.equal(done.sourceActions, 13);
+  await assert.rejects(workbench.control(id, 'resume'), /no new actions/);
+});
+
 test('a live session grows its tree as the log is written and finishes on request', async (t) => {
   const f = await fixture(t, 'claude-code', 9);
-  const { workbench, summary } = await service(t, f);
+  const { workbench, summary } = await service(f);
   const entry = await workbench.importSession(f.input);
   const [started] = await workbench.startAnalyses({ sessions: [entry.id], live: true });
   const id = started!.id;

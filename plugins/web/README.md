@@ -27,6 +27,12 @@ Select one or more sessions and choose **Analyze** (a completed log) or **Watch 
 time. A watched analysis can be finished from its page once the agent has ended, which runs
 the final batch and the detail cards.
 
+Progress counts every action in the session's log, read or not: the service converts the log
+again when it grows (every few seconds while an analysis runs, and when the list or an
+analysis page is opened), so the total rises as the agent writes. When the log of a complete
+analysis has grown, its page shows **Analyze N new actions** and Sessions marks **View** with
+`+N`. Continuing reuses the batches and cards that are unchanged.
+
 Settings shows each provider and model configuration as a tab (`+` adds one). A tab's
 **Save** and **Delete** write only that item and leave other unsaved edits pending; the bottom
 bar saves everything. **Restore defaults** clears the default agent and model, each stage's

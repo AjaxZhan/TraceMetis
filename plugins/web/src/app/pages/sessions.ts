@@ -10,6 +10,7 @@ import {
 import { api } from '../api.js';
 import type { Page } from '../app.js';
 import { bytes, compact, h, modal, plural, relative, replace, stamp, toast } from '../dom.js';
+import { newActions } from '../agents.js';
 import { STATE_LABEL, active, runsBySession, sessionRunsHref } from './common.js';
 
 const ACTIVE_MS = 10 * 60 * 1000;
@@ -437,6 +438,7 @@ export const sessionsPage: Page = (container, ctx) => {
     const latest = own.at(-1);
     const latestId = latest?.id ?? s.analyses[0];
     const count = Math.max(own.length, s.analyses.length);
+    const fresh = latest ? newActions(latest) : 0;
     const check = h('input', {
       type: 'checkbox',
       'aria-label': 'Select session',
@@ -513,10 +515,12 @@ export const sessionsPage: Page = (container, ctx) => {
                   class: 'button small primary',
                   href: `#/analysis/${encodeURIComponent(latestId)}`,
                   title: latest
-                    ? `Latest analysis · ${STATE_LABEL[latest.state]} · ${stamp(latest.createdAt)}`
+                    ? `Latest analysis · ${STATE_LABEL[latest.state]} · ${stamp(latest.createdAt)}` +
+                      (fresh ? ` · ${plural(fresh, 'new action')} to analyze` : '')
                     : 'Latest analysis',
                 },
                 'View',
+                fresh > 0 && h('span', { class: 'new-count' }, `+${fresh}`),
               ),
         count > 1 &&
           h(

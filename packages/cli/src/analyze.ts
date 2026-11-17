@@ -50,7 +50,13 @@ export function agentOverrides(flags: Partial<Record<keyof typeof agentFlags, st
 export async function runGoalAnalysis(
   args: readonly string[],
   output: CliOutput,
-  host: { signal?: AbortSignal; configuration?: UserConfig; agents?: ResolvedAgents } = {},
+  host: {
+    signal?: AbortSignal;
+    configuration?: UserConfig;
+    agents?: ResolvedAgents;
+    /** With --finish: extends the input file and reports whether it grew, to read on. */
+    refreshInput?: () => Promise<boolean>;
+  } = {},
 ): Promise<number> {
   const controller = new AbortController();
   const stop = () => controller.abort();
@@ -462,7 +468,7 @@ export async function runGoalAnalysis(
     do {
       await run.update(flags.finish ?? false);
       if (flags.watch) await delay(pollMs, undefined, { signal });
-    } while (flags.watch);
+    } while (flags.watch || (flags.finish && (await host.refreshInput?.())));
     return run.view.batches.at(-1)?.result.accepted === false ? 1 : 0;
   } catch (error) {
     if (signal.aborted) return 130;

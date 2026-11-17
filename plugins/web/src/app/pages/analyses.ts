@@ -2,7 +2,7 @@ import { AGENT_NAMES, type AnalysisControl, type AnalysisSummary } from '../../s
 import { api } from '../api.js';
 import type { Page } from '../app.js';
 import { h, relative, stamp, toast } from '../dom.js';
-import { agentStrip } from '../agents.js';
+import { agentStrip, totalActions } from '../agents.js';
 import {
   analysisButtons,
   describe,
@@ -66,7 +66,8 @@ export const analysesPage: Page = (container, ctx, session) => {
     list.replaceChildren(
       ...analyses.map((s) => {
         const path = `/api/analyses/${encodeURIComponent(s.id)}`;
-        const progress = s.observedActions ? Math.min(1, s.analyzedActions / s.observedActions) : 0;
+        const total = totalActions(s);
+        const progress = total ? Math.min(1, s.analyzedActions / total) : 0;
         return h(
           'article',
           { class: `analysis-row state-${s.state}` },

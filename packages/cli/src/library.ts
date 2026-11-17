@@ -398,6 +398,7 @@ export class SessionLibrary {
     if (size === undefined) return entry;
     if (entry.conversion && entry.conversion.sizeBytes === size) return entry;
     const converted = await this.convert({ ...entry, sizeBytes: size }, this.abort.signal);
+    if (this.abort.signal.aborted) return converted;
     await this.save();
     this.options.onChange('sessions');
     return converted;

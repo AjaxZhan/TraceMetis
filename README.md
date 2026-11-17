@@ -147,9 +147,13 @@ issues remain; its issues are recorded in `session.goals.check.json`. A final
 batch left with issues is relabeled once per invocation, and if issues still
 remain, the command stops before presentation. `Ctrl-C` cancels model work and releases run locks.
 
-This is an offline analysis of the bytes captured at startup. Appends to the
-original log during a run are excluded; analyze the new log in a new output
-directory. Resume rejects changed inputs, materials, rules and model bindings.
+The run reads its own copy of the log, `inputs/session.jsonl`. Lines the agent appends to
+the original are added to the copy when the run reaches the end of it, and again at each
+`--resume`. A resume of a complete analysis whose log has grown therefore labels only the new
+actions and writes new cards only for nodes whose content changed. A last line that is still
+being written waits for the next read. A log that is rewritten, not only appended to, stops
+the resume and leaves the analysis as it was. Resume also rejects changed materials, rules
+and model bindings.
 
 For an agent that is still running, add `--watch`: the log is read in place and
 polled (`--poll_ms`, default 1000), and batches are added as it grows. `Ctrl+C`
@@ -164,7 +168,7 @@ cards. A log that is rewritten instead of appended to stops the analysis.
 | `session.goals.json`, `session.goals.check.json`, `session.goals.md`    | Final tree, checks and attribution report                           |
 | `session.goals.labels.json`, `session.goals.display.json`               | Working labels and box names/results (`NAMES.md`)                   |
 | `session.presentation.json`                                             | Box titles, conclusions and detail cards                            |
-| `inputs/`                                                               | Fixed raw log, materials and rules used for this run                |
+| `inputs/`                                                               | Copy of the raw log, materials and rules used for this run          |
 | `goals/`, `presentation/`                                               | Per-batch/per-node requests, responses, revisions and recovery data |
 | `analysis.manifest.json`, `analysis.state.json`, `analysis.report.json` | Input/model identity, progress and final artifact hashes            |
 
