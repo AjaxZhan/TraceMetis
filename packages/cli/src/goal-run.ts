@@ -18,7 +18,13 @@ import {
   type SessionStageContext,
   type TraceEvent,
 } from '@tracemetis/runtime';
-import { claudeCodeSource, codexSource, documentFacts, groupActions } from '@tracemetis/trajectory';
+import {
+  claudeCodeSource,
+  codexSource,
+  cursorSource,
+  documentFacts,
+  groupActions,
+} from '@tracemetis/trajectory';
 
 export async function writeJson(path: string, value: unknown): Promise<void> {
   await writeText(path, JSON.stringify(value, null, 2) + '\n');
@@ -91,7 +97,7 @@ export interface GoalProgress {
 export interface GoalRunOptions {
   readonly directory: string;
   readonly input: string;
-  readonly format: 'claude-code' | 'codex';
+  readonly format: 'claude-code' | 'codex' | 'cursor';
   readonly context: SessionStageContext;
   readonly models: (
     directory: string,
@@ -412,7 +418,11 @@ export class GoalRun {
 
   async update(finished = false): Promise<GoalRunView> {
     try {
-      const source = this.options.format === 'claude-code' ? claudeCodeSource : codexSource;
+      const source = {
+        'claude-code': claudeCodeSource,
+        codex: codexSource,
+        cursor: cursorSource,
+      }[this.options.format];
       for await (const read of source.read(
         { uri: pathToFileURL(this.options.input).href, locator: 'file' },
         this.options.context,

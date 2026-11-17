@@ -429,7 +429,8 @@ interface Call {
 
 /**
  * Files written and read by each action, outlines of the documents it wrote or read, and
- * document snapshots, rebuilt from Claude Code and Codex tool calls. `root` makes paths under
+ * document snapshots, rebuilt from Claude Code, Codex and Cursor tool calls. Cursor logs no
+ * tool output, so its reads list files without their contents. `root` makes paths under
  * the agent's working directory relative.
  */
 export function documentFacts(
@@ -491,11 +492,22 @@ export function documentFacts(
         for (const [op, p, body] of patchFiles(text, root))
           note(tracker.write(n, p, body, op === 'edit'));
       };
-      const path = string(input.file_path) ?? string(input.notebook_path);
+      // Cursor names the file `path`; Claude Code `file_path`.
+      const path = string(input.file_path) ?? string(input.notebook_path) ?? string(input.path);
       switch (call.name) {
         case 'Bash':
+        case 'Shell':
         case 'mcp__terminal__run_in_terminal':
           shell(string(input.command) ?? '', false);
+          break;
+        case 'StrReplace':
+          if (!path) break;
+          writes.push(rel(path));
+          if (!call.failed && typeof input.new_string === 'string')
+            note(tracker.replace(n, path, string(input.old_string) ?? '', input.new_string));
+          break;
+        case 'Delete':
+          if (path) writes.push(rel(path));
           break;
         case 'Read':
           if (path) {
@@ -510,8 +522,8 @@ export function documentFacts(
           if (!path) break;
           writes.push(rel(path));
           if (call.failed) break;
-          if (call.name === 'Write' && typeof input.content === 'string')
-            note(tracker.write(n, path, input.content));
+          if (call.name === 'Write' && typeof (input.content ?? input.contents) === 'string')
+            note(tracker.write(n, path, (input.content ?? input.contents) as string));
           else if (call.name === 'Edit' && typeof input.new_string === 'string')
             note(tracker.replace(n, path, string(input.old_string) ?? '', input.new_string));
           else if (call.name === 'MultiEdit' && Array.isArray(input.edits)) {

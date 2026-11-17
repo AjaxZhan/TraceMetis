@@ -11,9 +11,14 @@ import {
   codexHead,
   codexRoots,
   codexSource,
+  cursorHead,
+  cursorRoots,
+  cursorSource,
   type TraceHead,
 } from '@tracemetis/trajectory';
 import {
+  AGENT_FORMATS,
+  AGENT_NAMES,
   HostError,
   type AgentFormat,
   type ConsentState,
@@ -24,9 +29,22 @@ import {
 import { writeJson } from './goal-run.js';
 import { convertTrajectory, type Conversion } from './trajectory.js';
 
-const sources = { 'claude-code': claudeCodeSource, codex: codexSource } as const;
-const formats = Object.keys(sources) as AgentFormat[];
-const defaultRoots = { 'claude-code': claudeCodeRoots, codex: codexRoots } as const;
+const sources = {
+  'claude-code': claudeCodeSource,
+  codex: codexSource,
+  cursor: cursorSource,
+} as const satisfies Record<AgentFormat, unknown>;
+const formats = AGENT_FORMATS;
+const defaultRoots = {
+  'claude-code': claudeCodeRoots,
+  codex: codexRoots,
+  cursor: cursorRoots,
+} as const satisfies Record<AgentFormat, unknown>;
+const heads = {
+  'claude-code': claudeHead,
+  codex: codexHead,
+  cursor: cursorHead,
+} as const satisfies Record<AgentFormat, (path: string, signal: AbortSignal) => unknown>;
 
 export interface LibraryOptions {
   readonly workDirectory: string;
@@ -143,7 +161,7 @@ export class SessionLibrary {
   get scanRoots(): Readonly<Record<AgentFormat, readonly string[]>> {
     const roots = (format: AgentFormat) =>
       this.options.roots?.[format]?.map((root) => resolve(root)) ?? defaultRoots[format]();
-    return { 'claude-code': roots('claude-code'), codex: roots('codex') };
+    return { 'claude-code': roots('claude-code'), codex: roots('codex'), cursor: roots('cursor') };
   }
 
   list(): SessionEntry[] {
@@ -357,7 +375,7 @@ export class SessionLibrary {
     const signal = this.abort.signal;
     let detected: { format: AgentFormat; head: TraceHead } | undefined;
     for (const candidate of format ? [format] : formats) {
-      const head = await (candidate === 'codex' ? codexHead : claudeHead)(path, signal);
+      const head = await heads[candidate](path, signal);
       if (head) {
         detected = { format: candidate, head };
         break;
@@ -366,8 +384,10 @@ export class SessionLibrary {
     if (!detected)
       throw new HostError(
         format
-          ? `This file is not a ${format} session log.`
-          : 'The file is not a Claude Code or Codex session log.',
+          ? `This file is not a ${AGENT_NAMES[format]} session log.`
+          : `The file is not a ${Object.values(AGENT_NAMES)
+              .join(', ')
+              .replace(/, ([^,]+)$/, ' or $1')} session log.`,
       );
     const { head } = detected;
     const entry = this.merge(

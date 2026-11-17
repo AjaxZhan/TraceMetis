@@ -3,16 +3,17 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import type { Action, TimelineFrame } from '@tracemetis/core';
 import { appAssets } from '../assets.js';
-import type {
-  AgentFormat,
-  AnalysisControl,
-  AnalysisData,
-  AnalysisEvent,
-  AnalysisSnapshot,
-  ConfigInput,
-  DiscoverModelsRequest,
-  ServiceEvent,
-  StartAnalysesRequest,
+import {
+  AGENT_FORMATS,
+  type AgentFormat,
+  type AnalysisControl,
+  type AnalysisData,
+  type AnalysisEvent,
+  type AnalysisSnapshot,
+  type ConfigInput,
+  type DiscoverModelsRequest,
+  type ServiceEvent,
+  type StartAnalysesRequest,
 } from '../shared/protocol.js';
 import { encodeFrames, frameKey } from '../shared/timeline.js';
 import { HostError, type HostEvent, type WebHost } from './host.js';
@@ -215,7 +216,7 @@ class AnalysisStream {
   }
 }
 
-const formats = new Set<AgentFormat>(['claude-code', 'codex']);
+const formats = new Set<AgentFormat>(AGENT_FORMATS);
 const controls = new Set<AnalysisControl>(['cancel', 'resume', 'finish']);
 
 /**
@@ -308,7 +309,7 @@ export async function startWebServer(
         if (typeof input.path !== 'string' || !input.path.trim())
           throw new HostError('path must be a file path');
         if (input.format !== undefined && !formats.has(input.format as AgentFormat))
-          throw new HostError('format must be claude-code or codex');
+          throw new HostError('format must be one of ' + [...formats].join(', '));
         return json(
           res,
           200,

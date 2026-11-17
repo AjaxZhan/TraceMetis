@@ -12,13 +12,13 @@ import { analysisPaths, writeAnalysisPage } from './analysis-files.js';
 import type { CliOutput } from './index.js';
 import { SessionLibrary } from './library.js';
 import { readService, type ServiceFile } from './service.js';
-import { defaultWorkDirectory } from './trajectory.js';
+import { FORMAT_USAGE, defaultWorkDirectory } from './trajectory.js';
 
 const sessionsUsage = `Usage: tracemetis sessions list [--json] [--work_dir <directory>]
        tracemetis sessions scan [--work_dir <directory>]
-       tracemetis sessions import <file.jsonl> [--format claude-code|codex] [--work_dir <directory>]
+       tracemetis sessions import <file.jsonl> [--format ${FORMAT_USAGE}] [--work_dir <directory>]
 
-scan finds the Claude Code and Codex sessions on this computer and converts them into
+scan finds the Claude Code, Codex and Cursor sessions on this computer and converts them into
 TraceMetis events and actions under the work directory; nothing is uploaded. import converts
 one log only. A running "tracemetis serve" does the work, so its web app shows the result.
 `;

@@ -97,7 +97,7 @@ export function groupActions(events: readonly TraceEvent[]): Action[] {
     if (event.kind === 'tool-call') {
       group.calls++;
       if (callKey) pending.set(callKey, group);
-      const label = callLabel(payload.input);
+      const label = string(payload.label) ?? callLabel(payload.input);
       if (label) group.labels.add(label);
     } else if (event.kind === 'tool-result') {
       // Orphaned results remain inspectable even when the log omitted their call.

@@ -1,8 +1,18 @@
 export { claudeCodeSource } from './claude-code.js';
 export { codexSource } from './codex.js';
+export { cursorSource } from './cursor.js';
+export { originFile } from './cursor-log.js';
 export { groupActions } from './actions.js';
 export { bashReads, bashWrites, documentFacts, heredocWrites, outlineOf } from './documents.js';
-export { claudeCodeRoots, claudeHead, codexHead, codexRoots, type TraceHead } from './discover.js';
+export {
+  claudeCodeRoots,
+  claudeHead,
+  codexHead,
+  codexRoots,
+  cursorHead,
+  cursorRoots,
+  type TraceHead,
+} from './discover.js';
 export {
   updateTrajectory,
   type TrajectoryFormat,

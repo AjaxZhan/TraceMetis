@@ -60,7 +60,8 @@ each row is marked "Run 2 of 3", and an analysis page links to the other runs.
 
 The first visit to Sessions asks before reading anything. The request names the exact
 directories a scan reads (Claude Code `~/.claude/projects`, Codex `~/.codex/sessions` and
-`~/.codex/archived_sessions`, following `CLAUDE_CONFIG_DIR` and `CODEX_HOME`), where results
+`~/.codex/archived_sessions`, following `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, and Cursor
+`~/.cursor/projects`), where results
 are stored, and that scanning makes no model calls and uploads nothing. The decision is saved
 in `sessions/consent.json`; a single file can be imported without granting it.
 

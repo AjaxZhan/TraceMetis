@@ -44,7 +44,7 @@ interface AgentRecord {
 const STAGE_ORDER: readonly AnalysisStage[] = ['label', 'organize', 'name', 'present'];
 
 export interface AnalysisManifest {
-  readonly format?: 'claude-code' | 'codex';
+  readonly format?: 'claude-code' | 'codex' | 'cursor';
   readonly sourcePath?: string;
   readonly mode?: 'live';
   /** A stage the analysis skips is null. */

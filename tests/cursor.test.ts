@@ -1,0 +1,223 @@
+import assert from 'node:assert/strict';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import type { DiscoveredTrace, RunContext, TraceEvent } from '@tracemetis/core';
+import {
+  claudeHead,
+  codexHead,
+  cursorHead,
+  cursorSource,
+  documentFacts,
+  groupActions,
+} from '@tracemetis/trajectory';
+import { syncSnapshot } from '../packages/cli/dist/analysis.js';
+
+const ctx: RunContext = {
+  signal: new AbortController().signal,
+  runId: 'test',
+  budget: { maxModelCalls: 0, maxInputTokens: 0, maxOutputTokens: 0, maxRepairRounds: 0 },
+};
+const jsonl = (rows: unknown[]) => rows.map((row) => JSON.stringify(row) + '\n').join('');
+const user = (text: string) => ({ role: 'user', message: { content: [{ type: 'text', text }] } });
+const assistant = (...content: unknown[]) => ({ role: 'assistant', message: { content } });
+const say = (text: string) => ({ type: 'text', text });
+const tool = (name: string, input: unknown) => ({ type: 'tool_use', name, input });
+const ended = { type: 'turn_ended', status: 'success' };
+const stamp = (time: string) => `<timestamp>Tuesday, Nov 17, 2026, ${time} (UTC+8)</timestamp>`;
+const query = (time: string, text: string) =>
+  `${stamp(time)}\n<user_query>\n${text}\n</user_query>`;
+
+const PARENT = 'f410e89a-0000-4000-8000-000000000001';
+const CHILD = 'be1066ff-0000-4000-8000-000000000002';
+const conversation = [
+  user(query('5:25 PM', 'Fix the parser')),
+  assistant(
+    say('Looking at the parser first.'),
+    tool('Read', { path: '{W}/src/parse.ts' }),
+    tool('Grep', { pattern: 'parse\\(', path: '{W}/src' }),
+  ),
+  assistant(tool('StrReplace', { path: '{W}/src/parse.ts', old_string: 'a', new_string: 'b' })),
+  assistant(
+    tool('Write', { path: '{W}/docs/NOTES.md', contents: '# Notes\n\n## Parser\n' }),
+    tool('Shell', { command: 'npm test', description: 'Run the tests' }),
+  ),
+  ended,
+  user('<available_subagent_types>\nharness context\n</available_subagent_types>'),
+  user(stamp('5:40 PM')),
+  user(query('5:41 PM', 'Now the docs')),
+  assistant(
+    tool('CallDynamicTool', {
+      namespace: 'cursor-ide-browser',
+      toolName: 'browser_navigate',
+      mcpDetails: { description: 'Open the docs page' },
+    }),
+  ),
+  ended,
+];
+
+/** A Cursor home with one conversation and a side chat, for a workspace whose name needs encoding. */
+async function home(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), 'cursor-home-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const workspace = join(root, 'work', 'my_project.v2');
+  await mkdir(join(workspace, 'src'), { recursive: true });
+  const project = workspace.slice(1).replace(/[^A-Za-z0-9]/g, '-');
+  const transcripts = join(root, 'projects', project, 'agent-transcripts');
+  const parent = join(transcripts, PARENT, PARENT + '.jsonl');
+  const child = join(transcripts, PARENT, 'subagents', CHILD + '.jsonl');
+  await mkdir(join(transcripts, PARENT, 'subagents'), { recursive: true });
+  const rows = (list: unknown[]) => jsonl(list).replaceAll('{W}', workspace);
+  await writeFile(parent, rows(conversation));
+  await writeFile(
+    child,
+    rows([
+      ...conversation.slice(0, 5),
+      user(`${stamp('5:30 PM')}\n<side_chat_boundary>\nSide chat boundary.\n</side_chat_boundary>`),
+      user(
+        `</system_reminder>\n${query('5:30 PM', '```chat_selection\nselected_text:\nparse\n```\nWhy does parse fail on empty input?')}`,
+      ),
+      assistant(say('Because the guard is missing.')),
+      ended,
+    ]),
+  );
+  return { root, workspace, parent, child };
+}
+
+async function read(path: string, cursor?: string) {
+  const events: TraceEvent[] = [];
+  let next: string | undefined;
+  let directory: string | undefined;
+  for await (const batch of cursorSource.read(
+    { uri: pathToFileURL(path).href, locator: 'file' },
+    ctx,
+    cursor,
+  )) {
+    events.push(...batch.events);
+    next = batch.cursor;
+    directory = batch.sourceDirectory ?? directory;
+  }
+  return { events, cursor: next!, directory };
+}
+
+test('Cursor transcripts become requests, replies and labeled tool calls', async (t) => {
+  const { workspace, parent } = await home(t);
+  const { events, directory } = await read(parent);
+  assert.equal(directory, workspace, 'the workspace is found from the project folder name');
+  assert.deepEqual(new Set(events.map((e) => e.sessionId)), new Set(['cursor:' + PARENT]));
+  const users = events.filter((e) => e.kind === 'user-message');
+  assert.deepEqual(
+    users.map((e) => [e.text, e.timestamp]),
+    [
+      ['Fix the parser', '2026-11-17T09:25:00.000Z'],
+      ['Now the docs', '2026-11-17T09:41:00.000Z'],
+    ],
+  );
+  assert.equal(
+    events.filter((e) => e.kind === 'unknown').length,
+    2,
+    'harness context is kept apart',
+  );
+  const turns = new Set(events.filter((e) => e.kind !== 'unknown').map((e) => e.turnId));
+  assert.equal(turns.size, 2);
+
+  const actions = groupActions(events);
+  assert.deepEqual(
+    actions.map((a) => a.description),
+    [
+      'Fix the parser',
+      'Looking at the parser first.',
+      `Read: ${workspace}/src/parse.ts`,
+      `Grep: parse\\( in ${workspace}/src`,
+      `StrReplace: ${workspace}/src/parse.ts`,
+      `Write: ${workspace}/docs/NOTES.md`,
+      'Shell: Run the tests',
+      'Now the docs',
+      'CallDynamicTool: cursor-ide-browser browser_navigate: Open the docs page',
+    ],
+  );
+  assert.equal(actions[0]!.startedAt, '2026-11-17T09:25:00.000Z');
+
+  const { facts } = documentFacts(events, actions, workspace);
+  assert.deepEqual(facts[2]!.reads, ['src/parse.ts']);
+  assert.deepEqual(facts[4]!.writes, ['src/parse.ts']);
+  assert.deepEqual(facts[5]!.writes, ['docs/NOTES.md']);
+  assert.ok(facts[5]!.outlines.some((o) => o.includes('Parser')));
+});
+
+test('a side chat leaves out the copy of its parent and links to it', async (t) => {
+  const { child, workspace } = await home(t);
+  const { events } = await read(child);
+  assert.deepEqual(
+    events.map((e) => [e.kind, e.text]),
+    [
+      [
+        'unknown',
+        `${stamp('5:30 PM')}\n<side_chat_boundary>\nSide chat boundary.\n</side_chat_boundary>`,
+      ],
+      [
+        'user-message',
+        '```chat_selection\nselected_text:\nparse\n```\nWhy does parse fail on empty input?',
+      ],
+      ['assistant-message', 'Because the guard is missing.'],
+    ],
+  );
+  assert.equal(events[0]!.sessionId, 'cursor:' + CHILD);
+  const head = await cursorHead(child, ctx.signal);
+  assert.deepEqual(head, {
+    sessionId: CHILD,
+    directory: workspace,
+    parentSession: PARENT,
+    startedAt: '2026-11-17T09:30:00.000Z',
+    title: 'Why does parse fail on empty input?',
+  });
+});
+
+test('discovery lists conversations and side chats; each format claims only its own logs', async (t) => {
+  const { root, parent, child, workspace } = await home(t);
+  const found: DiscoveredTrace[] = [];
+  for await (const trace of cursorSource.discover!(
+    { roots: [pathToFileURL(join(root, 'projects')).href] },
+    ctx,
+  ))
+    found.push(trace);
+  assert.deepEqual(
+    found.map((f) => [f.source.uri, f.title, f.directory, f.parentSession]).sort(),
+    [
+      [pathToFileURL(parent).href, 'Fix the parser', workspace, undefined],
+      [pathToFileURL(child).href, 'Why does parse fail on empty input?', workspace, PARENT],
+    ].sort(),
+  );
+  assert.equal(await claudeHead(parent, ctx.signal), null);
+  assert.equal(await codexHead(parent, ctx.signal), null);
+  const claude = join(root, 'claude.jsonl');
+  await writeFile(
+    claude,
+    jsonl([{ type: 'user', sessionId: 's', uuid: 'u', message: { content: 'hi' } }]),
+  );
+  assert.equal(await cursorHead(claude, ctx.signal), null);
+  await assert.rejects(read(claude), /Expected a Cursor agent transcript/);
+});
+
+test('reads continue after appends, and an analysis copy keeps the identity of its original', async (t) => {
+  const { parent, workspace, root } = await home(t);
+  const first = await read(parent);
+  await appendFile(parent, jsonl([user(query('6:02 PM', 'One more thing')), ended]));
+  const more = await read(parent, first.cursor);
+  assert.deepEqual(
+    more.events.map((e) => e.text),
+    ['One more thing'],
+  );
+
+  const copy = join(root, 'analysis', 'inputs', 'session.jsonl');
+  await syncSnapshot(parent, copy);
+  assert.deepEqual(JSON.parse(await readFile(copy + '.origin.json', 'utf8')), { source: parent });
+  const copied = await read(copy);
+  assert.equal(copied.directory, workspace);
+  assert.deepEqual(
+    copied.events.map((e) => e.id),
+    [...first.events, ...more.events].map((e) => e.id),
+  );
+});

@@ -4,7 +4,12 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { LocalArtifactStore, publishProjectFiles } from '@tracemetis/local-store';
 import { updateTrajectory, type TrajectorySession } from '@tracemetis/trajectory';
+import { AGENT_FORMATS, type AgentFormat } from '@tracemetis/web';
 import type { CliOutput } from './index.js';
+
+export const isFormat = (value: unknown): value is AgentFormat =>
+  AGENT_FORMATS.includes(value as AgentFormat);
+export const FORMAT_USAGE = AGENT_FORMATS.join('|');
 
 function jsonLines(sessions: readonly TrajectorySession[], key: 'events' | 'actions'): string {
   const lines: string[] = [];
@@ -48,7 +53,7 @@ export interface Conversion {
 
 /** Converts a log into events and actions under the work directory; reruns read only appends. */
 export async function convertTrajectory(
-  format: 'claude-code' | 'codex',
+  format: AgentFormat,
   file: string,
   workDirectory: string,
   signal: AbortSignal = new AbortController().signal,
@@ -93,8 +98,7 @@ export async function convertTrajectory(
 }
 
 export async function runTrajectory(args: readonly string[], output: CliOutput): Promise<number> {
-  const usage =
-    'Usage: tracemetis trajectory <claude-code|codex> <file.jsonl> [--work_dir <directory>]\n';
+  const usage = `Usage: tracemetis trajectory <${FORMAT_USAGE}> <file.jsonl> [--work_dir <directory>]\n`;
   let parsed;
   try {
     parsed = parseArgs({
@@ -112,7 +116,7 @@ export async function runTrajectory(args: readonly string[], output: CliOutput):
   if (
     parsed.positionals.length !== 2 ||
     !file ||
-    (format !== 'claude-code' && format !== 'codex') ||
+    !isFormat(format) ||
     explicit === '' ||
     (work_dir !== undefined && checkpoint !== undefined)
   ) {

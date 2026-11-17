@@ -26,7 +26,10 @@ export interface RecordLocation {
   readonly filename: string;
 }
 
-export interface Observation extends Pick<TraceEvent, 'kind' | 'text' | 'payload' | 'toolCallId'> {
+export interface Observation extends Pick<
+  TraceEvent,
+  'kind' | 'text' | 'payload' | 'toolCallId' | 'timestamp'
+> {
   /** Native ID scoped to this agent, or a byte position when the format omits it. */
   readonly key: string;
   readonly agent?: string;
@@ -189,9 +192,10 @@ export function jsonlSource(format: string, decode: Decode): TraceSource {
               const observations = decode(row, state, { offset: line.start, filename });
               const cr = line.bytes.at(-1) === 13 ? 1 : 0;
               const locator = `bytes:${line.start}-${line.start + line.bytes.length - cr}`;
-              for (const { key, agent = 'main', ...observation } of observations) {
+              for (const { key, agent = 'main', timestamp, ...observation } of observations) {
                 if (!state.session) throw new Error('Missing native session ID');
                 const sessionId = format + ':' + encodeURIComponent(state.session);
+                const time = timestamp ?? string(row.timestamp);
                 events.push({
                   ...observation,
                   schemaVersion: '0.1',
@@ -200,7 +204,7 @@ export function jsonlSource(format: string, decode: Decode): TraceSource {
                   id: [sessionId, encodeURIComponent(agent), key].join('/'),
                   source: { uri, locator },
                   ...(state.turn ? { turnId: state.turn } : {}),
-                  ...(string(row.timestamp) ? { timestamp: String(row.timestamp) } : {}),
+                  ...(time ? { timestamp: time } : {}),
                 });
               }
             } catch (error) {

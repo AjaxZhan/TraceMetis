@@ -1,4 +1,5 @@
 import {
+  AGENT_FORMATS,
   AGENT_NAMES,
   estimateTokens,
   type AgentFormat,
@@ -82,8 +83,7 @@ export const sessionsPage: Page = (container, ctx) => {
     'select',
     { 'aria-label': 'Session format' },
     h('option', { value: '' }, 'Detect agent'),
-    h('option', { value: 'claude-code' }, 'Claude Code'),
-    h('option', { value: 'codex' }, 'Codex'),
+    AGENT_FORMATS.map((f) => h('option', { value: f }, AGENT_NAMES[f])),
   );
   const importButton = h('button', { class: 'button', type: 'submit' }, 'Add session');
   const importForm = h(
@@ -100,7 +100,7 @@ export const sessionsPage: Page = (container, ctx) => {
     h(
       'p',
       { class: 'muted small' },
-      'Converts only this file and adds it to the list. Claude Code keeps sessions in ~/.claude/projects/<project>/<id>.jsonl; Codex in ~/.codex/sessions/<date>/rollout-<id>.jsonl.',
+      'Converts only this file and adds it to the list. Claude Code keeps sessions in ~/.claude/projects/<project>/<id>.jsonl; Codex in ~/.codex/sessions/<date>/rollout-<id>.jsonl; Cursor in ~/.cursor/projects/<workspace>/agent-transcripts/<id>/<id>.jsonl.',
     ),
   );
 
@@ -124,8 +124,7 @@ export const sessionsPage: Page = (container, ctx) => {
       },
     },
     h('option', { value: 'all' }, 'All agents'),
-    h('option', { value: 'claude-code' }, 'Claude Code'),
-    h('option', { value: 'codex' }, 'Codex'),
+    AGENT_FORMATS.map((f) => h('option', { value: f }, AGENT_NAMES[f])),
   );
   const toggle = (label: string, key: 'subagents' | 'active', title: string) => {
     const input = h('input', {

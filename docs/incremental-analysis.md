@@ -1,6 +1,6 @@
 # Incremental goal analysis
 
-`analyze-goals` accepts an explicitly supplied Claude Code or Codex JSONL file.
+`analyze-goals` accepts an explicitly supplied Claude Code, Codex or Cursor JSONL file.
 `GoalRun` owns reading, batch scheduling, durable checkpoints and publication;
 `analyzeGoalBatch` owns user-turn decisions, the `ops` call, program checks, fix
 rounds and consolidation; `nameBatch` writes the box names and results. The

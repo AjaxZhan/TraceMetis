@@ -163,11 +163,12 @@ test('the session library scans only with consent, skips its own agents and conv
   const root = await temporary(t);
   const workDirectory = join(root, 'work');
   const { claude, codex } = await homes(root, workDirectory);
+  const cursor = join(root, 'cursor-projects');
   const changes: string[] = [];
   const open = () =>
     SessionLibrary.open({
       workDirectory,
-      roots: { 'claude-code': [claude], codex: [codex] },
+      roots: { 'claude-code': [claude], codex: [codex], cursor: [cursor] },
       onChange: (change) => changes.push(change),
     });
   const library = await open();
@@ -175,7 +176,7 @@ test('the session library scans only with consent, skips its own agents and conv
   assert.equal(library.consent.decided, false);
   assert.deepEqual(
     library.scanRoots,
-    { 'claude-code': [claude], codex: [codex] },
+    { 'claude-code': [claude], codex: [codex], cursor: [cursor] },
     'the consent request names exactly what a scan reads',
   );
   assert.throws(() => library.scan(), /consent/);
@@ -240,10 +241,11 @@ test('importing one log detects its format and rejects files that are not agent 
     [entry.id],
     'importing scans nothing else',
   );
-  await assert.rejects(library.import(file, 'claude-code'), /not a claude-code session log/);
+  await assert.rejects(library.import(file, 'claude-code'), /not a Claude Code session log/);
+  await assert.rejects(library.import(file, 'cursor'), /not a Cursor session log/);
   const notes = join(root, 'notes.jsonl');
   await writeFile(notes, '{"hello":"world"}\n');
-  await assert.rejects(library.import(notes), /not a Claude Code or Codex session log/);
+  await assert.rejects(library.import(notes), /not a Claude Code, Codex or Cursor session log/);
   await assert.rejects(library.import(join(root, 'missing.jsonl')), /No such file/);
 });
 

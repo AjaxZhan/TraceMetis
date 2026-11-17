@@ -10,6 +10,7 @@ import {
   type StageProgress,
 } from '@tracemetis/runtime';
 import { parseConfig as presentationConfig } from '@tracemetis/presentation';
+import { originFile } from '@tracemetis/trajectory';
 import { readConfig, type UserConfig } from './config.js';
 import { agentFlags, agentOverrides, runGoalAnalysis } from './analyze.js';
 import { resolveAgents, serviceBindings } from './agents.js';
@@ -18,8 +19,9 @@ import { readStandards } from './standards.js';
 import { writeJson, writeText } from './goal-run.js';
 import { writeAnalysisPage } from './analysis-files.js';
 import type { CliOutput } from './index.js';
+import { FORMAT_USAGE, isFormat } from './trajectory.js';
 
-const usage = `Usage: tracemetis analyze <claude-code|codex> <trace.jsonl> --out <directory>
+const usage = `Usage: tracemetis analyze <${FORMAT_USAGE}> <trace.jsonl> --out <directory>
   [--agent claude|codex|pi|cursor] [--model <model>]
   [--label_agent <agent>] [--label_model <model>]
   [--organize_agent <agent>] [--organize_model <model>]
@@ -54,7 +56,7 @@ Use --resume with the same input and model settings to continue an interrupted r
 
 export interface AnalysisStart {
   readonly directory: string;
-  readonly format: 'claude-code' | 'codex';
+  readonly format: 'claude-code' | 'codex' | 'cursor';
   readonly source: string;
   readonly mode: 'complete' | 'live';
   readonly serve: boolean;
@@ -119,6 +121,12 @@ export async function syncSnapshot(original: string, copy: string): Promise<bool
     // A last line still being written waits for the next sync.
     let end = Math.max(bytes.lastIndexOf(0x0a) + 1, have);
     if (end < size && complete(bytes.subarray(end))) end = size;
+    // Cursor logs take their session and workspace from where they are kept.
+    const origin = originFile(copy);
+    if (!(await exists(origin))) {
+      await mkdir(dirname(copy), { recursive: true });
+      await writeJson(origin, { source: original });
+    }
     if (end === have && kept) return false;
     await mkdir(dirname(copy), { recursive: true });
     const target = await open(copy, 'a', 0o600);
@@ -199,7 +207,7 @@ export async function runAnalysis(
       parsed.positionals.length !== 2 ||
       !file ||
       !v.out ||
-      !['claude-code', 'codex'].includes(format!) ||
+      !isFormat(format) ||
       (v.watch && v.finish) ||
       (v.poll_ms !== undefined && !v.watch) ||
       (port !== undefined && (!Number.isSafeInteger(port) || port < 0 || port > 65535))

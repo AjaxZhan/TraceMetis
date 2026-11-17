@@ -270,6 +270,11 @@ a:focus-visible,
   color: color-mix(in srgb, var(--ok) 70%, var(--text));
 }
 
+.chip.agent.cursor {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  color: var(--text);
+}
+
 .chip.live {
   background: color-mix(in srgb, var(--live) 14%, transparent);
   color: var(--live);

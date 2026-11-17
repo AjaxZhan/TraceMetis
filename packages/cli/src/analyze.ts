@@ -14,6 +14,7 @@ import { goalReport, incrementalReport } from './goal-report.js';
 import { savedJson, recoveredCalls, callSummary, type CallSummary } from './goal-recovery.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { CliOutput } from './index.js';
+import { FORMAT_USAGE, isFormat } from './trajectory.js';
 
 type Role = 'labeler' | 'namer' | 'reorganizer';
 const STAGE_ROLE = { label: 'labeler', organize: 'reorganizer', name: 'namer' } as const;
@@ -112,7 +113,7 @@ export async function runGoalAnalysis(
       (flags.watch && flags.finish) ||
       !Number.isSafeInteger(pollMs) ||
       pollMs < 1 ||
-      (format !== 'claude-code' && format !== 'codex') ||
+      !isFormat(format) ||
       !Number.isSafeInteger(rounds) ||
       rounds < 1 ||
       rounds > 10 ||
@@ -124,7 +125,7 @@ export async function runGoalAnalysis(
       batch.max < batch.min
     ) {
       output.stderr(
-        'Usage: tracemetis analyze-goals <claude-code|codex> <trace.jsonl> --out <session.goals.json> [--standards_dir <repo>] [--engine cli|anyagent] [--agent claude|codex|pi|cursor] [--model <model>] [--label_agent <agent>] [--label_model <model>] [--organize_agent <agent>] [--organize_model <model>] [--name_agent <agent>] [--name_model <model>] [--watch | --finish] [--material <reference.md>] [--rounds 3] [--no_names] [--no_reorg] [--compact_window 36] [--batch_min 22] [--batch_max 34] [--run_dir <directory>] [--state_dir <directory>] [--resume]\n',
+        `Usage: tracemetis analyze-goals <${FORMAT_USAGE}> <trace.jsonl> --out <session.goals.json> [--standards_dir <repo>] [--engine cli|anyagent] [--agent claude|codex|pi|cursor] [--model <model>] [--label_agent <agent>] [--label_model <model>] [--organize_agent <agent>] [--organize_model <model>] [--name_agent <agent>] [--name_model <model>] [--watch | --finish] [--material <reference.md>] [--rounds 3] [--no_names] [--no_reorg] [--compact_window 36] [--batch_min 22] [--batch_max 34] [--run_dir <directory>] [--state_dir <directory>] [--resume]\n`,
       );
       return 2;
     }

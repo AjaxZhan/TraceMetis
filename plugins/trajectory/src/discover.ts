@@ -1,8 +1,15 @@
 import { open, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { DiscoveredTrace, DiscoveryRequest, OperationContext } from '@tracemetis/core';
+import {
+  cursorOrigin,
+  cursorQuery,
+  cursorTimestamp,
+  messageTexts,
+  sideChatStart,
+} from './cursor-log.js';
 import { contentText, object, record, string, type JsonObject } from './json.js';
 
 /** Metadata read from the first records of a trace file. */
@@ -21,11 +28,11 @@ const MAX_LINE_BYTES = 8 * 1024 * 1024;
  * Complete JSON lines from the start of a file. The first line is read to its end, since Codex
  * stores long instructions there; later lines are read within a fixed byte budget.
  */
-async function* headRows(path: string, signal: AbortSignal): AsyncIterable<JsonObject> {
+async function* headRows(path: string, signal: AbortSignal, start = 0): AsyncIterable<JsonObject> {
   const file = await open(path, 'r');
   try {
     let buffer = Buffer.alloc(0);
-    let position = 0;
+    let position = start;
     let firstLineEnd: number | undefined;
     for (;;) {
       signal.throwIfAborted();
@@ -137,6 +144,37 @@ export async function codexHead(path: string, signal: AbortSignal): Promise<Trac
   return head;
 }
 
+/** Recognize a Cursor agent transcript and read its session, workspace and first request. */
+export async function cursorHead(path: string, signal: AbortSignal): Promise<TraceHead | null> {
+  const origin = await cursorOrigin(path);
+  // A side chat is titled by its own first request, after the copy of its parent.
+  const start = origin.parent ? await sideChatStart(path) : 0;
+  let head: { -readonly [K in keyof TraceHead]: TraceHead[K] } | null = null;
+  let rows = 0;
+  for await (const row of headRows(path, signal, start)) {
+    if (++rows > 400) break;
+    if (row.type !== undefined && row.type !== 'turn_ended') return null;
+    if (row.type === 'turn_ended') continue;
+    if ((row.role !== 'user' && row.role !== 'assistant') || !object(row.message)) return null;
+    head ??= {
+      sessionId: origin.session,
+      directory: origin.directory,
+      parentSession: origin.parent,
+    };
+    if (row.role !== 'user') continue;
+    for (const text of messageTexts(row)) {
+      const query = cursorQuery(text);
+      if (!query) continue;
+      head.startedAt ??= cursorTimestamp(text);
+      // A side chat quotes the selected text before asking about it.
+      head.title = clip(query.replace(/```chat_selection\n[\s\S]*?\n```/g, '').trim() || query);
+      break;
+    }
+    if (head.title) break;
+  }
+  return head;
+}
+
 async function* files(
   directory: string,
   depth: number,
@@ -213,6 +251,16 @@ export const discoverClaudeCode = discoverer({
   depth: 1,
   accept: (path) => !basename(path).startsWith('agent-'),
   head: claudeHead,
+});
+
+export const cursorRoots = () => [join(homedir(), '.cursor', 'projects')];
+
+/** `~/.cursor/projects/<workspace>/agent-transcripts/<id>/<id>.jsonl` and its side chats. */
+export const discoverCursor = discoverer({
+  defaults: cursorRoots,
+  depth: 4,
+  accept: (path) => path.split(sep).includes('agent-transcripts'),
+  head: cursorHead,
 });
 
 /** `~/.codex/sessions/<yyyy>/<mm>/<dd>/rollout-*.jsonl` and archived rollouts. */
