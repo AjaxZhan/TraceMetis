@@ -11,6 +11,7 @@ import {
   parsePresentation,
   validateSessionView,
   type SessionStageContext,
+  type StageProgress,
 } from '@tracemetis/runtime';
 import { AnyAgentModelProvider, type Services } from '@tracemetis/model-anyagent';
 import {
@@ -44,6 +45,8 @@ export async function runPresentation(
     signal?: AbortSignal;
     configuration?: UserConfig;
     agent?: { readonly choice: AgentChoice; readonly services: Services };
+    /** Detail cards finished so far, after each card. */
+    onProgress?: (progress: StageProgress) => void;
   } = {},
 ): Promise<number> {
   const controller = new AbortController(),
@@ -212,6 +215,7 @@ export async function runPresentation(
       revision: snapshot.revision,
       locale: 'zh-CN',
       signal,
+      ...(host.onProgress ? { onProgress: host.onProgress } : {}),
       budget: {
         maxModelCalls: 400,
         maxInputTokens: 6_000_000,

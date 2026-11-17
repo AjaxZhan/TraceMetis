@@ -50,6 +50,8 @@ export interface AnalysisManifest {
 export interface AnalysisStatus {
   readonly phase?: string;
   readonly status?: string;
+  /** Detail cards written so far during the presentation phase. */
+  readonly details?: { readonly done: number; readonly total: number; readonly failed: number };
   readonly error?: string;
   readonly exitCode?: number;
 }

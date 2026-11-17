@@ -9,6 +9,7 @@ import type {
   ModelProvider,
   ModelRequest,
   SessionStageContext,
+  StageProgress,
 } from '@tracemetis/core';
 import {
   displayPlugin,
@@ -154,12 +155,17 @@ test('stage plugins use isolated three-turn conversations, preserve every fact a
     { inputs },
     context,
   );
+  const progress: StageProgress[] = [];
   const p = await generateDetails(
     { ...config, directory: join(dir, 'nodes') },
     model.provider,
     { ...inputs, 'presentation.display': base },
-    context,
+    { ...context, onProgress: (step) => progress.push(step) },
   );
+  const total = base.nodes.length;
+  assert.deepEqual(progress[0], { done: 0, total, failed: 0 });
+  assert.deepEqual(progress.at(-1), { done: total, total, failed: 0 });
+  assert.equal(progress.length, total + 1, 'one report before the cards and one per card');
   assert.deepEqual(
     model.calls.map((c) => c.id),
     [1, 2, 2, 2],

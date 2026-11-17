@@ -1,6 +1,6 @@
 import type { AnalysisControl, AnalysisState, AnalysisSummary } from '../../shared/protocol.js';
 import { api } from '../api.js';
-import { analyzingText } from '../agents.js';
+import { analyzingText, detailsText } from '../agents.js';
 import { h, modal, plural } from '../dom.js';
 
 export const STATE_LABEL: Readonly<Record<AnalysisState, string>> = {
@@ -38,7 +38,8 @@ export function describe(s: AnalysisSummary): string {
       : plural(s.analyzedActions, 'action'),
   );
   if (s.goals) parts.push(plural(s.goals, 'goal'));
-  if (s.phase === 'presentation' && s.state === 'running') parts.push('writing details');
+  if (s.phase === 'presentation' && s.state === 'running')
+    parts.push(detailsText(s).replace(/…$/, '').replace('Writing node details', 'details'));
   return parts.join(' · ');
 }
 

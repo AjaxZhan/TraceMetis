@@ -16,6 +16,13 @@ export interface RunContext extends OperationContext {
   readonly budget: RunBudget;
 }
 
+/** Items a stage has finished out of the items it works on. */
+export interface StageProgress {
+  readonly done: number;
+  readonly total: number;
+  readonly failed: number;
+}
+
 export interface StageContext extends RunContext {
   /**
    * Proposed checkpoint revision: (request.baseRevision ?? 0) + 1. Newly produced snapshots
@@ -24,6 +31,8 @@ export interface StageContext extends RunContext {
   readonly revision: number;
   /** Language for reader-facing text produced by the stage. */
   readonly locale: string;
+  /** Called by stages that work item by item, after each item. */
+  readonly onProgress?: (progress: StageProgress) => void;
 }
 
 export interface SessionStageContext extends StageContext {

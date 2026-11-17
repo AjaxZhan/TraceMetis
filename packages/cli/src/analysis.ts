@@ -7,6 +7,7 @@ import {
   parseEvents,
   parseGoalSnapshot,
   parsePresentation,
+  type StageProgress,
 } from '@tracemetis/runtime';
 import { parseConfig as presentationConfig } from '@tracemetis/presentation';
 import { readConfig, type UserConfig } from './config.js';
@@ -357,7 +358,12 @@ export async function runAnalysis(
     const actionData = parseActions(await lines(actions)),
       eventData = parseEvents(await lines(events));
     phase = 'presentation';
-    await state('running', { actions: actionData.length, revision: snapshot.revision });
+    const presenting = { actions: actionData.length, revision: snapshot.revision };
+    await state('running', presenting);
+    let written = Promise.resolve();
+    const onProgress = (details: StageProgress) => {
+      written = written.then(() => state('running', { ...presenting, details }));
+    };
     output.stderr('Generating three-turn detail cards and the offline HTML page…\n');
     exitCode = await runPresentation(
       [
@@ -380,8 +386,9 @@ export async function runAnalysis(
         ...((await exists(join(presentationDirectory, 'manifest.json'))) ? ['--resume'] : []),
       ],
       { stderr: (s) => output.stderr(s), stdout: (s) => output.stderr('Presentation: ' + s) },
-      { signal, agent: { choice: stages.present, services } },
+      { signal, agent: { choice: stages.present, services }, onProgress },
     );
+    await written;
     if (exitCode !== 0)
       throw new Error('Presentation did not complete; see presentation/ and use --resume');
     exitCode = 1;

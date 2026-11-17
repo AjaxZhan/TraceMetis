@@ -66,6 +66,14 @@ const ANALYZING: Readonly<Record<'label' | 'organize' | 'name', string>> = {
 };
 
 /** `Grouping actions 23–56 of 120…` while a batch is in progress. */
+/** "Writing node details 12 of 110…", or without counts before the first card. */
+export function detailsText(s: AnalysisSummary): string {
+  const d = s.details;
+  if (!d?.total) return 'Writing node details…';
+  const failed = d.failed ? `, ${d.failed} failed` : '';
+  return `Writing node details ${d.done} of ${d.total}${failed}…`;
+}
+
 export function analyzingText(s: AnalysisSummary): string | undefined {
   const a = s.analyzing;
   if (!a) return undefined;

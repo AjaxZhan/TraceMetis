@@ -331,7 +331,9 @@ alone permits `--resume`.
 organizing and naming steps and `Batch 3 done: 92 of 128 actions analyzed, 17 goals.`
 The published `.state.json` carries the same position as `current`
 (`{stage, from, to}`) and the agents of each stage, so the web app shows the step,
-the action count and the agents and models in use.
+the action count and the agents and models in use. While the detail cards are written,
+`analysis.state.json` carries `details` (`{done, total, failed}`) and the page shows
+"Writing node details 12 of 110…".
 
 ## Goal generation and checks
 

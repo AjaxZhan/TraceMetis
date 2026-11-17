@@ -1,4 +1,4 @@
-import { analyzingText } from '../agents.js';
+import { analyzingText, detailsText } from '../agents.js';
 import type { Action, Presentation, TimelineFrame } from '@tracemetis/core';
 import type { ActionDetail, AnalysisSummary } from '../../shared/protocol.js';
 import { h, plural, replace } from '../dom.js';
@@ -572,7 +572,7 @@ export class Viewer {
           ? 'Watching the session for new actions'
           : s.state === 'running' || s.state === 'queued'
             ? s.phase === 'presentation'
-              ? 'Writing node details…'
+              ? detailsText(s)
               : s.state === 'queued'
                 ? 'Waiting to start…'
                 : 'Working…'

@@ -155,6 +155,9 @@ export async function generateDetails(
   await mkdir(config.directory, { recursive: true });
   let next = 0,
     completed = 0;
+  const report = () =>
+    run.onProgress?.({ done: completed, total: ctx.entities.length, failed: errors.length });
+  report();
   async function worker() {
     while (next < ctx.entities.length) {
       run.signal.throwIfAborted();
@@ -218,11 +221,13 @@ export async function generateDetails(
         });
         result.set(entity.id, { ...node, sections: sections(detail.card, detail.layout, ctx) });
         onProgress(`${++completed}/${ctx.entities.length} ${alias} ${node.title}`);
+        report();
       } catch (error) {
         if (run.signal.aborted) throw error;
         const message = error instanceof Error ? error.message : 'Generation failed';
         errors.push({ id: alias, message });
         onProgress(alias + ' failed: ' + message);
+        report();
       }
     }
   }

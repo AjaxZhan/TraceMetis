@@ -130,6 +130,8 @@ export interface AnalysisSummary {
     readonly to: number;
     readonly stage?: 'label' | 'organize' | 'name';
   };
+  /** Detail cards written so far while the presentation phase runs. */
+  readonly details?: { readonly done: number; readonly total: number; readonly failed: number };
   /** Agents and models of the stages this analysis runs. */
   readonly agents?: readonly AgentUsage[];
   /** This service process runs it and can stop it. */

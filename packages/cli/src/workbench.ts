@@ -321,6 +321,9 @@ export class Workbench implements WebHost {
       mode: files?.manifest?.mode ?? record.mode,
       state,
       ...(files?.state?.phase ? { phase: files.state.phase } : {}),
+      ...(state === 'running' && files?.state?.phase === 'presentation' && files.state.details
+        ? { details: files.state.details }
+        : {}),
       ...((files?.manifest?.format ?? record.format)
         ? { format: (files?.manifest?.format ?? record.format)! }
         : {}),

@@ -12,7 +12,7 @@ export {
   validateExportInput,
   validateSessionView,
 } from '@tracemetis/core';
-export type { Action, GoalSnapshot, SessionStageContext } from '@tracemetis/core';
+export type { Action, GoalSnapshot, SessionStageContext, StageProgress } from '@tracemetis/core';
 export type {
   DiscoveredTrace,
   ExportInput,
