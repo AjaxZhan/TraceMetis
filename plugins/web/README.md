@@ -62,7 +62,9 @@ you folded it yourself.
   failed child stays visible.
 - A sibling list longer than eight keeps its first two and last three members plus any that
   matter now (troubled, active, changed, selected), and collapses each gap into a stub.
-- `1`, `2`, `3` and `All` fold by depth; the chevron on a box overrides any mode until the
+- **Collapse all** shows only the top blocks, `1`, `2` and `3` unfold that many levels below
+  the top, **Expand all** unfolds everything including long lists, and **Auto** returns to the
+  budget (keys `0`–`3`, `e` and `a`). The chevron on a box overrides any mode until the
   mode changes. Double-click focuses on one subtree; the breadcrumb leads back out.
 - `Find a block` (`/`) searches goal titles and results and constraint text, and opens the
   paths to the matches.
@@ -71,13 +73,13 @@ you folded it yourself.
 
 Each committed batch is diffed against the frame on screen by goal ID.
 
-| Change                          | Effect                                                         |
-| ------------------------------- | -------------------------------------------------------------- |
-| New goal or constraint          | Rises in with a short green outline                            |
-| Status, title or result changed | Amber outline, the changed text flashes, a status badge shows  |
-| Moved to another parent         | Slides from its old position to the new one                    |
-| Removed                         | A red ghost fades out where it was; the parent counts removals |
-| Only new actions attributed     | The action counter ticks                                       |
+| Change                          | Effect                                                           |
+| ------------------------------- | ---------------------------------------------------------------- |
+| New goal or constraint          | Rises in with a green outline that stays until the next batch    |
+| Status, title or result changed | Blue outline that stays, the changed text flashes, a badge shows |
+| Moved to another parent         | Slides from its old position to the new one                      |
+| Removed                         | A red ghost fades out where it was; the parent counts removals   |
+| Only new actions attributed     | The action counter ticks                                         |
 
 Effects play when a live batch arrives and when stepping through the timeline. With
 `prefers-reduced-motion`, boxes appear without motion. The batch in flight is shown as a

@@ -1,6 +1,7 @@
 import { ancestors, type TreeModel } from './model.js';
 
-export type Level = 'auto' | 1 | 2 | 3 | 'all';
+/** `0` folds every block; `n` unfolds `n` levels below the top. */
+export type Level = 'auto' | 0 | 1 | 2 | 3 | 'all';
 
 export interface FoldInput {
   readonly model: TreeModel;

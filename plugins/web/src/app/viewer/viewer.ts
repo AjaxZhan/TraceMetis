@@ -22,7 +22,19 @@ export interface ViewerData {
   readonly presentation?: Presentation | undefined;
 }
 
-const LEVELS: readonly Level[] = ['auto', 1, 2, 3, 'all'];
+const LEVELS: readonly Level[] = ['auto', 0, 1, 2, 3, 'all'];
+
+const LEVEL_TEXT: Record<string, { label: string; title: string }> = {
+  auto: {
+    label: 'Auto',
+    title: 'Unfold what fits, favouring large, troubled and changing blocks (A)',
+  },
+  0: { label: 'Collapse all', title: 'Show only the top blocks (0)' },
+  1: { label: '1', title: 'Unfold the first level below the top (1)' },
+  2: { label: '2', title: 'Unfold two levels below the top (2)' },
+  3: { label: '3', title: 'Unfold three levels below the top (3)' },
+  all: { label: 'Expand all', title: 'Unfold everything (E)' },
+};
 
 export class Viewer {
   readonly element: HTMLElement;
@@ -102,19 +114,10 @@ export class Viewer {
           'button',
           {
             'data-level': String(level),
-            title:
-              level === 'auto'
-                ? 'Unfold what fits, favouring large, troubled and changing blocks'
-                : level === 'all'
-                  ? 'Unfold everything'
-                  : `Show ${level} level${level === 1 ? '' : 's'} below the top`,
-            onclick: () => {
-              this.level = level;
-              this.overrides.clear();
-              this.render(true);
-            },
+            title: LEVEL_TEXT[level]!.title,
+            onclick: () => this.setLevel(level),
           },
-          level === 'auto' ? 'Auto' : level === 'all' ? 'All' : String(level),
+          LEVEL_TEXT[level]!.label,
         ),
       ),
     );
@@ -366,7 +369,7 @@ export class Viewer {
       model,
       previous,
       open,
-      fullLists: this.fullLists,
+      fullLists: this.level === 'all' ? new Set(model.goals.keys()) : this.fullLists,
       selected: this.selected,
       focus: this.focus,
       matches,
@@ -463,6 +466,13 @@ export class Viewer {
     this.updateTimeline();
   }
 
+  private setLevel(level: Level) {
+    this.level = level;
+    this.overrides.clear();
+    this.fullLists.clear();
+    this.render(true);
+  }
+
   private key(event: KeyboardEvent) {
     const target = event.target as HTMLElement;
     if (target.closest('input, select, textarea, dialog')) {
@@ -498,6 +508,15 @@ export class Viewer {
       case 'f':
         if (this.selected?.startsWith('g:')) this.setFocus(this.selected);
         return;
+      case '0':
+      case '1':
+      case '2':
+      case '3':
+        return this.setLevel(Number(event.key) as Level);
+      case 'a':
+        return this.setLevel('auto');
+      case 'e':
+        return this.setLevel('all');
       case 'Escape':
         if (this.focus) this.setFocus(this.shown?.goals.get(this.focus)?.parent ?? undefined);
         else if (this.selected) this.select(this.selected);
