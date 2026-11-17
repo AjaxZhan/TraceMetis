@@ -78,7 +78,8 @@ packages at this stage; nothing in this repository has been published by this wo
 ## Browse and analyze sessions in the web app
 
 ```sh
-npm start -- serve          # tracemetis serve [--port 8765] [--open]
+npm run serve              # builds, then tracemetis serve
+npm run serve -- --port 9000 --open
 ```
 
 The command prints a local address; open it in a browser. Press `Ctrl+C` to stop

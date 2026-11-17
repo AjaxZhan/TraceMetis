@@ -22,7 +22,8 @@
     "format:check": "prettier --check .",
     "test": "npm run build && node --test tests/*.test.ts",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
-    "start": "node packages/cli/dist/bin.js"
+    "start": "node packages/cli/dist/bin.js",
+    "serve": "npm run build && node packages/cli/dist/bin.js serve"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",
