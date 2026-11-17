@@ -16,6 +16,33 @@ export const STATE_LABEL: Readonly<Record<AnalysisState, string>> = {
 export const active = (s: AnalysisSummary) =>
   s.state === 'running' || s.state === 'queued' || s.state === 'watching';
 
+/** Analyses of each library session, oldest first. */
+export function runsBySession(list: readonly AnalysisSummary[]): Map<string, AnalysisSummary[]> {
+  const runs = new Map<string, AnalysisSummary[]>();
+  for (const s of list)
+    if (s.session) (runs.get(s.session) ?? runs.set(s.session, []).get(s.session)!).push(s);
+  for (const list of runs.values())
+    list.sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
+  return runs;
+}
+
+export const sessionRunsHref = (session: string) => `#/analyses/${encodeURIComponent(session)}`;
+
+/** "Run 2 of 3" for a session analyzed more than once. */
+export function runChip(s: AnalysisSummary, runs: Map<string, AnalysisSummary[]>) {
+  const list = s.session ? runs.get(s.session) : undefined;
+  if (!list || list.length < 2) return undefined;
+  return h(
+    'a',
+    {
+      class: 'chip run',
+      href: sessionRunsHref(s.session!),
+      title: 'All analyses of this session',
+    },
+    `Run ${list.indexOf(s) + 1} of ${list.length}`,
+  );
+}
+
 export function stateBadge(s: AnalysisSummary): HTMLElement {
   return h(
     'span',

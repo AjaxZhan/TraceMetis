@@ -10,6 +10,7 @@ import {
 import { api } from '../api.js';
 import type { Page } from '../app.js';
 import { bytes, compact, h, modal, plural, relative, replace, stamp, toast } from '../dom.js';
+import { STATE_LABEL, active, runsBySession, sessionRunsHref } from './common.js';
 
 const ACTIVE_MS = 10 * 60 * 1000;
 const PAGE = 200;
@@ -47,6 +48,10 @@ const estimateNote = (t: { input: number; output: number }) =>
 
 export const sessionsPage: Page = (container, ctx) => {
   let sessions: readonly SessionEntry[] = [];
+  let runs = new Map<string, AnalysisSummary[]>();
+  /** The analysis running or queued for a session; a second one is not started. */
+  const busy = (s: SessionEntry) => runs.get(s.id)?.find(active);
+  const startable = (s: SessionEntry) => !blocked(s) && !busy(s);
   let loaded = false;
   let limit = PAGE;
   const selected = new Set<string>();
@@ -371,7 +376,7 @@ export const sessionsPage: Page = (container, ctx) => {
       return;
     }
     const page = list.slice(0, limit);
-    const selectable = page.filter((s) => !blocked(s));
+    const selectable = page.filter(startable);
     const all = h('input', {
       type: 'checkbox',
       'aria-label': 'Select all shown sessions',
@@ -427,11 +432,16 @@ export const sessionsPage: Page = (container, ctx) => {
   function row(s: SessionEntry): HTMLElement {
     const reason = blocked(s);
     const live = isActive(s);
+    const own = runs.get(s.id) ?? [];
+    const running = busy(s);
+    const latest = own.at(-1);
+    const latestId = latest?.id ?? s.analyses[0];
+    const count = Math.max(own.length, s.analyses.length);
     const check = h('input', {
       type: 'checkbox',
       'aria-label': 'Select session',
-      disabled: !!reason,
-      title: reason ?? 'Select for analysis',
+      disabled: !!reason || !!running,
+      title: reason ?? (running ? 'Already being analyzed' : 'Select for analysis'),
       onchange: () => {
         if (check.checked) selected.add(s.id);
         else selected.delete(s.id);
@@ -485,23 +495,54 @@ export const sessionsPage: Page = (container, ctx) => {
       h(
         'td',
         { class: 'c-actions' },
-        s.analyses.length > 0 &&
+        running
+          ? h(
+              'a',
+              {
+                class: 'button small primary',
+                href: `#/analysis/${encodeURIComponent(running.id)}`,
+                title: 'Open the analysis in progress',
+              },
+              h('span', { class: 'pulse' }),
+              STATE_LABEL[running.state],
+            )
+          : latestId &&
+              h(
+                'a',
+                {
+                  class: 'button small primary',
+                  href: `#/analysis/${encodeURIComponent(latestId)}`,
+                  title: latest
+                    ? `Latest analysis · ${STATE_LABEL[latest.state]} · ${stamp(latest.createdAt)}`
+                    : 'Latest analysis',
+                },
+                'View',
+              ),
+        count > 1 &&
           h(
             'a',
             {
               class: 'button small quiet',
-              href: `#/analysis/${encodeURIComponent(s.analyses[0]!)}`,
-              title: plural(s.analyses.length, 'analysis', 'analyses'),
+              href: sessionRunsHref(s.id),
+              title: 'All analyses of this session',
             },
-            'View',
+            `${count} runs`,
           ),
         !reason &&
+          !running &&
           h(
             'button',
-            { class: 'button small', onclick: () => confirmStart([s], false) },
-            'Analyze',
+            {
+              class: `button small${count ? ' quiet' : ''}`,
+              onclick: () => confirmStart([s], false),
+              title: count
+                ? 'Start another, separate analysis; earlier ones are kept'
+                : 'Build the goal tree of this session',
+            },
+            count ? 'Re-analyze' : 'Analyze',
           ),
         !reason &&
+          !running &&
           live &&
           h(
             'button',
@@ -517,7 +558,7 @@ export const sessionsPage: Page = (container, ctx) => {
   }
 
   function renderBar() {
-    const chosen = sessions.filter((s) => selected.has(s.id) && !blocked(s));
+    const chosen = sessions.filter((s) => selected.has(s.id) && startable(s));
     bar.hidden = !chosen.length;
     if (!chosen.length) return;
     const t = tokens(chosen);
@@ -550,15 +591,34 @@ export const sessionsPage: Page = (container, ctx) => {
 
   function confirmStart(chosen: readonly SessionEntry[], live: boolean) {
     const t = tokens(chosen);
+    const runCount = (s: SessionEntry) => Math.max(runs.get(s.id)?.length ?? 0, s.analyses.length);
+    const again = chosen.filter((s) => runCount(s) > 0);
+    const repeat = chosen.length === 1 && again.length === 1;
     const start = h(
       'button',
       { class: 'button primary' },
       live
         ? 'Start watching'
-        : chosen.length === 1
-          ? 'Start analysis'
-          : `Start ${chosen.length} analyses`,
+        : repeat
+          ? 'Start a new analysis'
+          : chosen.length === 1
+            ? 'Start analysis'
+            : `Start ${chosen.length} analyses`,
     );
+    const warning =
+      again.length > 0 &&
+      h(
+        'p',
+        { class: 'warn-note' },
+        h(
+          'b',
+          null,
+          repeat
+            ? `This session was analyzed ${runCount(chosen[0]!) === 1 ? 'once' : `${runCount(chosen[0]!)} times`} before. `
+            : `${again.length} of these sessions were analyzed before. `,
+        ),
+        'Starting creates another, separate analysis and repeats every model call; earlier analyses are kept and stay available.',
+      );
     const dialog = modal(
       h(
         'div',
@@ -596,6 +656,7 @@ export const sessionsPage: Page = (container, ctx) => {
             ),
           chosen.length > 12 && h('li', { class: 'muted' }, `and ${chosen.length - 12} more`),
         ),
+        warning,
         estimateNote(t),
         h(
           'div',
@@ -607,9 +668,11 @@ export const sessionsPage: Page = (container, ctx) => {
       {
         title: live
           ? 'Watch a running session'
-          : chosen.length === 1
-            ? 'Analyze this session'
-            : `Analyze ${chosen.length} sessions`,
+          : repeat
+            ? 'Re-analyze this session'
+            : chosen.length === 1
+              ? 'Analyze this session'
+              : `Analyze ${chosen.length} sessions`,
       },
     );
     start.addEventListener('click', async () => {
@@ -633,7 +696,12 @@ export const sessionsPage: Page = (container, ctx) => {
 
   async function load() {
     try {
-      sessions = await api.get<SessionEntry[]>('/api/sessions');
+      const [list, analyses] = await Promise.all([
+        api.get<SessionEntry[]>('/api/sessions'),
+        api.get<AnalysisSummary[]>('/api/analyses'),
+      ]);
+      sessions = list;
+      runs = runsBySession(analyses);
       loaded = true;
       for (const id of [...selected]) if (!sessions.some((s) => s.id === id)) selected.delete(id);
       renderList();
@@ -647,6 +715,9 @@ export const sessionsPage: Page = (container, ctx) => {
     if (event.type === 'sessions') {
       clearTimeout(reload);
       reload = setTimeout(() => void load(), 400);
+    } else if (event.type === 'analyses') {
+      runs = runsBySession(event.analyses);
+      if (loaded) renderList();
     } else if (event.type === 'scan') renderScan();
     else if (event.type === 'state') {
       renderConsent();

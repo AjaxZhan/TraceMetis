@@ -667,6 +667,7 @@ test('the service analyzes a selected session and commits its tree batch by batc
   const entry = await workbench.importSession(f.input);
   const [started] = await workbench.startAnalyses({ sessions: [entry.id] });
   assert.equal(started!.mode, 'complete');
+  await assert.rejects(workbench.startAnalyses({ sessions: [entry.id] }), /already being analyzed/);
   const seen: number[] = [];
   workbench.subscribe((event) => {
     if (event.type === 'analysis' && event.id === started!.id)
@@ -715,6 +716,20 @@ test('the service analyzes a selected session and commits its tree batch by batc
     }),
   );
   assert.deepEqual(await reader.analyzing(), { from: 18, to: 20 });
+
+  // An ended analysis does not block another, separate one.
+  await assert.rejects(
+    workbench.startAnalyses({ sessions: [entry.id, entry.id] }),
+    /more than once/,
+  );
+  const [again] = await workbench.startAnalyses({ sessions: [entry.id] });
+  assert.notEqual(again!.id, started!.id);
+  assert.equal(again!.session, entry.id);
+  await until(
+    async () => (await summary(again!.id)).state === 'complete' && true,
+    'the second analysis to complete',
+  );
+  assert.deepEqual((await workbench.sessions())[0]!.analyses, [again!.id, started!.id]);
 });
 
 test('a live session grows its tree as the log is written and finishes on request', async (t) => {

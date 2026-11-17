@@ -456,8 +456,14 @@ export class Workbench implements WebHost {
       if (!entry) throw new HostError('Unknown session ' + String(id), 404);
       const reason = blocked(entry);
       if (reason) throw new HostError(`${entry.title ?? entry.path}: ${reason}`, 409);
+      const running = [...this.tracked.values()].some(
+        (t) => t.record.session === entry.id && (this.jobs.has(t.record.id) || t.files?.active),
+      );
+      if (running) throw new HostError(`${entry.title ?? entry.path}: already being analyzed`, 409);
       return entry;
     });
+    if (new Set(entries).size !== entries.length)
+      throw new HostError('A session is listed more than once', 409);
     const live = request.live === true;
     const started: AnalysisSummary[] = [];
     for (const entry of entries) {

@@ -8,10 +8,18 @@ import type {
 import { decodeFrames } from '../../shared/timeline.js';
 import { api, listen } from '../api.js';
 import type { Page } from '../app.js';
-import { h, toast } from '../dom.js';
+import { h, relative, stamp, toast } from '../dom.js';
 import { Viewer } from '../viewer/viewer.js';
 import { agentStrip } from '../agents.js';
-import { analysisButtons, stateBadge, showLog, describe } from './common.js';
+import {
+  STATE_LABEL,
+  analysisButtons,
+  describe,
+  runsBySession,
+  sessionRunsHref,
+  showLog,
+  stateBadge,
+} from './common.js';
 
 export const analysisPage: Page = (container, ctx, id) => {
   if (!id) {
@@ -28,6 +36,47 @@ export const analysisPage: Page = (container, ctx, id) => {
   const badge = h('span');
   const buttons = h('span', { class: 'buttons' });
   const agents = h('div', { class: 'analysis-agents' });
+  const runs = h('nav', { class: 'analysis-runs', hidden: true });
+  let all: readonly AnalysisSummary[] = [];
+  let current: AnalysisSummary | undefined;
+  const showRuns = () => {
+    const list = current?.session ? (runsBySession(all).get(current.session) ?? []) : [];
+    runs.hidden = list.length < 2;
+    if (runs.hidden) return;
+    runs.replaceChildren(
+      h(
+        'a',
+        { class: 'label', href: sessionRunsHref(current!.session!) },
+        `${list.length} analyses of this session`,
+      ),
+      ...list.map((s, i) =>
+        h(
+          s.id === id ? 'span' : 'a',
+          {
+            class: `run state-${s.state}${s.id === id ? ' on' : ''}`,
+            ...(s.id === id ? {} : { href: `#/analysis/${encodeURIComponent(s.id)}` }),
+            title: `${stamp(s.createdAt)} · ${STATE_LABEL[s.state]}`,
+          },
+          `Run ${i + 1}`,
+          h('span', { class: 'muted' }, ` · ${relative(s.createdAt)} · ${STATE_LABEL[s.state]}`),
+        ),
+      ),
+    );
+  };
+  if (ctx.state.mode === 'service') {
+    void api.get<AnalysisSummary[]>('/api/analyses').then(
+      (items) => {
+        all = items;
+        showRuns();
+      },
+      () => {},
+    );
+  }
+  const offAnalyses = ctx.on((event) => {
+    if (event.type !== 'analyses') return;
+    all = event.analyses;
+    showRuns();
+  });
   container.append(
     h(
       'div',
@@ -40,6 +89,7 @@ export const analysisPage: Page = (container, ctx, id) => {
       h('span', { class: 'grow' }),
       buttons,
     ),
+    runs,
     agents,
     viewer.element,
   );
@@ -52,6 +102,8 @@ export const analysisPage: Page = (container, ctx, id) => {
     }
   };
   const showSummary = (summary: AnalysisSummary) => {
+    current = summary;
+    showRuns();
     title.textContent = summary.title ?? summary.id;
     document.title = `${summary.title ?? 'Analysis'} · TraceMetis`;
     badge.replaceChildren(stateBadge(summary));
@@ -103,6 +155,7 @@ export const analysisPage: Page = (container, ctx, id) => {
   });
   viewer.element.focus();
   return () => {
+    offAnalyses();
     close();
     viewer.destroy();
     document.title = 'TraceMetis';

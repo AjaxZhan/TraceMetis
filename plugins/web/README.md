@@ -27,6 +27,12 @@ Select one or more sessions and choose **Analyze** (a completed log) or **Watch 
 time. A watched analysis can be finished from its page once the agent has ended, which runs
 the final batch and the detail cards.
 
+A session analyzed before shows **View** (its latest analysis) and **Re-analyze**, which
+starts another, separate analysis after a warning; earlier ones are kept. A session with an
+analysis running or queued links to it instead and cannot be started again, by the page or the
+API. When a session has several analyses, **N runs** lists them (`#/analyses/<session>`),
+each row is marked "Run 2 of 3", and an analysis page links to the other runs.
+
 ### Consent and scanning
 
 The first visit to Sessions asks before reading anything. The request names the exact

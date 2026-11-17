@@ -280,6 +280,21 @@ a:focus-visible,
   color: var(--run);
 }
 
+a.chip.run {
+  text-decoration: none;
+}
+
+a.chip.run:hover {
+  color: var(--text);
+}
+
+.warn-note {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bad-soft);
+  font-size: 13px;
+}
+
 .badge {
   display: inline-flex;
   align-items: center;
@@ -315,6 +330,7 @@ a:focus-visible,
 }
 
 .badge .pulse,
+.button .pulse,
 .live-dot {
   width: 7px;
   height: 7px;
@@ -1303,6 +1319,47 @@ pre.log {
   font-size: 18px;
   color: var(--muted);
   padding: 0 4px;
+}
+
+.analysis-runs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12.5px;
+}
+
+.analysis-runs[hidden] {
+  display: none;
+}
+
+.analysis-runs .label {
+  margin-right: 4px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.analysis-runs .run {
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.analysis-runs a.run:hover {
+  background: var(--surface-3);
+}
+
+.analysis-runs .run.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 600;
 }
 
 .viewer {
