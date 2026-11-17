@@ -337,7 +337,7 @@ export async function runAnalysis(
         ...((await exists(join(goalsDirectory, 'manifest.json'))) ? ['--resume'] : []),
       ],
       { stderr: (s) => output.stderr(s), stdout: (s) => output.stderr('Goals: ' + s) },
-      { signal, agents },
+      { signal, agents, configuration: config },
     );
     if (exitCode !== 0)
       throw new Error(
@@ -386,7 +386,12 @@ export async function runAnalysis(
         ...((await exists(join(presentationDirectory, 'manifest.json'))) ? ['--resume'] : []),
       ],
       { stderr: (s) => output.stderr(s), stdout: (s) => output.stderr('Presentation: ' + s) },
-      { signal, agent: { choice: stages.present, services }, onProgress },
+      {
+        signal,
+        configuration: config,
+        agent: { choice: stages.present, services },
+        onProgress,
+      },
     );
     await written;
     if (exitCode !== 0)

@@ -25,7 +25,7 @@ import {
 } from '@tracemetis/presentation';
 import { renderExport } from '@tracemetis/web';
 import { writeJson, writeText } from './goal-run.js';
-import { readConfig, type UserConfig } from './config.js';
+import { budgetOf, readConfig, type UserConfig } from './config.js';
 import { resolveAgents, type AgentChoice } from './agents.js';
 import type { CliOutput } from './index.js';
 
@@ -97,9 +97,10 @@ export async function runPresentation(
       return 2;
     }
     signal.throwIfAborted();
+    const config = host.configuration ?? (await readConfig());
     let agent = host.agent;
     if (!agent) {
-      const resolved = resolveAgents(host.configuration ?? (await readConfig()), {
+      const resolved = resolveAgents(config, {
         present: { client: v.agent, model: v.model },
       });
       agent = { choice: resolved.stages.present, services: resolved.services };
@@ -216,12 +217,7 @@ export async function runPresentation(
       locale: 'zh-CN',
       signal,
       ...(host.onProgress ? { onProgress: host.onProgress } : {}),
-      budget: {
-        maxModelCalls: 400,
-        maxInputTokens: 6_000_000,
-        maxOutputTokens: 500_000,
-        maxRepairRounds: 1,
-      },
+      budget: budgetOf(config, 'presentation'),
     };
     const registry = new PluginRegistry('stage');
     let display;

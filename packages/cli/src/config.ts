@@ -24,12 +24,39 @@ export type ProviderConfig = { protocol?: Protocol; baseURL?: string; apiKey?: A
 export type ModelConfig = { provider?: string; model?: string; effort?: EffortLevel };
 /** `model` names a model configuration. */
 export type AgentSetting = { client?: AgentClientName; model?: string };
+/**
+ * Spending limits of one invocation: `goals` applies to each caller of a batch (its user-turn
+ * and labeler calls, or its naming), `presentation` to one presentation run. A resumed run
+ * starts a fresh budget, so raising a limit and resuming finishes a run that ran out.
+ */
+export const BUDGETS = ['goals', 'presentation'] as const;
+export type BudgetName = (typeof BUDGETS)[number];
+const budgetFields = [
+  'maxModelCalls',
+  'maxInputTokens',
+  'maxOutputTokens',
+  'maxRepairRounds',
+] as const;
+type BudgetField = (typeof budgetFields)[number];
+export type BudgetSetting = Partial<Record<BudgetField, number>>;
+/** Goal analysis takes its repair rounds from `--rounds`. */
+export const DEFAULT_BUDGETS = {
+  goals: { maxModelCalls: 40, maxInputTokens: 4_000_000, maxOutputTokens: 400_000 },
+  presentation: {
+    maxModelCalls: 400,
+    maxInputTokens: 6_000_000,
+    maxOutputTokens: 500_000,
+    maxRepairRounds: 1,
+  },
+} as const satisfies Record<BudgetName, BudgetSetting>;
+
 export type UserConfig = {
   engine?: 'anyagent' | 'cli';
   agent: AgentSetting;
   stages: Partial<Record<Stage, AgentSetting>>;
   providers: Record<string, ProviderConfig>;
   models: Record<string, ModelConfig>;
+  budgets: Partial<Record<BudgetName, BudgetSetting>>;
 };
 
 export const emptyConfig = (): UserConfig => ({
@@ -37,7 +64,18 @@ export const emptyConfig = (): UserConfig => ({
   stages: Object.create(null) as UserConfig['stages'],
   providers: Object.create(null) as UserConfig['providers'],
   models: Object.create(null) as UserConfig['models'],
+  budgets: Object.create(null) as UserConfig['budgets'],
 });
+
+/** The configured limits over the defaults. */
+export function budgetOf<B extends BudgetName>(
+  config: UserConfig,
+  name: B,
+): { [K in keyof (typeof DEFAULT_BUDGETS)[B]]: number } {
+  return { ...DEFAULT_BUDGETS[name], ...config.budgets[name] } as {
+    [K in keyof (typeof DEFAULT_BUDGETS)[B]]: number;
+  };
+}
 
 export const CONFIG_NAME = /^[a-zA-Z][\w-]{0,63}$/;
 const providerFields = ['protocol', 'baseURL', 'apiKey', 'apiKeyEnv'] as const;
@@ -54,6 +92,8 @@ Keys: engine
       stage.<${STAGES.join('|')}>.{client,model}
       provider.<name>.{${providerFields.join(',')}}
       model.<name>.{${modelFields.join(',')}}
+      budget.goals.{${budgetFields.slice(0, 3).join(',')}}
+      budget.presentation.{${budgetFields.join(',')}}
 File: ~/.tracemetis/config.json
 List masks API keys. An explicit get prints the selected value.
 `;
@@ -67,7 +107,8 @@ type Path =
       readonly name: string;
       readonly field: (typeof providerFields)[number];
     }
-  | { readonly kind: 'model'; readonly name: string; readonly field: (typeof modelFields)[number] };
+  | { readonly kind: 'model'; readonly name: string; readonly field: (typeof modelFields)[number] }
+  | { readonly kind: 'budget'; readonly name: BudgetName; readonly field: BudgetField };
 
 const pick = <T extends string>(list: readonly T[], value: string | undefined) =>
   list.find((f) => f.toLowerCase() === value?.toLowerCase());
@@ -95,6 +136,13 @@ function keyPath(key: string): Path {
       const field = pick(modelFields, last);
       if (field) return { kind: 'model', name, field };
     }
+    if (section === 'budget' || section === 'budgets') {
+      const budget = pick(BUDGETS, name);
+      const field = pick(budgetFields, last);
+      if (budget === 'goals' && field === 'maxRepairRounds')
+        throw new Error('Goal analysis sets its repair rounds with --rounds');
+      if (budget && field) return { kind: 'budget', name: budget, field };
+    }
   }
   throw new Error('Unknown configuration key. See tracemetis config --help.');
 }
@@ -112,7 +160,7 @@ function check(path: Path, value: unknown): asserts value is string {
   const key = label(path);
   if (typeof value !== 'string' || !value.trim() || /[\r\n\0]/u.test(value))
     throw new Error(`Expected a non-empty single-line value for ${key}`);
-  const field = path.kind === 'engine' ? 'engine' : path.field;
+  const field = path.kind === 'engine' || path.kind === 'budget' ? path.kind : path.field;
   switch (field) {
     case 'engine':
       if (!['anyagent', 'cli'].includes(value)) throw new Error('engine must be anyagent or cli');
@@ -156,7 +204,20 @@ function check(path: Path, value: unknown): asserts value is string {
   }
 }
 
+/** A whole number, from JSON or from the command line. */
+function limit(path: Path & { kind: 'budget' }, value: unknown): number {
+  const n = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : value;
+  const least = path.field === 'maxRepairRounds' ? 0 : 1;
+  if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < least)
+    throw new Error(`${label(path)} must be a whole number of at least ${least}`);
+  return n;
+}
+
 function setPath(config: UserConfig, path: Path, value: unknown) {
+  if (path.kind === 'budget') {
+    (config.budgets[path.name] ??= {})[path.field] = limit(path, value);
+    return;
+  }
   check(path, value);
   switch (path.kind) {
     case 'engine':
@@ -219,6 +280,12 @@ function unsetPath(config: UserConfig, path: Path): boolean {
       const model = config.models[path.name];
       if (!model || !drop(model, path.field)) return false;
       if (!Object.keys(model).length) delete config.models[path.name];
+      return true;
+    }
+    case 'budget': {
+      const budget = config.budgets[path.name];
+      if (!budget || !drop(budget, path.field)) return false;
+      if (!Object.keys(budget).length) delete config.budgets[path.name];
       return true;
     }
   }
@@ -350,6 +417,14 @@ export async function readConfig(path = defaultConfigPath()): Promise<UserConfig
             else config.models[name] ??= {};
           }
           break;
+        case 'budgets':
+          if (!object(v)) throw fail('budgets');
+          for (const [name, entry] of Object.entries(v)) {
+            if (!BUDGETS.some((b) => b === name) || !object(entry)) throw fail('budget ' + name);
+            for (const [field, value] of Object.entries(entry))
+              setPath(config, keyPath(`budget.${name}.${field}`), value);
+          }
+          break;
         default:
           throw new Error('Unknown top-level key in ' + path);
       }
@@ -373,6 +448,8 @@ export function serializeConfig(config: UserConfig): Record<string, unknown> {
   if (stages.length) out.stages = Object.fromEntries(stages.map((s) => [s, config.stages[s]]));
   if (Object.keys(config.providers).length) out.providers = { ...config.providers };
   if (Object.keys(config.models).length) out.models = { ...config.models };
+  const budgets = BUDGETS.filter((b) => Object.keys(config.budgets[b] ?? {}).length);
+  if (budgets.length) out.budgets = Object.fromEntries(budgets.map((b) => [b, config.budgets[b]]));
   return out;
 }
 
@@ -397,6 +474,9 @@ function entries(config: UserConfig) {
   for (const [name, model] of Object.entries(config.models))
     for (const [field, value] of Object.entries(model))
       result.set('model.' + name + '.' + field, value as string);
+  for (const name of BUDGETS)
+    for (const [field, value] of Object.entries(config.budgets[name] ?? {}))
+      result.set(`budget.${name}.${field}`, String(value));
   return result;
 }
 

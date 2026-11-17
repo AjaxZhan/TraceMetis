@@ -153,7 +153,8 @@ and its immutable batch directory.
 Issues left after the fix rounds do not block commitment. They remain
 inspectable and are shown to the next batch; the final batch determines the exit
 status (0 accepted/no batch, 1 issues left/error, 130 cancelled). Call and token
-budgets cover labeling with user-turn decisions, each consolidation, and naming.
+budgets cover labeling with user-turn decisions, each consolidation, and naming; their
+limits come from `budgets.goals` in the user configuration and are not in the manifest.
 
 `node tooling/audit-goal-run.mjs <session.goals.json>` validates consumed source
 hashes, each batch's `batch.md` and labeler requests, the system prompt, the

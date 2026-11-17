@@ -23,5 +23,8 @@
     "opus-fast": { "provider": "claude-gateway", "model": "claude-opus-5.5", "effort": "low" },
     "gpt": { "provider": "openai-gateway", "model": "gpt-6.1-sol" },
     "native-sonnet": { "model": "claude-sonnet-5" }
+  },
+  "budgets": {
+    "presentation": { "maxInputTokens": 12000000 }
   }
 }

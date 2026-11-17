@@ -207,7 +207,8 @@ export async function saveConfigView(path: string, input: ConfigInput): Promise<
   )
     throw new HostError('Expected a configuration with providers and models lists');
   await writeConfig(path, (old) => {
-    const config = emptyConfig();
+    // The form does not edit budgets; they stay as the file has them.
+    const config = { ...emptyConfig(), budgets: old.budgets };
     if (input.engine) apply(config, 'engine', input.engine);
     const providers = new Set<string>();
     for (const provider of input.providers) {

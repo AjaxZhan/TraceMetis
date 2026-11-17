@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { type SessionStageContext } from '@tracemetis/runtime';
 import { AnyAgentModelProvider } from '@tracemetis/model-anyagent';
 import { CliModelProvider } from '@tracemetis/model-cli';
-import { readConfig, type UserConfig } from './config.js';
+import { budgetOf, readConfig, type UserConfig } from './config.js';
 import { resolveAgents, serviceBindings, type AgentChoice, type ResolvedAgents } from './agents.js';
 import { readStandards, goalStandards } from './standards.js';
 import { goalReport, incrementalReport } from './goal-report.js';
@@ -164,12 +164,7 @@ export async function runGoalAnalysis(
       revision: 1,
       locale: 'zh-CN',
       signal,
-      budget: {
-        maxModelCalls: 40,
-        maxInputTokens: 4_000_000,
-        maxOutputTokens: 400_000,
-        maxRepairRounds: rounds - 1,
-      },
+      budget: { ...budgetOf(config, 'goals'), maxRepairRounds: rounds - 1 },
     };
     const calls: CallSummary[] = [];
     let sequence = 0;

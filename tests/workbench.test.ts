@@ -257,6 +257,8 @@ test('the configuration editor never returns stored keys and keeps them across e
     ['label', 'organize', 'name', 'present'],
   );
   const secret = 'sk-fixture-secret-0123456789';
+  // The form leaves budgets alone.
+  await writeFile(path, '{"budgets":{"presentation":{"maxInputTokens":9000000}}}');
   let view = await saveConfigView(path, {
     agent: { client: 'claude', model: 'sonnet' },
     stages: { name: { model: 'fast' } },
@@ -306,6 +308,7 @@ test('the configuration editor never returns stored keys and keeps them across e
   assert.equal(saved.providers.renamed.apiKey, secret);
   assert.equal(saved.providers.team, undefined);
   assert.equal(saved.stages, undefined, 'cleared sections are removed');
+  assert.deepEqual(saved.budgets, { presentation: { maxInputTokens: 9_000_000 } });
   assert.ok(
     view.issues.some((i) => /compatible/.test(i.message)),
     JSON.stringify(view.issues),

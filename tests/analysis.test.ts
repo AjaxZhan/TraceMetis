@@ -337,6 +337,20 @@ test('an interrupted presentation resumes without repeating goal analysis or nam
   assert.equal((await json(join(f.out, 'presentation/nodes/n1/accepted.json'))).attempt, 2);
   assert.ok((await readdir(join(f.out, 'presentation/nodes/n1'))).includes('attempt-001'));
 });
+test('a presentation that runs out of its configured budget finishes on resume with a larger one', async (t) => {
+  const f = await fixture(t);
+  // One card takes three calls: questions, card and layout.
+  f.configuration.budgets.presentation = { maxModelCalls: 2 };
+  assert.equal(await f.run(), 1);
+  assert.match(f.errors(), /budget exhausted/);
+  assert.deepEqual(
+    f.model.calls.filter((c) => c.phase !== 'label' && c.phase !== 'name').map((c) => c.phase),
+    ['questions', 'card'],
+  );
+  delete f.configuration.budgets.presentation;
+  assert.equal(await f.run(['--resume']), 0, f.errors());
+  await readFile(join(f.out, 'session.html'));
+});
 test('interrupted goal labeling retains earlier accepted batches and resumes the pipeline', async (t) => {
   const f = await fixture(t),
     abort = new AbortController();

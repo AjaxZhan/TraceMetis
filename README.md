@@ -324,6 +324,28 @@ selects a model without changing authentication. Changing a failed run's agents,
 models or provider addresses requires a new output directory; rotating an API key
 alone permits `--resume`.
 
+### Budgets
+
+Each invocation stops making model calls once it reaches a limit. `budgets.goals` applies
+to each caller of a goal batch (its labeling with user turns, a consolidation, or its
+naming); `budgets.presentation` applies to one run of the detail cards. Unset fields keep
+the defaults:
+
+| Field             | `goals`        | `presentation` |
+| ----------------- | -------------- | -------------- |
+| `maxModelCalls`   | 40             | 400            |
+| `maxInputTokens`  | 4 000 000      | 6 000 000      |
+| `maxOutputTokens` | 400 000        | 500 000        |
+| `maxRepairRounds` | `--rounds` − 1 | 1              |
+
+```sh
+tracemetis config budget.presentation.maxInputTokens 12000000
+```
+
+Budgets are not part of a run's manifest, and a resumed run starts with a fresh budget.
+When the cards stop with "Presentation model budget exhausted", raise the limit and
+resume: accepted cards are reused.
+
 ### Progress
 
 `analyze` and `analyze-goals` print each step to stderr, for example

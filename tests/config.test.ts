@@ -82,6 +82,38 @@ test('config reads and writes across processes, masks listed secrets and replace
   assert.equal(after.stages, undefined);
 });
 
+test('budgets are whole-number limits over the defaults', async (t) => {
+  const { config, file } = await sandbox(t);
+  assert.equal((await config('budget.presentation.maxInputTokens', '9000000')).code, 0);
+  assert.equal((await config('budget.presentation.maxRepairRounds', '0')).code, 0);
+  assert.equal((await config('budgets.goals.maxModelCalls', '60')).code, 0);
+  assert.equal((await config('budget.presentation.maxModelCalls', '0')).code, 1);
+  assert.equal((await config('budget.presentation.maxOutputTokens', '1.5')).code, 1);
+  assert.match((await config('budget.goals.maxRepairRounds', '2')).stderr, /--rounds/);
+  assert.equal((await config('budget.presentation.maxInputTokens')).stdout, '9000000\n');
+  const json = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(json.budgets, {
+    goals: { maxModelCalls: 60 },
+    presentation: { maxInputTokens: 9_000_000, maxRepairRounds: 0 },
+  });
+  const { budgetOf, readConfig } = await import('../packages/cli/dist/config.js');
+  const read = await readConfig(file);
+  assert.deepEqual(budgetOf(read, 'presentation'), {
+    maxModelCalls: 400,
+    maxInputTokens: 9_000_000,
+    maxOutputTokens: 500_000,
+    maxRepairRounds: 0,
+  });
+  assert.deepEqual(budgetOf(read, 'goals'), {
+    maxModelCalls: 60,
+    maxInputTokens: 4_000_000,
+    maxOutputTokens: 400_000,
+  });
+  assert.equal((await config('unset', 'budget.goals.maxModelCalls')).code, 0);
+  await writeFile(file, '{"budgets":{"presentation":{"maxInputTokens":"many"}}}');
+  assert.equal((await config('list')).code, 1);
+});
+
 test('failed, interrupted and competing edits preserve the config and do not print its secrets', async (t) => {
   const { file, config } = await sandbox(t);
   await mkdir(dirname(file));
