@@ -47,7 +47,8 @@ export interface TraceSource {
 }
 
 export interface ModelRequest {
-  readonly model: string;
+  /** Omit to let the Agent use its user-configured model. */
+  readonly model?: string | undefined;
   readonly messages: readonly {
     readonly role: 'system' | 'user' | 'assistant';
     readonly content: string;
@@ -58,7 +59,8 @@ export interface ModelRequest {
 
 export interface ModelResponse {
   readonly content: string;
-  readonly model: string;
+  /** Absent when neither the backend nor the caller identifies a model. */
+  readonly model?: string | undefined;
   readonly inputTokens?: number;
   readonly outputTokens?: number;
   /** Durable SDK conversation and invocation identities, when the provider exposes them. */

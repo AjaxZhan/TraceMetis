@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { access, readdir, mkdtemp, rm, stat } from 'node:fs/promises';
+import { access, readdir, mkdtemp, rm, stat, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -11,6 +11,8 @@ import {
 } from '@tracemetis/model-anyagent';
 import { FileSessionStore, type AgentAdapter, type AdapterContext } from '@chao-peng/anyagent';
 import type { ModelRequest, RunContext } from '@tracemetis/core';
+import { claudeAdapter } from '../plugins/model-anyagent/dist/claude.js';
+import type * as ClaudeSdkModule from '@anthropic-ai/claude-agent-sdk';
 
 async function storage(t: TestContext) {
   const directory = await mkdtemp(join(tmpdir(), 'tracemetis-agents-'));
@@ -31,12 +33,175 @@ const request: ModelRequest = {
     { role: 'user', content: 'label this action' },
   ],
 };
+
+test('Claude loads user settings and preserves native auth, with only explicit model/service overrides', async (t) => {
+  type Sdk = Pick<typeof ClaudeSdkModule, 'query'>;
+  const seen: Parameters<Sdk['query']>[0][] = [];
+  const before = { ...process.env };
+  const sdk: Sdk = {
+    query(args) {
+      seen.push(args);
+      return (async function* () {
+        yield {
+          type: 'result',
+          subtype: 'success',
+          is_error: false,
+          session_id: 'native-claude',
+          result: '{}',
+          modelUsage: { 'user-selected-model': {} },
+          usage: { input_tokens: 1, output_tokens: 1 },
+        };
+      })() as ReturnType<Sdk['query']>;
+    },
+  };
+  for (const [model, service] of [
+    [undefined, undefined],
+    ['override', undefined],
+    ['override', 'team'],
+    [undefined, 'team'],
+  ] as const) {
+    const calls: AgentCall[] = [];
+    const provider = new AnyAgentModelProvider({
+      client: 'claude',
+      role: 'labeler',
+      stateDirectory: await storage(t),
+      adapter: claudeAdapter(!service, async () => sdk),
+      ...(service
+        ? {
+            service,
+            services: {
+              team: {
+                type: 'anthropic-compatible',
+                baseURL: 'https://gateway.invalid',
+                model: 'service-default',
+                apiKey: 'fixture-key',
+              },
+            },
+          }
+        : {}),
+      onResult: async (call) => {
+        calls.push(call);
+      },
+    });
+    try {
+      const response = await provider.generate({ ...request, model }, ctx);
+      await provider.generate({ ...request, model }, ctx);
+      const selected = model ?? (service ? 'service-default' : undefined);
+      assert.equal(response.model, 'user-selected-model');
+      assert.equal(calls[0]!.requestedModel, selected);
+      assert.equal(calls[0]!.identitySource, 'sdk-reported');
+      const options = seen.at(-1)!.options!;
+      assert.equal(options.model, selected);
+      assert.deepEqual(options.settingSources, service ? [] : ['user']);
+      assert.equal(options.env?.CLAUDE_CONFIG_DIR, before.CLAUDE_CONFIG_DIR);
+      assert.equal(
+        options.env?.ANTHROPIC_API_KEY,
+        service ? 'fixture-key' : before.ANTHROPIC_API_KEY,
+      );
+      assert.equal(
+        options.env?.ANTHROPIC_BASE_URL,
+        service ? 'https://gateway.invalid' : before.ANTHROPIC_BASE_URL,
+      );
+      assert.deepEqual(options.tools, []);
+      assert.equal((options.settings as { disableAllHooks: boolean }).disableAllHooks, true);
+      assert.equal(options.strictMcpConfig, true);
+      assert.notEqual(options.cwd, process.cwd());
+    } finally {
+      await provider.close();
+    }
+  }
+  assert.deepEqual({ ...process.env }, before);
+});
+
+test('unspecified models remain absent, survive resume, and are never invented in call metadata', async (t) => {
+  const calls: AgentCall[] = [],
+    seen: AdapterContext[] = [];
+  const options = {
+    stateDirectory: await storage(t),
+    client: 'codex' as const,
+    role: 'labeler' as const,
+    adapter: adapter(async (c) => {
+      seen.push(c);
+      return { output: '{}', usage: { inputTokens: 1, outputTokens: 1 } };
+    }),
+    onResult: async (call: AgentCall) => {
+      calls.push(call);
+    },
+  };
+  const first = new AnyAgentModelProvider(options);
+  const response = await first.generate({ ...request, model: undefined }, ctx);
+  await first.close();
+  assert.equal(response.model, undefined);
+  assert.equal(calls[0]!.requestedModel, undefined);
+  assert.equal(calls[0]!.identitySource, 'backend-default');
+  const second = new AnyAgentModelProvider({ ...options, resumeSessionId: calls[0]!.sessionId });
+  await second.generate({ ...request, model: undefined }, ctx);
+  await second.close();
+  assert.equal(seen[1]!.sessionId, seen[0]!.sessionId);
+  assert.equal(seen[1]!.model, undefined);
+  const changed = new AnyAgentModelProvider({ ...options, resumeSessionId: calls[0]!.sessionId });
+  await assert.rejects(changed.generate(request, ctx), /same backend, model and service/);
+});
+
+test('Codex App Server inherits CODEX_HOME and selects its own model without an external provider', async (t) => {
+  const directory = await storage(t),
+    before = { ...process.env };
+  await writeFile(
+    join(directory, 'codex'),
+    `#!/usr/bin/env node
+import { createInterface } from 'node:readline';
+import { appendFile } from 'node:fs/promises';
+const send = x => process.stdout.write(JSON.stringify(x)+'\\n');
+for await (const line of createInterface({ input: process.stdin })) {
+  const m = JSON.parse(line);
+  if (m.id === undefined) continue;
+  await appendFile(new URL('./rpc.jsonl', import.meta.url), JSON.stringify({ method: m.method, params: m.params, home: process.env.CODEX_HOME, args: process.argv.slice(2) })+'\\n');
+  const result = m.method === 'thread/start' || m.method === 'thread/resume' ? {thread: {id:'fixture-thread'}, model:'user-codex', instructionSources:[]} : m.method === 'mcpServerStatus/list' ? {data:[]} : {};
+  send({id:m.id, result});
+  if (m.method === 'turn/start') {
+    send({method:'item/completed', params:{threadId:'fixture-thread', item:{type:'agentMessage',text:'{}'}}});
+    send({method:'thread/tokenUsage/updated', params:{threadId:'fixture-thread',tokenUsage:{last:{inputTokens:1,outputTokens:1}}}});
+    send({method:'turn/completed', params:{threadId:'fixture-thread',turn:{status:'completed'}}});
+  }
+}
+`,
+    { mode: 0o755 },
+  );
+  process.env.PATH = directory + ':' + before.PATH;
+  process.env.CODEX_HOME = join(directory, 'user-codex-home');
+  const provider = new AnyAgentModelProvider({
+    client: 'codex',
+    role: 'labeler',
+    stateDirectory: directory,
+  });
+  try {
+    const response = await provider.generate({ ...request, model: undefined }, ctx);
+    assert.equal(response.model, 'user-codex');
+    const rows = (await readFile(join(directory, 'rpc.jsonl'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((s) => JSON.parse(s));
+    const start = rows.find((r) => r.method === 'thread/start');
+    assert.equal(start.home, process.env.CODEX_HOME);
+    assert.equal(start.params.model, undefined);
+    assert.equal(start.params.modelProvider, undefined);
+    assert.ok(!start.args.join(' ').includes('anyagent_external'));
+    assert.ok(start.params.cwd.startsWith(join(directory, 'agents', 'codex', 'workspaces')));
+  } finally {
+    await provider.close();
+    for (const key of ['PATH', 'CODEX_HOME']) {
+      if (before[key] === undefined) delete process.env[key];
+      else process.env[key] = before[key];
+    }
+  }
+});
+
 test('independent conversation handles retain their own three-turn history and close with the provider', async (t) => {
   const prompts: AdapterContext[] = [];
   const provider = new AnyAgentModelProvider({
     stateDirectory: await storage(t),
     client: 'codex',
-    role: 'reviewer',
+    role: 'namer',
     adapter: adapter(async (c) => {
       prompts.push(c);
       return { output: '{}', usage: { inputTokens: 1, outputTokens: 1 } };
@@ -92,7 +257,7 @@ function adapter(run: AgentAdapter['run']): AgentAdapter {
     run,
   };
 }
-test('batch labeler continues through repair and fresh reviews use different native threads', async (t) => {
+test('each batch provider continues its own native thread through fix rounds', async (t) => {
   const inputs: AdapterContext[] = [];
   const calls: AgentCall[] = [];
   const sdk = adapter(async (c) => {
@@ -113,10 +278,11 @@ test('batch labeler continues through repair and fresh reviews use different nat
     },
   };
   const labeler = new AnyAgentModelProvider({ ...options, role: 'labeler' });
-  const reviewer = new AnyAgentModelProvider({ ...options, role: 'reviewer' });
+  const namer = new AnyAgentModelProvider({ ...options, role: 'namer' });
   t.after(() => labeler.close());
+  t.after(() => namer.close());
   await labeler.generate(request, ctx);
-  await reviewer.generate(request, ctx);
+  await namer.generate(request, ctx);
   await labeler.generate(
     {
       ...request,
@@ -128,14 +294,26 @@ test('batch labeler continues through repair and fresh reviews use different nat
     },
     ctx,
   );
-  await reviewer.generate(request, ctx);
+  await namer.generate(
+    {
+      ...request,
+      messages: [
+        ...request.messages,
+        { role: 'assistant', content: '{}' },
+        { role: 'user', content: 'shorten the name' },
+      ],
+    },
+    ctx,
+  );
   assert.equal(inputs[2]?.prompt, 'correct the title');
+  assert.equal(inputs[3]?.prompt, 'shorten the name');
   assert.deepEqual(
     calls.map((c) => c.continued),
-    [false, false, true, false],
+    [false, false, true, true],
   );
   assert.equal(calls[0]?.nativeSessionId, calls[2]?.nativeSessionId);
-  assert.equal(new Set(calls.map((c) => c.nativeSessionId)).size, 3);
+  assert.equal(calls[1]?.nativeSessionId, calls[3]?.nativeSessionId);
+  assert.equal(new Set(calls.map((c) => c.nativeSessionId)).size, 2);
   assert.equal(new Set(calls.map((c) => c.runId)).size, 4);
   assert.equal(calls[0]?.identitySource, 'thread-model');
   assert.deepEqual(
@@ -146,6 +324,43 @@ test('batch labeler continues through repair and fresh reviews use different nat
   await labeler.generate(request, ctx);
   assert.notEqual(calls[4]?.sessionId, calls[0]?.sessionId);
   for (const c of inputs.slice(0, 4)) await access(c.workspace);
+});
+
+test('Claude on user settings gets the instructions at the top of its first prompt', async (t) => {
+  const prompts: string[] = [];
+  const options = {
+    stateDirectory: await storage(t),
+    client: 'claude' as const,
+    role: 'labeler' as const,
+    adapter: {
+      ...adapter(async (c) => {
+        prompts.push(c.prompt);
+        return { output: '{}', usage: { inputTokens: 1, outputTokens: 1 } };
+      }),
+      id: 'claude',
+    },
+  };
+  const system = request.messages.find((m) => m.role === 'system')!.content;
+  const provider = new AnyAgentModelProvider(options);
+  t.after(() => provider.close());
+  await provider.generate(request, ctx);
+  await provider.generate(
+    {
+      ...request,
+      messages: [
+        ...request.messages,
+        { role: 'assistant', content: '{}' },
+        { role: 'user', content: 'fix it' },
+      ],
+    },
+    ctx,
+  );
+  assert.ok(prompts[0]!.startsWith(`<system>\n${system}\n</system>\n\n`));
+  assert.equal(prompts[1], 'fix it');
+  const native = new AnyAgentModelProvider({ ...options, inlineInstructions: false });
+  t.after(() => native.close());
+  await native.generate(request, ctx);
+  assert.ok(!prompts[2]!.includes('<system>'));
 });
 
 test('rejected usage never advances the labeler and unsuccessful outputs are withheld', async (t) => {
@@ -177,13 +392,69 @@ test('rejected usage never advances the labeler and unsuccessful outputs are wit
   assert.notEqual(calls[0]?.sessionId, calls[1]?.sessionId);
 });
 
+test('Claude authentication failures explain user configuration without exposing failed output', async (t) => {
+  const calls: AgentCall[] = [],
+    secret = 'PRIVATE-TRANSPORT-CREDENTIAL';
+  const provider = new AnyAgentModelProvider({
+    stateDirectory: await storage(t),
+    client: 'claude',
+    role: 'labeler',
+    adapter: {
+      ...adapter(async (c) => {
+        c.emit({ type: 'message.completed', text: 'Not logged in · Please run /login ' + secret });
+        throw new Error('Claude returned an API error.');
+      }),
+      id: 'claude',
+    },
+    onResult: async (call, output) => {
+      calls.push(call);
+      assert.equal(output, '');
+    },
+  });
+  t.after(() => provider.close());
+  await assert.rejects(provider.generate(request, ctx), (error: Error) => {
+    assert.match(error.message, /Claude is not logged in/);
+    assert.match(error.message, /~\/.tracemetis\/config.json/);
+    assert.match(error.message, /Private journal: .*\.jsonl/);
+    assert.ok(!error.message.includes(secret));
+    return true;
+  });
+  assert.equal(calls[0]!.failure?.code, 'authentication-required');
+  assert.ok(!JSON.stringify(calls).includes(secret));
+});
+
+test('unrecognized transport failures keep raw errors private and still provide a journal location', async (t) => {
+  let recorded: AgentCall | undefined;
+  const secret = 'SECRET-IN-TRANSPORT-ERROR';
+  const provider = new AnyAgentModelProvider({
+    stateDirectory: await storage(t),
+    client: 'codex',
+    role: 'labeler',
+    adapter: adapter(async () => {
+      throw new Error('Gateway rejected bearer ' + secret);
+    }),
+    onResult: async (call, output) => {
+      recorded = call;
+      assert.equal(output, '');
+    },
+  });
+  t.after(() => provider.close());
+  await assert.rejects(provider.generate(request, ctx), (error: Error) => {
+    assert.match(error.message, /Private journal:/);
+    assert.ok(!error.message.includes(secret));
+    return true;
+  });
+  assert.equal(recorded?.failure?.code, 'backend');
+  assert.ok(!JSON.stringify(recorded).includes(secret));
+});
+
 test('aborting an in-flight SDK turn cancels the underlying run and preserves recovery state', async (t) => {
   const ac = new AbortController();
   let workspace = '';
   const provider = new AnyAgentModelProvider({
     stateDirectory: await storage(t),
     client: 'codex',
-    role: 'reviewer',
+    role: 'namer',
     adapter: adapter(async (c) => {
       workspace = c.workspace;
       setImmediate(() => ac.abort(new Error('cancel test')));
@@ -285,7 +556,7 @@ test('different backends and concurrent providers never share session directorie
       const provider = new AnyAgentModelProvider({
         stateDirectory,
         client,
-        role: 'reviewer',
+        role: 'namer',
         adapter: {
           ...adapter(async (c) => {
             workspaces.push(c.workspace);

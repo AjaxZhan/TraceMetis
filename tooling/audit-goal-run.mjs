@@ -13,11 +13,16 @@ if (!file?.endsWith('.json'))
   throw new Error('Usage: node tooling/audit-goal-run.mjs <session.goals.json>');
 const path = resolve(file);
 const read = async (filename) => JSON.parse(await readFile(filename, 'utf8'));
+const digest = (text) => createHash('sha256').update(text).digest('hex');
 const snapshot = parseGoalSnapshot(await read(path));
 const check = await read(path.slice(0, -5) + '.check.json');
 const directory = check.provenance.runDirectory;
 const manifest = await read(join(directory, 'manifest.json'));
-assert.equal(manifest.version, 2);
+assert.equal(manifest.version, 3);
+assert.equal(manifest.workflow, 'ops');
+const system = await readFile(join(directory, 'system.md'), 'utf8');
+assert.equal(digest(system), manifest.systemHash);
+assert.equal(digest(await readFile(join(directory, 'NAMES.md'), 'utf8')), manifest.namesHash);
 const hashes = new Map();
 async function auditCursor(serialized, expectedHash) {
   const cursor = JSON.parse(serialized);
@@ -42,8 +47,6 @@ const run = await GoalRun.open({
   directory,
   input: manifest.inputPath,
   format: manifest.format,
-  rounds: 1,
-  materials: {},
   context: {
     ...snapshot,
     locale: 'zh-CN',
@@ -62,81 +65,46 @@ assert.equal(check.batches.length, batches.length);
 let previous;
 const audit = [];
 for (const [i, batch] of batches.entries()) {
-  const { record, input, result } = batch;
+  const { record, input, result, display } = batch;
   const folder = join(directory, record.directory);
   await auditCursor(input.cursor, input.inputHash);
+  const view = await readFile(join(folder, 'batch.md'), 'utf8');
+  assert.equal(view, result.view);
+  assert.match(view, new RegExp(`^# 第 ${i + 1} 批：动作 ${record.from}–${record.to}\\n`, 'u'));
+  // Every new action is shown under its number with its own description.
+  for (let n = record.from; n <= record.to; n++)
+    assert.ok(view.includes(`\n${n}. `), `batch.md lacks action ${n}`);
   const requests = (await readdir(folder)).filter((name) => name.endsWith('.request.json')).sort();
   let labels = 0,
-    reviews = 0;
+    names = 0;
   for (const name of requests) {
     const request = await read(join(folder, name));
-    const supplied = JSON.parse(request.messages.find((m) => m.role === 'user').content);
-    assert.equal(supplied.from, record.from);
-    assert.equal(supplied.to, record.to);
-    assert.equal(supplied.last, record.last);
-    const reviewer = name.includes('-reviewer.');
-    if (reviewer) reviews++;
-    else labels++;
-    assert.equal(request.model, (reviewer ? manifest.reviewer : manifest.labeler).model);
-    assert.deepEqual(
-      supplied.newActions.map((a) => a.action),
-      input.actions.slice(record.from - 1).map((_, j) => 'a' + (record.from + j)),
-    );
-    assert.deepEqual(
-      supplied.updatedActions.map((a) => a.action),
-      record.updatedActions.map((n) => 'a' + n),
-    );
-    for (const action of [
-      ...supplied.newActions,
-      ...supplied.updatedActions,
-      ...supplied.before,
-      ...supplied.users,
-      ...supplied.pendingActions,
-      ...(supplied.observedActions ?? []),
-      ...(supplied.plan ? [supplied.plan] : []),
-    ]) {
-      const index = Number(action.action.slice(1)) - 1;
-      assert.ok(index >= 0 && index < input.actions.length);
-      assert.equal(action.description, input.actions[index].description);
+    assert.equal(request.model ?? null, manifest.labeler.model);
+    const user = request.messages.filter((m) => m.role === 'user')[0].content;
+    if (name.includes('-namer.')) {
+      names++;
+      continue;
     }
-    assert.equal(supplied.previous.revision, previous?.result.snapshot.revision);
-    if (!reviewer)
-      assert.deepEqual(
-        supplied.state,
-        previous?.result.state ?? { progress: {}, pending: {}, retired: [] },
-      );
-    assert.deepEqual(
-      Object.fromEntries(
-        Object.entries(supplied.materials).map(([key, value]) => [
-          key,
-          createHash('sha256').update(value).digest('hex'),
-        ]),
-      ),
-      manifest.materials,
-    );
+    if (request.messages[0].content !== system) continue;
+    labels++;
+    assert.ok(user.includes(`（动作 ${record.from}–${record.to}）`));
+    assert.ok(user.includes(`<file name="batch.md">\n${view}\n</file>`));
   }
-  assert.ok(labels > 0 && reviews > 0);
+  assert.ok(labels > 0);
+  if (manifest.naming) assert.ok(names > 0 || !Object.keys(display.goals).length || i > 0);
   assert.deepEqual(await read(join(folder, 'snapshot.json')), result.snapshot);
-  assert.deepEqual(await read(join(folder, 'state.json')), result.state);
-  assert.deepEqual(check.batches[i].issues, result.rounds.at(-1).issues);
+  assert.deepEqual(await read(join(folder, 'labels.json')), result.state.labels);
+  assert.deepEqual(await read(join(folder, 'state.json')), result.state.progress);
+  assert.deepEqual(await read(join(folder, 'changes.json')), result.changes);
+  assert.deepEqual(await read(join(folder, 'display.json')), display);
+  assert.deepEqual(check.batches[i].issues, result.issues);
   assert.equal(check.batches[i].accepted, result.accepted);
-  assert.deepEqual(result.diff.pending, Object.keys(result.state.pending));
-  for (const change of result.changes) {
-    const trigger = Number(change.trigger.slice(1));
-    assert.ok(
-      (trigger >= record.from && trigger <= record.to) ||
-        record.updatedActions.includes(trigger) ||
-        (record.last && trigger === record.to),
-    );
-    assert.ok(change.why.trim());
-  }
-  if (record.last) assert.deepEqual(result.state.pending, {});
-  audit.push({
-    ...record,
-    labelerCalls: labels,
-    reviewerCalls: reviews,
-    accepted: result.accepted,
-  });
+  assert.deepEqual(
+    result.diff.pending,
+    result.state.labels.labels.filter((l) => l.pending).map((l) => l.action),
+  );
+  for (const l of result.state.labels.labels) assert.ok(l.action >= 1 && l.action <= record.to);
+  audit.push({ ...record, labelerCalls: labels, namerCalls: names, accepted: result.accepted });
   previous = batch;
 }
 assert.ok(previous);
@@ -154,7 +122,7 @@ const actions = bytes
   .split('\n')
   .map((line) => JSON.parse(line));
 assert.deepEqual(actions, previous.input.actions);
-assert.deepEqual(checkGoals(snapshot, actions, snapshot), []);
+if (check.accepted) assert.deepEqual(checkGoals(snapshot, actions, snapshot), []);
 const result = {
   inputHash: checkpoint.inputHash,
   finished: checkpoint.finished,

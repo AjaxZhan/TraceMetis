@@ -9,17 +9,20 @@ Usage: tracemetis [--help | --version]
        tracemetis config [--global] <key> [<value>]
        tracemetis config --help
        tracemetis trajectory <claude-code|codex> <file.jsonl> [--work_dir <directory>]
+       tracemetis analyze <claude-code|codex> <trace.jsonl> --out <directory>
+         [--label_model <model>] [--material <file>] [--resume]
+         Run the complete AnyAgent pipeline; see analyze --help for all options.
 
        tracemetis analyze-goals <claude-code|codex> <trace.jsonl> --out <session.goals.json>
-         --standards_dir <repo> [--label_model <model>] [--review_model <model>] [--engine cli|anyagent] [--rounds 3] [--watch | --finish] [--material <path>]
-         [--labeler claude|codex|pi|cursor] [--reviewer claude|codex|pi|cursor] [--run_dir <directory>] [--resume]
-         [--service <name>] [--services <file>] [--label_service <name>] [--review_service <name>]
+         [--standards_dir <repo>] [--label_model <model>] [--engine cli|anyagent] [--rounds 3] [--watch | --finish] [--material <path>]
+         [--labeler claude|codex|pi|cursor] [--no_names] [--run_dir <directory>] [--resume]
+         [--service <name>] [--services <file>] [--label_service <name>]
        tracemetis goals <actions.jsonl> --candidate <snapshot.json> --out <session.goals.json>
        tracemetis export-html <session.goals.json> --actions <session.actions.jsonl> --out <session.html>
          [--events <events.jsonl>] [--presentation <presentation.json>] [--title <title>]
        tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl>
          --out <presentation.json> --html <session.html> --run_dir <directory>
-         [--model <model>] [--client claude|codex|pi|cursor] [--events <events.jsonl>] [--material <file>] [--resume]
+         [--model <model>] [--client claude|codex|pi|cursor] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--resume]
 
 Analyze trajectories in incremental batches. Use --finish when the run has ended,
 --watch for continuous reads, and --resume --run_dir <directory> to continue.
@@ -33,6 +36,9 @@ export function runCli(
   version: string,
   output: CliOutput,
 ): number | Promise<number> {
+  if (args[0] === 'analyze') {
+    return import('./analysis.js').then(({ runAnalysis }) => runAnalysis(args.slice(1), output));
+  }
   if (args[0] === 'generate-presentation') {
     return import('./presentation.js').then(({ runPresentation }) =>
       runPresentation(args.slice(1), output),

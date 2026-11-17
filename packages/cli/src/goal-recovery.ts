@@ -23,7 +23,12 @@ export function callSummary(call: CliModelCall): CallSummary {
     requestedModel: call.requestedModel,
     reportedModel: call.reportedModel,
     elapsedMs: call.elapsedMs,
-    identitySource: call.client === 'codex' ? 'requested' : 'reported',
+    identitySource:
+      call.client === 'codex'
+        ? call.requestedModel
+          ? 'requested'
+          : 'backend-default'
+        : 'reported',
     response: {
       model,
       ...(inputTokens !== undefined ? { inputTokens } : {}),
@@ -33,7 +38,7 @@ export function callSummary(call: CliModelCall): CallSummary {
 }
 export async function recoveredCalls(
   directory: string,
-  clients: { labeler: AgentClient; reviewer: AgentClient },
+  client: AgentClient,
 ): Promise<CallSummary[]> {
   const names = await readdir(directory);
   const calls: CallSummary[] = [];
@@ -46,13 +51,14 @@ export async function recoveredCalls(
         join(directory, name),
       );
       void content;
-      const { model } = await savedJson<{ model: string }>(join(directory, base + '.request.json'));
-      const client = base.endsWith('-labeler') ? clients.labeler : clients.reviewer;
+      const { model } = await savedJson<{ model?: string }>(
+        join(directory, base + '.request.json'),
+      );
       calls.push({
         client,
         requestedModel: model,
         reportedModel: response.model,
-        identitySource: client === 'codex' ? 'requested' : 'reported',
+        identitySource: client === 'codex' ? (model ? 'requested' : 'backend-default') : 'reported',
         elapsedMs: null,
         response,
       });

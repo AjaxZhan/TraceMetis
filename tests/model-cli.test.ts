@@ -101,7 +101,7 @@ process.stdout.write(${JSON.stringify(JSON.stringify(claude('中文')))});
   assert.match(captured.prompt, /\$\(touch/);
   assert.equal(captured.args[captured.args.indexOf('--tools') + 1], '');
   assert.ok(!captured.args.includes('--no-session-persistence'));
-  assert.equal(captured.native, join(directory, 'agents', 'claude', 'native'));
+  assert.equal(captured.native, process.env.CLAUDE_CONFIG_DIR);
   assert.ok(captured.cwd.startsWith(join(directory, 'agents', 'claude', 'cli-workspaces')));
   assert.equal(captured.cap, '100');
   assert.notEqual(captured.cwd, process.cwd());
@@ -172,7 +172,7 @@ test('CLI client honors abort and detects output limit violations', async (t) =>
   assert.equal(rawSaved, true);
 });
 
-test('CLI environment overrides apply only to concurrent children', async (t) => {
+test('CLI clients inherit user configuration and omit absent model overrides', async (t) => {
   const before = { ...process.env };
   await Promise.all(
     (['claude', 'codex'] as const).map(async (client) => {
@@ -190,13 +190,18 @@ process.stdout.write(${JSON.stringify(client === 'claude' ? JSON.stringify(claud
         executable: f.executable,
         stateDirectory: f.directory,
       });
-      await provider.generate(request, context);
+      await provider.generate({ ...request, model: undefined }, context);
       const captured = JSON.parse(await readFile(join(f.directory, 'env.json'), 'utf8')) as {
         native: string;
         cwd: string;
         args: string[];
       };
-      assert.equal(captured.native, join(f.directory, 'agents', client, 'native'));
+      assert.equal(
+        captured.native,
+        before[client === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME'],
+      );
+      assert.ok(!captured.args.includes('--model'));
+      assert.ok(!captured.args.includes('--ignore-user-config'));
       assert.ok(captured.cwd.startsWith(join(f.directory, 'agents', client, 'cli-workspaces')));
       assert.ok(!captured.args.includes('--ephemeral'));
     }),

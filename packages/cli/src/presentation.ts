@@ -13,9 +13,11 @@ import {
 import {
   displayPlugin,
   detailsPlugin,
+  presentationFromNames,
   type Inputs,
   type DisplayStage,
   type DetailsStage,
+  type NamedDisplay,
 } from '@tracemetis/presentation';
 import {
   parseActions,
@@ -25,12 +27,12 @@ import {
   defaultPresentation,
 } from '@tracemetis/html-export';
 import { writeJson } from './goal-run.js';
-import { readConfig } from './config.js';
+import { readConfig, type UserConfig } from './config.js';
 import { runExportHtml } from './export-html.js';
 import type { CliOutput } from './index.js';
 
 const usage =
-  'Usage: tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl> --out <presentation.json> --html <session.html> --run_dir <directory> [--events <events.jsonl>] [--material <file>] [--client claude|codex|pi|cursor] [--model <model>] [--service <name>] [--services <file>] [--concurrency 3] [--state_dir <directory>] [--resume] [--retry_output_tokens <limit>]\n';
+  'Usage: tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl> --out <presentation.json> --html <session.html> --run_dir <directory> [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--client claude|codex|pi|cursor] [--model <model>] [--service <name>] [--services <file>] [--concurrency 3] [--state_dir <directory>] [--resume] [--retry_output_tokens <limit>]\n';
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 async function jsonl(path: string): Promise<unknown[]> {
   return (await readFile(path, 'utf8'))
@@ -38,9 +40,16 @@ async function jsonl(path: string): Promise<unknown[]> {
     .filter((s) => s.trim())
     .map((s) => JSON.parse(s) as unknown);
 }
-export async function runPresentation(args: readonly string[], output: CliOutput): Promise<number> {
+export async function runPresentation(
+  args: readonly string[],
+  output: CliOutput,
+  host: { signal?: AbortSignal; configuration?: UserConfig } = {},
+): Promise<number> {
   const controller = new AbortController(),
     stop = () => controller.abort();
+  const signal = host.signal
+    ? AbortSignal.any([host.signal, controller.signal])
+    : controller.signal;
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
   let lock: string | undefined, provider: AnyAgentModelProvider | undefined;
@@ -52,6 +61,7 @@ export async function runPresentation(args: readonly string[], output: CliOutput
         options: {
           actions: { type: 'string' },
           events: { type: 'string' },
+          display: { type: 'string' },
           out: { type: 'string' },
           html: { type: 'string' },
           run_dir: { type: 'string' },
@@ -77,7 +87,8 @@ export async function runPresentation(args: readonly string[], output: CliOutput
       output.stderr(usage);
       return 2;
     }
-    const config = await readConfig(),
+    signal.throwIfAborted();
+    const config = host.configuration ?? (await readConfig()),
       service = v.service ?? config.label_service ?? config.service;
     const endpoints = v.services
       ? parseServices(await readFile(v.services, 'utf8'))
@@ -92,14 +103,15 @@ export async function runPresentation(args: readonly string[], output: CliOutput
     validateServices(services);
     const model = v.model ?? config.label_model ?? (service ? services[service]!.model : undefined),
       client = v.client ?? config.labeler ?? 'claude';
-    if (!model || !['claude', 'codex', 'pi', 'cursor'].includes(client))
-      throw new Error(
-        'Specify --model and a supported --client (or configure label_model/labeler)',
-      );
+    if (
+      (model !== undefined && !model.trim()) ||
+      !['claude', 'codex', 'pi', 'cursor'].includes(client)
+    )
+      throw new Error('Use a supported --client and a non-empty model override when specified');
     const directory = resolve(v.run_dir),
       out = resolve(v.out),
       html = resolve(v.html);
-    const sources = [file, v.actions, v.events, ...(v.material ?? [])]
+    const sources = [file, v.actions, v.events, v.display, ...(v.material ?? [])]
       .filter((p): p is string => !!p)
       .map((p) => resolve(p));
     if (out === html || sources.some((p) => p === out || p === html))
@@ -107,6 +119,11 @@ export async function runPresentation(args: readonly string[], output: CliOutput
     const snapshot = parseGoalSnapshot(JSON.parse(await readFile(file, 'utf8')) as unknown),
       actions = parseActions(await jsonl(v.actions)),
       events = v.events ? parseEvents(await jsonl(v.events)) : [];
+    const named = v.display
+      ? (JSON.parse(await readFile(v.display, 'utf8')) as NamedDisplay)
+      : undefined;
+    if (named && (typeof named.goals !== 'object' || typeof named.constraints !== 'object'))
+      throw new Error('Invalid display.json');
     const materials: Record<string, string> = Object.create(null);
     for (const path of v.material ?? []) {
       const name = basename(path);
@@ -151,6 +168,7 @@ export async function runPresentation(args: readonly string[], output: CliOutput
     const binding = service ? services[service]! : undefined;
     const manifest = {
       version: 1,
+      agentConfiguration: 'user-v1',
       engine: 'anyagent',
       client,
       model,
@@ -161,8 +179,11 @@ export async function runPresentation(args: readonly string[], output: CliOutput
           : { native: true },
       ),
       inputHash: hash(inputs),
+      displayHash: named ? hash(named) : null,
       sourcePaths: sources,
-      stages: [displayPlugin.manifest.id, detailsPlugin.manifest.id],
+      stages: named
+        ? [detailsPlugin.manifest.id]
+        : [displayPlugin.manifest.id, detailsPlugin.manifest.id],
     };
     const manifestPath = join(directory, 'manifest.json');
     if (v.resume) {
@@ -179,12 +200,12 @@ export async function runPresentation(args: readonly string[], output: CliOutput
       onResult: async (call) => {
         await writeJson(join(directory, 'agent-calls', call.runId + '.json'), call);
         output.stderr(
-          `${call.client} ${call.reportedModel ?? call.requestedModel} ${call.status} ${Math.round(call.elapsedMs / 1000)}s input=${call.inputTokens ?? 0} output=${call.outputTokens ?? 0}\n`,
+          `${call.client} ${call.reportedModel ?? call.requestedModel ?? '(backend default; model not reported)'} ${call.status} ${Math.round(call.elapsedMs / 1000)}s input=${call.inputTokens ?? 0} output=${call.outputTokens ?? 0}\n`,
         );
       },
     });
     const lifetime = {
-      signal: controller.signal,
+      signal,
       logger: {
         debug() {},
         info: (s: string) => output.stderr(s + '\n'),
@@ -197,7 +218,7 @@ export async function runPresentation(args: readonly string[], output: CliOutput
       sessionId: snapshot.sessionId,
       revision: snapshot.revision,
       locale: 'zh-CN',
-      signal: controller.signal,
+      signal,
       budget: {
         maxModelCalls: 400,
         maxInputTokens: 6_000_000,
@@ -206,16 +227,20 @@ export async function runPresentation(args: readonly string[], output: CliOutput
       },
     };
     const registry = new PluginRegistry('stage');
-    const displayInstance = await displayPlugin.create(options, { model: provider }, lifetime);
-    disposers.push(() => displayInstance.dispose());
-    registry.register(displayPlugin.manifest, displayInstance.service);
-    output.stderr(
-      `Generating display for ${snapshot.goals.length + snapshot.constraints.length} nodes with ${client}/${model}\n`,
-    );
-    const display = await (registry.resolve(displayPlugin.manifest.id) as DisplayStage).run(
-      { inputs },
-      context,
-    );
+    let display;
+    if (named) display = presentationFromNames(snapshot, named, context.locale);
+    else {
+      const displayInstance = await displayPlugin.create(options, { model: provider }, lifetime);
+      disposers.push(() => displayInstance.dispose());
+      registry.register(displayPlugin.manifest, displayInstance.service);
+      output.stderr(
+        `Generating display for ${snapshot.goals.length + snapshot.constraints.length} nodes with ${client}/${model ?? '(user default)'}\n`,
+      );
+      display = await (registry.resolve(displayPlugin.manifest.id) as DisplayStage).run(
+        { inputs },
+        context,
+      );
+    }
     await writeJson(join(directory, 'display.presentation.json'), display);
     const detailsInstance = await detailsPlugin.create(
       { ...options, directory: join(directory, 'nodes') },
@@ -233,6 +258,7 @@ export async function runPresentation(args: readonly string[], output: CliOutput
       sessions: [{ sessionId: snapshot.sessionId, snapshot, actions, events, presentation }],
     });
     await mkdir(dirname(out), { recursive: true });
+    signal.throwIfAborted();
     await writeJson(out, presentation);
     const code = await runExportHtml(
       [
@@ -295,6 +321,7 @@ export async function runPresentation(args: readonly string[], output: CliOutput
     output.stdout(JSON.stringify(report) + '\n');
     return 0;
   } catch (error) {
+    if (signal.aborted) return 130;
     output.stderr('TraceMetis: ' + (error instanceof Error ? error.message : String(error)) + '\n');
     return 1;
   } finally {

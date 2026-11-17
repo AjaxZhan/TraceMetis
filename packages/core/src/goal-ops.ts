@@ -1,0 +1,1258 @@
+import type {
+  Action,
+  Claim,
+  Evidence,
+  GoalSnapshot,
+  SourceRef,
+  SubjectRef,
+} from '@tracemetis/contracts';
+
+/**
+ * The goal tree edited by operations (OPS.md). The working format is the labels.json/state.json
+ * pair of the reference workflow: local ids (g1, c1), one-based action numbers. The published
+ * GoalSnapshot is derived from it after each batch.
+ */
+export type Row = Record<string, unknown>;
+export interface WorkingLabels {
+  goals: Row[];
+  constraints?: Row[];
+  order: Row[];
+  labels: Row[];
+  uncertain: Row[];
+  [extra: string]: unknown;
+}
+export type WorkingState = Record<string, Row>;
+
+const LIST_FIELDS = ['requires', 'incidents', 'skipped', 'evidence'] as const;
+const KEY_ORDER = [
+  'id',
+  'name',
+  'summary',
+  'parent',
+  'status',
+  'side',
+  'unrealized',
+  ...LIST_FIELDS,
+];
+const isList = (k: string) => (LIST_FIELDS as readonly string[]).includes(k);
+
+/** One entry of a list field. Identity survives moves and merges, so batch-start numbers stay valid. */
+class Item {
+  constructor(public v: unknown) {}
+}
+class OpError extends Error {}
+
+const isRow = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v);
+const text = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : String(v));
+export const oneLine = (s: unknown) => text(s).split(/\s+/u).filter(Boolean).join(' ');
+const norm = (s: unknown) => text(s).replace(/\s+/gu, ' ').trim();
+
+function plain(o: unknown): unknown {
+  if (o instanceof Item) return plain(o.v);
+  if (Array.isArray(o)) return o.map(plain);
+  if (isRow(o)) return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, plain(v)]));
+  return o;
+}
+function canon(v: unknown): string {
+  return JSON.stringify(v, (_k, x: unknown) =>
+    isRow(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x,
+  );
+}
+function checkText(o: Row) {
+  const bad = ['name', 'summary', 'why', 'progress'].filter(
+    (k) => o[k] != null && typeof o[k] !== 'string',
+  );
+  if (bad.length) throw new OpError(`${bad.join('、')} 要写成一段文字`);
+}
+
+/** 116 / [116, 117] / "88-91,96" → [88, 89, 90, 91, 96] */
+export function parseActions(spec: unknown): number[] {
+  if (typeof spec === 'boolean' || spec == null) return [];
+  if (typeof spec === 'number') return [spec];
+  if (Array.isArray(spec)) return spec.flatMap(parseActions);
+  const out: number[] = [];
+  for (const part of text(spec)
+    .trim()
+    .split(/[,，、\s]+/u)) {
+    const m = /^(\d+)\s*[-–~]\s*(\d+)$/u.exec(part);
+    if (m) {
+      const a = Number(m[1]),
+        b = Number(m[2]);
+      for (let i = Math.min(a, b); i <= Math.max(a, b); i++) out.push(i);
+    } else if (/^\d+$/u.test(part)) out.push(Number(part));
+    else if (part) throw new OpError(`看不懂的动作编号：${part}`);
+  }
+  return out;
+}
+
+export function ranges(nums: Iterable<number>): string {
+  const sorted = [...new Set(nums)].sort((a, b) => a - b);
+  const out: string[] = [];
+  for (let i = 0; i < sorted.length;) {
+    let j = i;
+    while (j + 1 < sorted.length && sorted[j + 1] === sorted[j]! + 1) j++;
+    out.push(i === j ? String(sorted[i]) : `${sorted[i]}–${sorted[j]}`);
+    i = j + 1;
+  }
+  return out.join(', ');
+}
+
+/** Operations from the answer: ```ops / ```jsonl / ```json blocks, else lines starting with {"op". */
+export function parseOps(answer: string): { ops: unknown[]; errors: string[] } {
+  let blocks = [...answer.matchAll(/```[ \t]*(?:ops|jsonl|json)?[ \t]*\n([\s\S]*?)```/gu)].map(
+    (m) => m[1]!,
+  );
+  if (!blocks.length)
+    blocks = [
+      answer
+        .split('\n')
+        .filter((l) => l.trim().startsWith('{"op"'))
+        .join('\n'),
+    ];
+  const ops: unknown[] = [],
+    errors: string[] = [];
+  for (const block of blocks) {
+    const s = block.trim();
+    if (s.startsWith('[')) {
+      try {
+        const arr = JSON.parse(s) as unknown;
+        if (Array.isArray(arr)) {
+          ops.push(...arr.filter(isRow));
+          continue;
+        }
+      } catch {
+        // Fall back to one operation per line.
+      }
+    }
+    for (let line of s.split('\n')) {
+      line = line.trim().replace(/,$/u, '');
+      if (!line || line.startsWith('//') || line.startsWith('#')) continue;
+      let o: unknown;
+      try {
+        o = JSON.parse(line);
+      } catch (x) {
+        errors.push(
+          `这一行不是合法 JSON，没有执行（${x instanceof Error ? x.message : String(x)}）：${line.slice(0, 160)}`,
+        );
+        continue;
+      }
+      if (isRow(o)) ops.push(o);
+      else errors.push(`这一行不是一个操作对象，没有执行：${line.slice(0, 160)}`);
+    }
+  }
+  return { ops, errors };
+}
+
+function short(o: unknown) {
+  const s = JSON.stringify(o);
+  return s.length <= 160 ? s : s.slice(0, 157) + '…';
+}
+
+export class GoalTree {
+  readonly goals = new Map<string, Row>();
+  readonly cons = new Map<string, Row>();
+  private readonly pos = new Map<string, number>();
+  readonly labels = new Map<number, Row>();
+  order: Row[];
+  uncertain: Item[];
+  readonly extra: Row;
+  readonly state = new Map<string, Row>();
+  readonly changes: Row[] = [];
+  readonly used: Set<string>;
+  // Operation numbers refer to the lists shown at batch start; earlier operations do not shift them.
+  private readonly numbered = new Map<string, Item[]>();
+  private readonly numberedU: Item[];
+
+  constructor(L: Partial<WorkingLabels> = {}, S: WorkingState = {}, used: Iterable<string> = []) {
+    for (const g of L.goals ?? []) this.load(g, this.goals);
+    for (const c of L.constraints ?? []) this.load(c, this.cons);
+    for (const l of L.labels ?? []) {
+      const n = Number(l.action);
+      if (Number.isSafeInteger(n)) this.labels.set(n, { ...l, action: n });
+    }
+    this.order = (L.order ?? []).filter(isRow).map((o) => ({ ...o }));
+    this.uncertain = (L.uncertain ?? []).filter(isRow).map((u) => new Item({ ...u }));
+    this.extra = Object.fromEntries(
+      Object.entries(L).filter(
+        ([k]) => !['goals', 'constraints', 'order', 'labels', 'uncertain'].includes(k),
+      ),
+    );
+    for (const [k, v] of Object.entries(S))
+      this.state.set(k, isRow(v) ? { ...v } : { progress: text(v) });
+    this.used = new Set([...used, ...this.goals.keys(), ...this.cons.keys()]);
+    for (const [nid, n] of this.nodes())
+      for (const f of LIST_FIELDS) this.numbered.set(nid + '\0' + f, [...GoalTree.list(n, f)]);
+    this.numberedU = [...this.uncertain];
+  }
+
+  /** n[k] as entries; a non-list value (such as one sentence) becomes one entry. */
+  private static list(n: Row, k: string): Item[] {
+    const v = n[k];
+    if (v == null) return [];
+    if (!Array.isArray(v)) n[k] = [new Item(v)];
+    return n[k] as Item[];
+  }
+
+  private load(g: Row, into: Map<string, Row>) {
+    const id = g.id;
+    if (typeof id !== 'string' || !id || this.goals.has(id) || this.cons.has(id)) return;
+    const n: Row = {};
+    for (const [k, v] of Object.entries(g)) {
+      if (k === 'versions' || k === 'clarifies') continue;
+      n[k] = isList(k) && Array.isArray(v) ? v.map((x) => new Item(x)) : v;
+    }
+    into.set(id, n);
+    this.pos.set(id, this.pos.size);
+  }
+
+  nodes(): [string, Row][] {
+    return [...this.goals, ...this.cons];
+  }
+
+  node(nid: unknown): [Row, boolean] {
+    if (typeof nid === 'string') {
+      if (this.goals.has(nid)) return [this.goals.get(nid)!, false];
+      if (this.cons.has(nid)) return [this.cons.get(nid)!, true];
+    }
+    throw new OpError(`${text(nid)} 不存在`);
+  }
+
+  ancestors(gid: string): string[] {
+    const out: string[] = [];
+    let cur = this.goals.get(gid)?.parent;
+    while (typeof cur === 'string' && this.goals.has(cur) && !out.includes(cur) && cur !== gid) {
+      out.push(cur);
+      cur = this.goals.get(cur)!.parent;
+    }
+    return out;
+  }
+
+  direct(): Map<unknown, number[]> {
+    const d = new Map<unknown, number[]>();
+    for (const [i, l] of this.labels) d.set(l.goal, [...(d.get(l.goal) ?? []), i]);
+    return d;
+  }
+
+  kids(): Map<string | null, string[]> {
+    const k = new Map<string | null, string[]>();
+    for (const [gid, g] of this.goals) {
+      const p = typeof g.parent === 'string' && this.goals.has(g.parent) && g.parent !== gid;
+      const key = p ? (g.parent as string) : null;
+      k.set(key, [...(k.get(key) ?? []), gid]);
+    }
+    return k;
+  }
+
+  /** Siblings follow precedence, then start (the earliest action of the goal or its children). */
+  sortedIds(): string[] {
+    const kids = this.kids(),
+      direct = this.direct(),
+      start = new Map<string, number>();
+    const st = (gid: string): number => {
+      if (!start.has(gid)) {
+        start.set(gid, Infinity);
+        start.set(gid, Math.min(...(direct.get(gid) ?? []), ...(kids.get(gid) ?? []).map(st)));
+      }
+      return start.get(gid)!;
+    };
+    for (const gid of this.goals.keys()) st(gid);
+    const siblings = (ids: string[]) => {
+      const group = new Set(ids),
+        pre = new Map<string, Set<string>>();
+      for (const o of this.order) {
+        const a = o.before,
+          b = o.after;
+        if (
+          typeof a === 'string' &&
+          typeof b === 'string' &&
+          group.has(a) &&
+          group.has(b) &&
+          a !== b
+        )
+          pre.set(b, new Set([...(pre.get(b) ?? []), a]));
+      }
+      const left = [...ids].sort(
+        (x, y) =>
+          start.get(x)! - start.get(y)! ||
+          (this.pos.get(x) ?? Infinity) - (this.pos.get(y) ?? Infinity),
+      );
+      const out: string[] = [];
+      while (left.length) {
+        const rest = new Set(left);
+        const ready = left.filter((g) => ![...(pre.get(g) ?? [])].some((p) => rest.has(p)));
+        const g = ready[0] ?? left[0]!;
+        out.push(g);
+        left.splice(left.indexOf(g), 1);
+      }
+      return out;
+    };
+    const out: string[] = [];
+    const walk = (p: string | null) => {
+      for (const g of siblings(kids.get(p) ?? [])) {
+        out.push(g);
+        walk(g);
+      }
+    };
+    walk(null);
+    const seen = new Set(out);
+    return [...out, ...[...this.goals.keys()].filter((g) => !seen.has(g))];
+  }
+
+  private item(nid: string, field: string, num: unknown): Item {
+    const got = this.numbered.get(nid + '\0' + field);
+    if (!got)
+      throw new OpError(`${nid} 是这一批新建的，${field} 没有编号；要改就用 set 重写整个 ${field}`);
+    if (typeof num !== 'number' || !Number.isInteger(num) || num < 1 || num > got.length)
+      throw new OpError(`${nid} 的 ${field} 没有第 ${text(num)} 条`);
+    return got[num - 1]!;
+  }
+
+  /**
+   * `valid` holds the action numbers up to the end of this batch. Returns the failed operations;
+   * each failed operation changes nothing. Failures are retried once after the rest, e.g. a label
+   * for a goal that a later operation adds.
+   */
+  apply(ops: readonly unknown[], valid: ReadonlySet<number>): string[] {
+    const failed = ops.flatMap((o, i) =>
+      this.applyOne(i + 1, o, valid) ? [[i + 1, o] as const] : [],
+    );
+    return failed.flatMap(([n, o]) => {
+      const error = this.applyOne(n, o, valid);
+      return error ? [error] : [];
+    });
+  }
+
+  private applyOne(n: number, o: unknown, valid: ReadonlySet<number>): string | undefined {
+    if (!isRow(o)) return `第 ${n} 个操作不是 JSON 对象：${short(o)}`.slice(0, 200);
+    const handlers: Record<string, (o: Row, valid: ReadonlySet<number>) => void> = {
+      label: (o, v) => this.opLabel(o, v),
+      add: (o) => this.opAdd(o),
+      set: (o) => this.opSet(o),
+      push: (o) => this.opPush(o),
+      drop: (o) => this.opDrop(o),
+      move: (o) => this.opMove(o),
+      merge: (o) => this.opMerge(o),
+      delete: (o) => this.opDelete(o),
+      order: (o) => this.opOrder(o),
+      unorder: (o) => this.opUnorder(o),
+      uncertain: (o) => this.opUncertain(o),
+      resolve: (o) => this.opResolve(o),
+      change: (o) => this.opChange(o),
+    };
+    const fn =
+      typeof o.op === 'string' && Object.hasOwn(handlers, o.op) ? handlers[o.op] : undefined;
+    if (!fn) return `第 ${n} 个操作 ${short(o)}：没有 ${JSON.stringify(o.op ?? null)} 这种操作`;
+    // An operation either applies completely or not at all.
+    const before = this.snapshot();
+    try {
+      fn(o, valid);
+    } catch (x) {
+      this.restore(before);
+      if (x instanceof OpError) return `第 ${n} 个操作 ${short(o)}：${x.message}，没有执行`;
+      return `第 ${n} 个操作 ${short(o)}：字段的写法不对（${x instanceof Error ? x.message : String(x)}），没有执行`;
+    }
+    return undefined;
+  }
+
+  private snapshot() {
+    const copy = (m: Map<string, Row>) =>
+      new Map(
+        [...m].map(([k, v]) => [
+          k,
+          Object.fromEntries(
+            Object.entries(v).map(([f, x]) => [f, Array.isArray(x) ? [...(x as unknown[])] : x]),
+          ),
+        ]),
+      );
+    return {
+      goals: copy(this.goals),
+      cons: copy(this.cons),
+      pos: new Map(this.pos),
+      labels: new Map([...this.labels].map(([k, v]) => [k, { ...v }])),
+      order: this.order.map((o) => ({ ...o })),
+      uncertain: this.uncertain.map((u) => [u, isRow(u.v) ? { ...u.v } : u.v] as const),
+      state: new Map([...this.state].map(([k, v]) => [k, { ...v }])),
+      changes: this.changes.length,
+      used: new Set(this.used),
+    };
+  }
+
+  private restore(s: ReturnType<GoalTree['snapshot']>) {
+    const put = <K, V>(to: Map<K, V>, from: Map<K, V>) => {
+      to.clear();
+      for (const [k, v] of from) to.set(k, v);
+    };
+    put(this.goals, s.goals);
+    put(this.cons, s.cons);
+    put(this.pos, s.pos);
+    put(this.labels, s.labels);
+    put(this.state, s.state);
+    this.order = s.order;
+    this.uncertain = s.uncertain.map(([item, v]) => {
+      item.v = v;
+      return item;
+    });
+    this.changes.length = s.changes;
+    this.used.clear();
+    for (const id of s.used) this.used.add(id);
+  }
+
+  private opLabel(o: Row, valid: ReadonlySet<number>) {
+    checkText(o);
+    const acts = parseActions('action' in o ? o.action : o.actions);
+    if (!acts.length) throw new OpError('没有写 action');
+    if (!('goal' in o)) throw new OpError('没有写 goal（无法判断时写 null）');
+    const goal = o.goal ?? null;
+    if (
+      goal !== null &&
+      (typeof goal !== 'string' || (!this.goals.has(goal) && !this.cons.has(goal)))
+    )
+      throw new OpError(`目标 ${text(goal)} 不存在`);
+    const bad = acts.filter((i) => !valid.has(i));
+    if (bad.length) throw new OpError(`没有动作 ${ranges(bad)}（只能标到这一批最后一个动作为止）`);
+    const why = text(o.why).trim();
+    if (!why) {
+      const miss = acts.filter((i) => !this.labels.get(i)?.why);
+      if (miss.length) throw new OpError(`动作 ${ranges(miss)} 还没有理由，要写 why`);
+    }
+    for (const i of acts) {
+      const next: Row = { action: i, goal, why: why || this.labels.get(i)!.why };
+      if (o.pending) next.pending = o.pending;
+      this.labels.set(i, next);
+    }
+  }
+
+  private opAdd(o: Row) {
+    checkText(o);
+    const nid = o.id;
+    if (typeof nid !== 'string' || !nid.trim()) throw new OpError('没有写 id');
+    if (this.goals.has(nid) || this.cons.has(nid)) throw new OpError(`${nid} 已经存在；改它用 set`);
+    if (this.used.has(nid)) throw new OpError(`${nid} 以前用过、已经删掉，新目标要用新 id`);
+    if (!text(o.name).trim()) throw new OpError('没有写 name');
+    const isC = !!o.constraint;
+    const p = o.parent ?? null;
+    if (p !== null) {
+      if (typeof p !== 'string' || !this.goals.has(p))
+        throw new OpError(`父目标 ${text(p)} 不存在`);
+      if (isC && this.goals.get(p)!.parent != null)
+        throw new OpError(`约束的 parent 只能是根目标，${p} 不是根目标`);
+    }
+    const n: Row = { id: nid };
+    for (const [k, v] of Object.entries(o)) {
+      if (['op', 'id', 'constraint', 'progress', 'versions', 'clarifies'].includes(k)) continue;
+      if (k === 'parent' && isC && v == null) continue;
+      n[k] = isList(k) ? (Array.isArray(v) ? v : [v]).map((x) => new Item(x)) : v;
+    }
+    if (!isC && !('parent' in n)) n.parent = null;
+    (isC ? this.cons : this.goals).set(nid, n);
+    this.used.add(nid);
+    this.pos.set(nid, this.pos.size);
+    if (o.progress) this.state.set(nid, { progress: o.progress });
+  }
+
+  private opSet(o: Row) {
+    checkText(o);
+    const nid = o.id as string;
+    const [n, isC] = this.node(nid);
+    const fields = Object.entries(o).filter(([k]) => k !== 'op' && k !== 'id');
+    if (!fields.length) throw new OpError('没有写要改的字段');
+    if ('name' in o && !text(o.name).trim()) throw new OpError('name 不能为空');
+    if ('parent' in o && o.parent != null) {
+      const p = o.parent;
+      if (typeof p !== 'string' || !this.goals.has(p))
+        throw new OpError(`父目标 ${text(p)} 不存在`);
+      if (isC) {
+        if (this.goals.get(p)!.parent != null)
+          throw new OpError(`约束的 parent 只能是根目标，${p} 不是根目标`);
+      } else if (p === nid || this.ancestors(p).includes(nid))
+        throw new OpError(`把 ${nid} 放到 ${p} 下面会让父子关系成环`);
+    }
+    for (const [k, v] of fields) {
+      if (k === 'versions' || k === 'clarifies') continue;
+      if (k === 'progress') {
+        if (v == null) this.state.delete(nid);
+        else this.state.set(nid, { progress: v });
+      } else if (k === 'parent') {
+        if (isC && v == null) delete n.parent;
+        else n.parent = v ?? null;
+      } else if (v == null) delete n[k];
+      else if (isList(k)) n[k] = (Array.isArray(v) ? v : [v]).map((x) => new Item(x));
+      else n[k] = v;
+    }
+  }
+
+  private opPush(o: Row) {
+    const [n] = this.node(o.id);
+    const fields = Object.entries(o).filter(([k]) => k !== 'op' && k !== 'id');
+    const bad = fields.map(([k]) => k).filter((k) => !isList(k));
+    if (!fields.length || bad.length)
+      throw new OpError(
+        `push 只能往 ${LIST_FIELDS.join('、')} 里加` +
+          (bad.length ? `，不认 ${bad.join('、')}` : ''),
+      );
+    for (const [k, v] of fields) {
+      const list = GoalTree.list(n, k);
+      if (!(k in n)) n[k] = list;
+      const have = new Set(list.map((x) => canon(x.v)));
+      for (const x of Array.isArray(v) ? v : [v])
+        if (!have.has(canon(x))) {
+          list.push(new Item(x));
+          have.add(canon(x));
+        }
+    }
+  }
+
+  private picked(nid: string, fields: [string, unknown][], where: Row): [string, Item][] {
+    const bad = fields.map(([k]) => k).filter((k) => !isList(k));
+    if (!fields.length || bad.length)
+      throw new OpError(`只能指 ${LIST_FIELDS.join('、')} 里的条目`);
+    const out: [string, Item][] = [];
+    for (const [k, nums] of fields)
+      for (const num of Array.isArray(nums) ? nums : [nums]) {
+        const it = this.item(nid, k, num);
+        if (!((where[k] as Item[] | undefined) ?? []).includes(it))
+          throw new OpError(`${nid} 的 ${k} 第 ${text(num)} 条已经不在 ${text(where.id)} 上`);
+        out.push([k, it]);
+      }
+    return out;
+  }
+
+  private static remove(n: Row, k: string, it: Item) {
+    n[k] = ((n[k] as Item[] | undefined) ?? []).filter((x) => x !== it);
+    if (!(n[k] as Item[]).length) delete n[k];
+  }
+
+  private opDrop(o: Row) {
+    const nid = o.id as string;
+    const [n] = this.node(nid);
+    const fields = Object.entries(o).filter(([k]) => k !== 'op' && k !== 'id');
+    for (const [k, it] of this.picked(nid, fields, n)) GoalTree.remove(n, k, it);
+  }
+
+  private opMove(o: Row) {
+    const a = o.from as string,
+      b = o.to as string;
+    const [na] = this.node(a),
+      [nb] = this.node(b);
+    if (a === b) throw new OpError('from 和 to 是同一个');
+    const fields = Object.entries(o).filter(([k]) => !['op', 'from', 'to'].includes(k));
+    for (const [k, it] of this.picked(a, fields, na)) {
+      GoalTree.remove(na, k, it);
+      nb[k] = [...((nb[k] as Item[] | undefined) ?? []), it];
+    }
+  }
+
+  private opMerge(o: Row) {
+    const a = o.from as string,
+      b = o.into as string;
+    const [na, ca] = this.node(a),
+      [nb, cb] = this.node(b);
+    if (a === b) throw new OpError('from 和 into 是同一个');
+    if (ca !== cb) throw new OpError('目标和约束不能合并');
+    if (!ca && this.ancestors(b).includes(a)) nb.parent = na.parent ?? null;
+    for (const g of this.goals.values()) if (g.parent === a) g.parent = b;
+    for (const l of this.labels.values()) if (l.goal === a) l.goal = b;
+    for (const f of LIST_FIELDS) {
+      const items = (na[f] as Item[] | undefined) ?? [];
+      if (!items.length) continue;
+      const list = GoalTree.list(nb, f);
+      if (!(f in nb)) nb[f] = list;
+      const have = new Set(list.map((x) => canon(x.v)));
+      for (const x of items)
+        if (!have.has(canon(x.v))) {
+          list.push(x);
+          have.add(canon(x.v));
+        }
+    }
+    for (const c of this.cons.values()) if (c.parent === a) c.parent = b;
+    this.renameRefs(a, b);
+    if (this.state.has(a) && !this.state.get(b)?.progress) this.state.set(b, this.state.get(a)!);
+    this.state.delete(a);
+    (ca ? this.cons : this.goals).delete(a);
+  }
+
+  private renameRefs(a: string, b: string) {
+    const seen = new Set<string>(),
+      order: Row[] = [];
+    for (const x of this.order) {
+      const y = { ...x, before: x.before === a ? b : x.before, after: x.after === a ? b : x.after };
+      const key = JSON.stringify([y.before, y.after]);
+      if (y.before !== y.after && !seen.has(key)) {
+        seen.add(key);
+        order.push(y);
+      }
+    }
+    this.order = order;
+    for (const u of this.uncertain)
+      if (isRow(u.v) && Array.isArray(u.v.about))
+        u.v.about = [...new Set(u.v.about.map((s: unknown) => (s === a ? b : s)))];
+  }
+
+  private opDelete(o: Row) {
+    const nid = o.id as string;
+    const [, isC] = this.node(nid);
+    const acts = [...this.labels].filter(([, l]) => l.goal === nid).map(([i]) => i);
+    const kids = [...this.goals].filter(([, x]) => x.parent === nid).map(([g]) => g);
+    if (acts.length || kids.length)
+      throw new OpError(
+        `${nid} 上还有` +
+          [
+            ...(acts.length ? [`动作 ${ranges(acts)}`] : []),
+            ...(kids.length ? [`子目标 ${kids.join(' ')}`] : []),
+          ].join('、') +
+          '；先用 label、set 挪走，或者用 merge',
+      );
+    this.order = this.order.filter((x) => x.before !== nid && x.after !== nid);
+    this.uncertain = this.uncertain.filter((u) => {
+      if (!isRow(u.v) || !Array.isArray(u.v.about) || !u.v.about.includes(nid)) return true;
+      u.v.about = u.v.about.filter((s: unknown) => s !== nid);
+      return (u.v.about as unknown[]).length > 0;
+    });
+    this.state.delete(nid);
+    (isC ? this.cons : this.goals).delete(nid);
+  }
+
+  private opOrder(o: Row) {
+    const a = o.before,
+      b = o.after;
+    for (const x of [a, b])
+      if (typeof x !== 'string' || !this.goals.has(x)) throw new OpError(`目标 ${text(x)} 不存在`);
+    if (a === b) throw new OpError('before 和 after 是同一个');
+    const existing = this.order.find((x) => x.before === a && x.after === b);
+    if (existing) {
+      if (o.why) existing.why = o.why;
+      return;
+    }
+    this.order.push({ before: a, after: b, why: o.why ?? '' });
+  }
+
+  private opUnorder(o: Row) {
+    const keep = this.order.filter((x) => !(x.before === o.before && x.after === o.after));
+    if (keep.length === this.order.length)
+      throw new OpError(`没有 ${text(o.before)} → ${text(o.after)} 这条先后关系`);
+    this.order = keep;
+  }
+
+  private opUncertain(o: Row) {
+    const u = Object.fromEntries(Object.entries(o).filter(([k]) => k !== 'op'));
+    if (!u.chosen && !u.why) throw new OpError('要写 chosen、alternative 和 why');
+    this.uncertain.push(new Item(u));
+  }
+
+  private opResolve(o: Row) {
+    const nums = 'uncertain' in o ? o.uncertain : o.id;
+    const picked: Item[] = [];
+    for (let num of Array.isArray(nums) ? nums : [nums]) {
+      if (typeof num === 'string') {
+        const s = num.replace(/^[uU]+/u, '');
+        num = /^\d+$/u.test(s) ? Number(s) : null;
+      }
+      if (
+        typeof num !== 'number' ||
+        !Number.isInteger(num) ||
+        num < 1 ||
+        num > this.numberedU.length
+      )
+        throw new OpError(`没有 u${text(num)} 这一条`);
+      const it = this.numberedU[num - 1]!;
+      if (!this.uncertain.includes(it)) throw new OpError(`u${num} 已经去掉了`);
+      picked.push(it);
+    }
+    this.uncertain = this.uncertain.filter((x) => !picked.includes(x));
+  }
+
+  private opChange(o: Row) {
+    const c = Object.fromEntries(Object.entries(o).filter(([k]) => k !== 'op'));
+    if (!c.change) throw new OpError('没有写 change');
+    this.changes.push(c);
+  }
+
+  private static out(n: Row): Row {
+    const d: Row = {};
+    for (const k of KEY_ORDER) if (k in n) d[k] = n[k];
+    for (const [k, v] of Object.entries(n)) if (!(k in d)) d[k] = v;
+    return plain(d) as Row;
+  }
+
+  /** labels.json, state.json and changes.json contents. */
+  dump(): { labels: WorkingLabels; state: WorkingState; changes: Row[] } {
+    const order = this.sortedIds();
+    const L: WorkingLabels = {
+      goals: order.map((g) => GoalTree.out(this.goals.get(g)!)),
+      ...(this.cons.size
+        ? { constraints: [...this.cons.values()].map((c) => GoalTree.out(c)) }
+        : {}),
+      order: this.order,
+      labels: [...this.labels.keys()].sort((a, b) => a - b).map((i) => this.labels.get(i)!),
+      uncertain: this.uncertain.map((u) => u.v as Row),
+      ...this.extra,
+    };
+    const S: WorkingState = {};
+    for (const nid of [...order, ...this.cons.keys()])
+      if (this.state.has(nid)) S[nid] = this.state.get(nid)!;
+    return {
+      labels: plain(L) as WorkingLabels,
+      state: plain(S) as WorkingState,
+      changes: plain(this.changes) as Row[],
+    };
+  }
+}
+
+// ---------- compact view for the labeler ----------
+
+function evOne(e: unknown): string {
+  if (!isRow(e)) return oneLine(e);
+  const src = e.material ? `材料 ${text(e.material)}` : `动作 ${text(e.action)}`;
+  const q = oneLine(e.quote);
+  return q ? `${src}「${q}」` : src;
+}
+const evText = (ev: unknown) => (Array.isArray(ev) ? ev.map(evOne).join('；') : '');
+
+/** Files written by a grouped Write/Edit action, from its description. */
+export function actionWrites(description: string): string[] {
+  const m = /^(?:Write|Edit|MultiEdit|NotebookEdit)(?: ×\d+)?: (.+)$/u.exec(description);
+  return m ? m[1]!.split(' / ').map((s) => s.trim()) : [];
+}
+
+/** The tree from labels.json and progress from state.json, as an indented list. */
+export function renderTree(tree: GoalTree, writes: ReadonlyMap<number, readonly string[]>): string {
+  if (!tree.goals.size && !tree.cons.size) return '（还没有目标）';
+  const direct = tree.direct(),
+    out: string[] = [];
+  const files = (nid: string) => [
+    ...new Set((direct.get(nid) ?? []).flatMap((i) => writes.get(i) ?? [])),
+  ];
+  const body = (n: Row, pad: string) => {
+    const nid = n.id as string,
+      rows: string[] = [];
+    if (n.summary) rows.push(`说明：${oneLine(n.summary)}`);
+    const prog = tree.state.get(nid)?.progress;
+    if (prog) rows.push(`进展：${oneLine(prog)}`);
+    for (const [f, title] of [
+      ['requires', '要求'],
+      ['incidents', '意外'],
+      ['skipped', '跳过的阶段'],
+    ] as const) {
+      const items = (n[f] as Item[] | undefined) ?? [];
+      if (!items.length) continue;
+      rows.push(`${title}：`);
+      items.forEach((it, j) => {
+        const x = it.v;
+        if (isRow(x)) {
+          const tail = x.evidence
+            ? `〔${evText(x.evidence)}〕`
+            : x.action != null
+              ? `（动作 ${text(x.action)}）`
+              : '';
+          rows.push(`  ${j + 1}. ${oneLine(x.text)}${tail}`);
+        } else rows.push(`  ${j + 1}. ${oneLine(x)}`);
+      });
+    }
+    const evs = ((n.evidence as Item[] | undefined) ?? []).map((it) => it.v);
+    if (evs.length) {
+      rows.push('依据：');
+      evs.forEach((e, j) => rows.push(`  ${j + 1}. ${evOne(e)}`));
+    }
+    const acts = [...(direct.get(nid) ?? [])].sort((a, b) => a - b);
+    if (acts.length) {
+      const w = files(nid);
+      rows.push(
+        `直接动作 ${acts.length} 个：${ranges(acts)}` +
+          (w.length ? `；写出：${w.slice(0, 6).join(', ')}` : ''),
+      );
+    }
+    out.push(...rows.map((r) => `${pad}  ${r}`));
+  };
+  const order = tree.sortedIds(),
+    depth = new Map<string, number>();
+  for (const gid of order) {
+    const p = tree.goals.get(gid)!.parent;
+    depth.set(gid, typeof p === 'string' && tree.goals.has(p) ? (depth.get(p) ?? -1) + 1 : 0);
+  }
+  for (const gid of order) {
+    const g = tree.goals.get(gid)!;
+    const tags = [
+      ['失败', g.status === 'failed'],
+      ['主线之外', !!g.side],
+      ['未实现', !!g.unrealized],
+    ]
+      .filter(([, on]) => on)
+      .map(([t]) => t);
+    const pad = '  '.repeat(depth.get(gid)!);
+    out.push(
+      `${pad}- **${gid}** ${oneLine(g.name)}` + (tags.length ? `（${tags.join('，')}）` : ''),
+    );
+    body(g, pad);
+  }
+  for (const [cid, c] of tree.cons) {
+    out.push(`- 约束 **${cid}** ${oneLine(c.name)}${c.parent ? `（属于 ${text(c.parent)}）` : ''}`);
+    body(c, '');
+  }
+  return out.join('\n');
+}
+
+/** Assignment reasons before `upto` (exclusive); before `since` only pending ones. Order, uncertainty. */
+export function renderRest(tree: GoalTree, upto: number, since = 0): string[] {
+  const out: string[] = [];
+  const labs = [...tree.labels.keys()]
+    .sort((a, b) => a - b)
+    .filter((i) => i < upto && (i >= since || tree.labels.get(i)!.pending))
+    .map((i) => tree.labels.get(i)!);
+  if (labs.length || since > 1) {
+    out.push('## 已标的动作', '', '每行：动作编号 → 目标：理由。“待定”的还在等证据。', '');
+    if (since > 1)
+      out.push(
+        `动作 ${since - 1} 及以前的理由略去（待定的除外），归属见目标树里各目标的“直接动作”。`,
+        '',
+      );
+    for (const l of labs) {
+      const pend = l.pending ? `（待定，在等：${oneLine(l.pending)}）` : '';
+      out.push(`${text(l.action)} → ${text(l.goal ?? 'None')}${pend}：${oneLine(l.why)}`);
+    }
+    out.push('');
+  }
+  if (tree.order.length) {
+    out.push('## 先后关系', '');
+    for (const o of tree.order)
+      out.push(`- ${text(o.before)} → ${text(o.after)}：${oneLine(o.why)}`);
+    out.push('');
+  }
+  if (tree.uncertain.length) {
+    out.push('## 拿不准的地方', '', '编号供 resolve 用。', '');
+    tree.uncertain.forEach((u, j) => {
+      const x = isRow(u.v) ? u.v : {};
+      const about = Array.isArray(x.about) ? x.about.map(text).join('、') : '';
+      out.push(
+        `u${j + 1}. 关于 ${about}：选了 ${oneLine(x.chosen)}；另一种：${oneLine(x.alternative)}；理由：${oneLine(x.why)}`,
+      );
+    });
+    out.push('');
+  }
+  return out;
+}
+
+/** Suggested new ids: each prefix continues after its largest used number. */
+export function nextIds(tree: GoalTree): string {
+  const top = new Map<string, number>();
+  for (const nid of tree.used) {
+    const m = /^([A-Za-z]+)(\d+)$/u.exec(nid);
+    if (m) top.set(m[1]!, Math.max(top.get(m[1]!) ?? 0, Number(m[2])));
+  }
+  if (!top.has('g')) top.set('g', 0);
+  if (!top.has('c')) top.set('c', 0);
+  const key = (s: string) => [s.replace(/\d/gu, ''), Number(s.replace(/\D/gu, '') || 0)] as const;
+  const gone = [...tree.used]
+    .filter((s) => !tree.goals.has(s) && !tree.cons.has(s))
+    .sort((a, b) => {
+      const [pa, na] = key(a),
+        [pb, nb] = key(b);
+      return pa < pb ? -1 : pa > pb ? 1 : na - nb;
+    });
+  const hint = [...top]
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([p, n]) => `${p}${n + 1}`)
+    .join('、');
+  return (
+    `新建时 id 接着往下编：${hint}。` +
+    (gone.length ? `删掉过的 id 不再用：${gone.join('、')}。` : '')
+  );
+}
+
+// ---------- program checks (REQUIREMENTS.md, only what a program can verify) ----------
+
+export interface LabelIssue {
+  readonly req: number;
+  readonly target: string;
+  readonly problem: string;
+}
+
+export function checkLabels(actions: readonly Action[], L: WorkingLabels): LabelIssue[] {
+  const issues: LabelIssue[] = [];
+  const add = (req: number, target: string, problem: string) =>
+    issues.push({ req, target, problem });
+  const acts = new Map(actions.map((a, i) => [i + 1, a]));
+  const goals = L.goals ?? [];
+  const ids = goals.map((g) => g.id);
+  const counts = new Map<unknown, number>();
+  for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
+  for (const [gid, n] of counts) if (n > 1) add(0, text(gid), `目标 id 重复 ${n} 次`);
+  const G = new Map(goals.filter((g) => g.id).map((g) => [g.id as string, g]));
+  for (const g of goals) {
+    if (g.parent != null && !G.has(g.parent as string))
+      add(2, text(g.id), `父目标 ${text(g.parent)} 不存在`);
+    if (!norm(g.name)) add(1, text(g.id), '目标没有名字');
+  }
+  const ancestors = (gid: string): string[] | null => {
+    const seen: string[] = [];
+    let cur = G.get(gid)?.parent;
+    while (cur != null && G.has(cur as string)) {
+      if (seen.includes(cur as string) || cur === gid) return null;
+      seen.push(cur as string);
+      cur = G.get(cur as string)!.parent;
+    }
+    return seen;
+  };
+  for (const gid of G.keys()) if (ancestors(gid) === null) add(2, gid, '父子关系成环');
+  const labels = L.labels ?? [];
+  const count = new Map<unknown, number>();
+  for (const l of labels) count.set(l.action, (count.get(l.action) ?? 0) + 1);
+  const missing = [...acts].filter(([i, a]) => a.kind !== 'user' && !count.get(i)).map(([i]) => i);
+  if (missing.length)
+    add(8, 'labels', `${missing.length} 个动作没有标注：${JSON.stringify(missing)}`);
+  const dup = [...count].filter(([, n]) => n > 1).map(([i]) => i);
+  if (dup.length) add(8, 'labels', `这些动作被标了不止一次：${JSON.stringify(dup)}`);
+  const unknown = labels.map((l) => l.action).filter((i) => !acts.has(i as number));
+  if (unknown.length) add(8, 'labels', `标注里有不存在的动作编号：${JSON.stringify(unknown)}`);
+  const C = new Map((L.constraints ?? []).filter((c) => c.id).map((c) => [c.id as string, c]));
+  for (const cid of C.keys()) if (G.has(cid)) add(0, cid, '约束和目标用了同一个 id');
+  for (const l of labels) {
+    if (l.goal != null && !G.has(l.goal as string) && !C.has(l.goal as string))
+      add(8, `action ${text(l.action)}`, `标到了不存在的目标 ${text(l.goal)}`);
+    if (!norm(l.why)) add(9, `action ${text(l.action)}`, '标注没有理由');
+  }
+  const quotes = (owner: string, ev: unknown) => {
+    for (const e of Array.isArray(ev) ? ev.filter(isRow) : []) {
+      if ('material' in e) continue;
+      const a = acts.get(e.action as number);
+      if (!a) add(6, owner, `依据引用了不存在的动作 ${text(e.action)}`);
+      else if (e.quote && !norm(a.description).includes(norm(e.quote)))
+        add(6, owner, `引文在动作 ${text(e.action)} 里找不到：${text(e.quote).slice(0, 60)}`);
+    }
+  };
+  for (const g of [...goals, ...C.values()]) {
+    const id = text(g.id);
+    const ev = Array.isArray(g.evidence) ? g.evidence : [];
+    if (!ev.length) add(6, id, '没有依据');
+    quotes(id, ev);
+    (Array.isArray(g.requires) ? g.requires : []).forEach((r: unknown, k: number) => {
+      const row = isRow(r) ? r : { text: r };
+      if (!norm(row.text)) add(0, id, `第 ${k + 1} 条 requires 没有内容`);
+      if (!Array.isArray(row.evidence) || !row.evidence.length)
+        add(6, id, `第 ${k + 1} 条 requires 没有依据`);
+      quotes(`${id} requires ${k + 1}`, row.evidence);
+    });
+    if (g.side && g.parent != null) add(5, id, 'side 只能用在根上');
+    if (g.status != null && g.status !== 'failed')
+      add(0, id, `status 只能是 failed 或省略，现在是 ${text(g.status)}`);
+  }
+  const under = new Map<string, number>();
+  for (const l of labels) {
+    if (typeof l.goal !== 'string' || !G.has(l.goal)) continue;
+    for (const x of [l.goal, ...(ancestors(l.goal) ?? [])]) under.set(x, (under.get(x) ?? 0) + 1);
+  }
+  for (const g of goals) {
+    const n = under.get(g.id as string) ?? 0;
+    if (!n && !g.unrealized) add(7, text(g.id), '没有任何动作在推进这个目标，也没有标为未实现');
+    if (n && g.unrealized) add(7, text(g.id), `标为未实现，但有 ${n} 个动作在推进它`);
+  }
+  for (const o of L.order ?? []) {
+    const a = o.before as string,
+      b = o.after as string;
+    if (!G.has(a) || !G.has(b)) {
+      add(3, `${text(a)}->${text(b)}`, '先后关系里的目标不存在');
+      continue;
+    }
+    if ((ancestors(b) ?? []).includes(a) || (ancestors(a) ?? []).includes(b))
+      add(3, `${a}->${b}`, '先后关系连在了上下级之间；上下级只能是包含');
+    else if (G.get(a)!.parent !== G.get(b)!.parent)
+      add(4, `${a}->${b}`, '先后关系连接的两个目标不在同一个父目标下');
+    else if (ids.indexOf(a) > ids.indexOf(b))
+      add(4, `${a}->${b}`, '先后关系和 goals 里的排列顺序相反');
+  }
+  for (const [cid, c] of C) {
+    const cp = c.parent;
+    if (cp != null) {
+      if (!G.has(cp as string)) add(0, cid, `约束的父目标 ${text(cp)} 不存在`);
+      else if (G.get(cp as string)!.parent != null)
+        add(0, cid, `约束的 parent 只能指向根目标，${text(cp)} 不是根目标`);
+    }
+  }
+  const roots = new Set(goals.filter((g) => g.parent == null).map((g) => g.id));
+  const onRoot = labels
+    .filter((l) => roots.has(l.goal) && acts.get(l.action as number)?.kind !== 'user')
+    .map((l) => l.action as number)
+    .sort((a, b) => a - b);
+  if (onRoot.length)
+    add(
+      8,
+      'labels',
+      `根目标上直接挂了这些动作：${JSON.stringify(onRoot)}。弄清整个任务的动作应归到弄清任务的那一块；不是这类的，标到它直接推进的目标，并在理由里说明`,
+    );
+  return issues;
+}
+
+const HARD =
+  /id 重复|用了同一个 id|^父目标 .* 不存在|没有标注|标到了不存在的目标|不存在的动作编号|没有任何动作在推进|先后关系连接的两个目标不在同一个父目标下|先后关系连在了上下级之间/u;
+
+/** Hard issues break the next batch and go back to the labeler; soft ones are only recorded. */
+export function validateLabels(
+  actions: readonly Action[],
+  L: WorkingLabels,
+  state: WorkingState,
+  changes: readonly Row[],
+  last: boolean,
+  previousIds: ReadonlySet<string>,
+): { hard: string[]; soft: string[] } {
+  const hard: string[] = [],
+    soft: string[] = [];
+  const ids = new Set([...L.goals, ...(L.constraints ?? [])].map((g) => g.id as string));
+  const found = checkLabels(actions, L);
+  const cyc = found.filter((x) => x.problem === '父子关系成环').map((x) => x.target);
+  if (cyc.length) hard.push(`父子关系成环（涉及 ${cyc.sort().join(' ')}）`);
+  for (const x of found) {
+    if (x.problem === '父子关系成环') continue;
+    (HARD.test(x.problem) ? hard : soft).push(`[要求 ${x.req}] ${x.target}：${x.problem}`);
+  }
+  for (const gid of [...ids].sort()) if (!(gid in state)) soft.push(`state.json 里没有 ${gid}`);
+  for (const [gid, st] of Object.entries(state))
+    if (ids.has(gid) && !text(st.progress).trim()) soft.push(`state.json 里 ${gid} 没有 progress`);
+  const mentioned = new Set(changes.flatMap((c) => (Array.isArray(c.targets) ? c.targets : [])));
+  for (const gid of [...previousIds].sort())
+    if (!ids.has(gid) && !mentioned.has(gid))
+      soft.push(`上一批的 ${gid} 不见了，但 changes.json 里没有说明`);
+  if (last) {
+    const pend = L.labels.filter((l) => l.pending).map((l) => l.action);
+    if (pend.length) soft.push(`最后一批还有待定的动作：${JSON.stringify(pend)}`);
+  }
+  return { hard, soft };
+}
+
+export interface LabelsDiff {
+  added: string[];
+  removed: string[];
+  reparented: string[];
+  renamed: string[];
+  relabeled: number[];
+  pending: number[];
+}
+export function labelsDiff(prev: WorkingLabels, cur: WorkingLabels, prevEnd: number): LabelsDiff {
+  const pg = new Map(prev.goals.map((g) => [g.id as string, g]));
+  const cg = new Map(cur.goals.map((g) => [g.id as string, g]));
+  const pl = new Map(prev.labels.map((l) => [l.action as number, l.goal]));
+  const cl = new Map(cur.labels.map((l) => [l.action as number, l.goal]));
+  const both = [...pg.keys()].filter((g) => cg.has(g)).sort();
+  return {
+    added: [...cg.keys()].filter((g) => !pg.has(g)).sort(),
+    removed: [...pg.keys()].filter((g) => !cg.has(g)).sort(),
+    reparented: both.filter((g) => (pg.get(g)!.parent ?? null) !== (cg.get(g)!.parent ?? null)),
+    renamed: both.filter((g) => pg.get(g)!.name !== cg.get(g)!.name),
+    relabeled: [...pl]
+      .filter(([i, goal]) => i <= prevEnd && cl.get(i) !== goal)
+      .map(([i]) => i)
+      .sort((a, b) => a - b),
+    pending: cur.labels
+      .filter((l) => l.pending)
+      .map((l) => l.action as number)
+      .sort((a, b) => a - b),
+  };
+}
+
+// ---------- publication as a GoalSnapshot ----------
+
+export interface SnapshotScope {
+  readonly runId: string;
+  readonly sessionId: string;
+  readonly revision: number;
+  /** The run has ended: goal statuses are no longer active. */
+  readonly last: boolean;
+  /** Source location of each action, keyed by action ID. */
+  readonly sources: Readonly<Record<string, SourceRef>>;
+}
+
+/**
+ * Derive the published snapshot. Fields the working format leaves implicit get defined defaults:
+ * claim bases, missing claim evidence (the node's own evidence) and unlabeled user messages
+ * (null attribution). Unmatched quotes and unresolvable references are dropped with a warning.
+ */
+export function labelsToSnapshot(
+  L: WorkingLabels,
+  actions: readonly Action[],
+  scope: SnapshotScope,
+): { snapshot: GoalSnapshot; warnings: string[] } {
+  const warnings: string[] = [];
+  const qualify = (id: string) => scope.sessionId + '/' + id;
+  const goalIds = new Set(L.goals.map((g) => g.id as string));
+  const consIds = new Set((L.constraints ?? []).map((c) => c.id as string));
+  const action = (n: unknown) => (typeof n === 'number' ? actions[n - 1] : undefined);
+  const source = (a: Action): SourceRef =>
+    scope.sources[a.id] ?? { uri: 'artifact:trace.actions', locator: 'action:' + a.id };
+  const evidence = (ev: unknown, owner: string): Evidence[] =>
+    (Array.isArray(ev) ? ev : []).flatMap((e: unknown): Evidence[] => {
+      if (!isRow(e)) return [];
+      const quote = typeof e.quote === 'string' && e.quote.trim() ? e.quote : undefined;
+      if (e.material) {
+        return [
+          {
+            source: {
+              uri: 'material:' + encodeURIComponent(text(e.material)),
+              locator: 'document',
+            },
+            ...(quote ? { quote } : {}),
+          },
+        ];
+      }
+      const a = action(e.action);
+      if (!a) {
+        warnings.push(`${owner}：依据里的动作 ${text(e.action)} 不存在，已略去`);
+        return [];
+      }
+      const matched = quote && norm(a.description).includes(norm(quote));
+      if (quote && !matched)
+        warnings.push(`${owner}：引文在动作 ${text(e.action)} 里找不到，只保留动作`);
+      return [{ source: source(a), eventId: a.eventIds[0]!, ...(matched ? { quote } : {}) }];
+    });
+  const claim = (body: unknown, basis: Claim['basis'], ev: Evidence[]): Claim => ({
+    text: oneLine(body),
+    basis,
+    evidence: ev,
+  });
+  const direct = new Map<string, number[]>();
+  for (const l of L.labels)
+    if (typeof l.goal === 'string')
+      direct.set(l.goal, [...(direct.get(l.goal) ?? []), l.action as number]);
+  const nodeEvidence = (n: Row): Evidence[] => {
+    const own = evidence(n.evidence, text(n.id));
+    if (own.length) return own;
+    const first = direct.get(n.id as string)?.[0];
+    return first ? evidence([{ action: first }], text(n.id)) : [];
+  };
+  const goals = L.goals.map((g) => {
+    const id = g.id as string;
+    const ev = nodeEvidence(g);
+    const parent = typeof g.parent === 'string' && goalIds.has(g.parent) ? g.parent : null;
+    const side = !!g.side && parent === null;
+    if (g.side && !side) warnings.push(`${id}：side 只能用在根上，按主线处理`);
+    const requires = (Array.isArray(g.requires) ? g.requires : []).map((r: unknown) => {
+      const row = isRow(r) ? r : { text: r };
+      const own = evidence(row.evidence, id + ' requires');
+      return claim(row.text, 'observed', own.length ? own : ev);
+    });
+    const incidents = (Array.isArray(g.incidents) ? g.incidents : []).flatMap((x: unknown) => {
+      const row = isRow(x) ? x : { text: x };
+      const a =
+        action(row.action) ??
+        action((Array.isArray(row.evidence) ? row.evidence[0] : undefined)?.action);
+      if (!a) {
+        warnings.push(`${id}：意外没有指到存在的动作，已略去：${oneLine(row.text)}`);
+        return [];
+      }
+      const own = evidence(row.evidence ?? [{ action: actions.indexOf(a) + 1 }], id + ' incidents');
+      return [{ description: claim(row.text, 'observed', own), actionId: a.id }];
+    });
+    const skipped = (Array.isArray(g.skipped) ? g.skipped : []).map((s: unknown) =>
+      claim(isRow(s) ? s.text : s, 'inferred', ev),
+    );
+    const status =
+      g.status === 'failed'
+        ? 'failed'
+        : g.unrealized
+          ? 'not-attempted'
+          : scope.last
+            ? 'unknown'
+            : 'active';
+    return {
+      id: qualify(id),
+      parentId: parent === null ? null : qualify(parent),
+      kind: 'goal' as const,
+      track: side ? ('side' as const) : ('main' as const),
+      title: oneLine(g.name),
+      status: status as GoalSnapshot['goals'][number]['status'],
+      evidence: ev,
+      versions: [],
+      requirements: requires,
+      incidents,
+      skippedSteps: skipped,
+      ...(oneLine(g.summary) ? { outcome: claim(g.summary, 'inferred', ev) } : {}),
+    };
+  });
+  const constraints = (L.constraints ?? []).map((c) => {
+    const id = c.id as string;
+    const ev = nodeEvidence(c);
+    return {
+      id: qualify(id),
+      goalId: typeof c.parent === 'string' && goalIds.has(c.parent) ? qualify(c.parent) : null,
+      description: oneLine(c.name),
+      evidence: ev,
+      status: 'unknown' as const,
+      ...(oneLine(c.summary) ? { outcome: claim(c.summary, 'inferred', ev) } : {}),
+    };
+  });
+  const byAction = new Map(L.labels.map((l) => [l.action as number, l]));
+  const assignments = actions.flatMap((a, i) => {
+    const l = byAction.get(i + 1);
+    const self = evidence([{ action: i + 1 }], 'action ' + (i + 1));
+    if (!l)
+      return a.kind === 'user'
+        ? [
+            {
+              actionId: a.id,
+              target: null,
+              rationale: claim('用户输入，没有归到具体目标', 'inferred', self),
+            },
+          ]
+        : [];
+    const goal = typeof l.goal === 'string' ? l.goal : null;
+    const target =
+      goal && goalIds.has(goal)
+        ? { kind: 'goal' as const, id: qualify(goal) }
+        : goal && consIds.has(goal)
+          ? { kind: 'constraint' as const, id: qualify(goal) }
+          : null;
+    return [{ actionId: a.id, target, rationale: claim(l.why, 'inferred', self) }];
+  });
+  const relations = L.order.flatMap((o) => {
+    const a = o.before as string,
+      b = o.after as string;
+    if (!goalIds.has(a) || !goalIds.has(b)) return [];
+    const after = goals.find((g) => g.id === qualify(b))!;
+    return [
+      {
+        kind: 'precedes' as const,
+        from: qualify(a),
+        to: qualify(b),
+        rationale: claim(oneLine(o.why) || '一步接一步做', 'inferred', after.evidence),
+      },
+    ];
+  });
+  const uncertainties = L.uncertain.flatMap((u, j) => {
+    const subjects: SubjectRef[] = [];
+    for (const s of Array.isArray(u.about) ? u.about : []) {
+      const m = /^(?:action|动作)\s*(\d+)$/iu.exec(text(s).trim());
+      const a = m ? action(Number(m[1])) : typeof s === 'number' ? action(s) : undefined;
+      if (a) subjects.push({ kind: 'action', id: a.id });
+      else if (goalIds.has(text(s))) subjects.push({ kind: 'goal', id: qualify(text(s)) });
+      else if (consIds.has(text(s))) subjects.push({ kind: 'constraint', id: qualify(text(s)) });
+    }
+    const ev = subjects.flatMap((s) =>
+      s.kind === 'action'
+        ? evidence([{ action: actions.findIndex((a) => a.id === s.id) + 1 }], 'u' + (j + 1))
+        : ((s.kind === 'goal' ? goals : constraints).find((n) => n.id === s.id)?.evidence ?? []),
+    );
+    if (!subjects.length || !ev.length || !oneLine(u.chosen) || !oneLine(u.alternative)) {
+      warnings.push(`u${j + 1}：对象、两种理解或依据不全，没有写进快照`);
+      return [];
+    }
+    return [
+      {
+        subjects,
+        chosen: oneLine(u.chosen),
+        alternative: oneLine(u.alternative),
+        rationale: claim(oneLine(u.why) || oneLine(u.chosen), 'inferred', ev.slice(0, 3)),
+      },
+    ];
+  });
+  return {
+    snapshot: {
+      schemaVersion: '0.1',
+      runId: scope.runId,
+      sessionId: scope.sessionId,
+      revision: scope.revision,
+      goals,
+      constraints,
+      assignments,
+      relations,
+      uncertainties,
+    },
+    warnings,
+  };
+}

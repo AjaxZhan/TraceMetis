@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile, writeFile, mkdir, readdir, open, unlink } from 'node:fs/promises';
 import { dirname, basename, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { GoalRun, writeJson, type GoalRunView } from './goal-run.js';
+import { GoalRun, writeJson, writeText, type GoalRunView } from './goal-run.js';
 import { parseArgs } from 'node:util';
 import { type SessionStageContext } from '@tracemetis/runtime';
 import {
@@ -13,11 +13,15 @@ import {
   type AgentClient,
 } from '@tracemetis/model-anyagent';
 import { CliModelProvider } from '@tracemetis/model-cli';
-import { readConfig } from './config.js';
+import { readConfig, type UserConfig } from './config.js';
+import { readStandards, goalStandards } from './standards.js';
 import { goalReport, incrementalReport } from './goal-report.js';
 import { savedJson, recoveredCalls, callSummary, type CallSummary } from './goal-recovery.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { CliOutput } from './index.js';
+
+type Role = 'labeler' | 'namer';
+const clients = { anyagent: ['claude', 'codex', 'pi', 'cursor'], cli: ['claude', 'codex'] };
 
 function serviceHash(bindings: unknown[]) {
   return createHash('sha256').update(JSON.stringify(bindings)).digest('hex');
@@ -26,7 +30,7 @@ function serviceHash(bindings: unknown[]) {
 export async function runGoalAnalysis(
   args: readonly string[],
   output: CliOutput,
-  host: { signal?: AbortSignal } = {},
+  host: { signal?: AbortSignal; configuration?: UserConfig } = {},
 ): Promise<number> {
   const controller = new AbortController();
   const stop = () => controller.abort();
@@ -50,99 +54,78 @@ export async function runGoalAnalysis(
         out: { type: 'string' },
         run_dir: { type: 'string' },
         standards_dir: { type: 'string' },
+        state_dir: { type: 'string' },
         labeler: { type: 'string' },
         label_model: { type: 'string' },
-        reviewer: { type: 'string' },
-        review_model: { type: 'string' },
         engine: { type: 'string' },
         service: { type: 'string' },
         services: { type: 'string' },
         label_service: { type: 'string' },
-        review_service: { type: 'string' },
         rounds: { type: 'string', default: '3' },
+        no_names: { type: 'boolean' },
       },
     });
     const [format, input] = parsed.positionals;
     const flags = parsed.values;
-    const config = await readConfig();
-    const engine = flags.engine ?? config.engine ?? 'cli';
-    const selected = (explicit: string | undefined, saved: string | undefined) =>
-      explicit ?? flags.service ?? (engine === 'anyagent' ? (saved ?? config.service) : undefined);
-    const labelService = selected(flags.label_service, config.label_service);
-    const reviewService = selected(flags.review_service, config.review_service);
-    if (
-      engine !== 'anyagent' &&
-      (flags.services || flags.service || flags.label_service || flags.review_service)
-    )
+    const config = host.configuration ?? (await readConfig());
+    const engine = flags.engine ?? config.engine ?? 'anyagent';
+    const labelService =
+      flags.label_service ??
+      flags.service ??
+      (engine === 'anyagent' ? (config.label_service ?? config.service) : undefined);
+    if (engine !== 'anyagent' && (flags.services || flags.service || flags.label_service))
       throw new Error('Model services require --engine anyagent');
     const endpoints = flags.services
       ? parseServices(await readFile(flags.services, 'utf8'))
       : config.services;
     const services: Services = Object.create(null);
-    for (const name of new Set([labelService, reviewService])) {
-      if (!name) continue;
-      if (!Object.hasOwn(endpoints, name)) throw new Error('Unknown model service ' + name);
-      const { baseURL, model, apiKey, type } = endpoints[name]!;
+    if (labelService) {
+      if (!Object.hasOwn(endpoints, labelService))
+        throw new Error('Unknown model service ' + labelService);
+      const { baseURL, model, apiKey, type } = endpoints[labelService]!;
       if (!baseURL || !model || !apiKey)
         throw new Error(
-          'Incomplete model service ' + name + '. Set baseURL, model and apiKey or apiKeyEnv.',
+          'Incomplete model service ' +
+            labelService +
+            '. Set baseURL, model and apiKey or apiKeyEnv.',
         );
-      services[name] = { baseURL, model, apiKey, ...(type ? { type } : {}) };
+      services[labelService] = { baseURL, model, apiKey, ...(type ? { type } : {}) };
     }
     validateServices(services);
-    const v = {
-      ...flags,
-      engine,
-      label_service: labelService,
-      review_service: reviewService,
-      labeler: flags.labeler ?? config.labeler ?? 'claude',
-      reviewer: flags.reviewer ?? config.reviewer ?? 'codex',
-      label_model:
-        flags.label_model ??
-        config.label_model ??
-        (labelService ? services[labelService]?.model : undefined),
-      review_model:
-        flags.review_model ??
-        config.review_model ??
-        (reviewService ? services[reviewService]?.model : undefined),
-    };
-    const rounds = Number(v.rounds);
-    const pollMs = Number(v.poll_ms);
+    const labeler = flags.labeler ?? config.labeler ?? 'claude';
+    const labelModel =
+      flags.label_model ??
+      config.label_model ??
+      (labelService ? services[labelService]?.model : undefined);
+    const rounds = Number(flags.rounds);
+    const pollMs = Number(flags.poll_ms);
     if (
       parsed.positionals.length !== 2 ||
       !input ||
-      !v.out ||
-      !v.label_model ||
-      !v.review_model ||
-      !v.standards_dir ||
-      (v.resume && !v.run_dir) ||
-      (v.watch && v.finish) ||
+      !flags.out ||
+      (labelModel !== undefined && !labelModel.trim()) ||
+      (flags.resume && !flags.run_dir) ||
+      (flags.watch && flags.finish) ||
       !Number.isSafeInteger(pollMs) ||
       pollMs < 1 ||
-      !['cli', 'anyagent'].includes(v.engine!) ||
+      (engine !== 'cli' && engine !== 'anyagent') ||
       (format !== 'claude-code' && format !== 'codex') ||
-      !(
-        v.engine === 'anyagent' ? ['claude', 'codex', 'pi', 'cursor'] : ['claude', 'codex']
-      ).includes(v.labeler!) ||
-      !(
-        v.engine === 'anyagent' ? ['claude', 'codex', 'pi', 'cursor'] : ['claude', 'codex']
-      ).includes(v.reviewer!) ||
+      !clients[engine].includes(labeler) ||
       !Number.isSafeInteger(rounds) ||
       rounds < 1 ||
       rounds > 10
     ) {
       output.stderr(
-        'Usage: tracemetis analyze-goals <claude-code|codex> <trace.jsonl> --out <session.goals.json> --standards_dir <repo> [--label_model <model>] [--review_model <model>] [--engine cli|anyagent] [--service <name>] [--services <file>] [--label_service <name>] [--review_service <name>] [--labeler claude|codex|pi|cursor] [--reviewer claude|codex|pi|cursor] [--watch | --finish] [--material <reference.md>] [--rounds 3] [--run_dir <directory>] [--resume]\n',
+        'Usage: tracemetis analyze-goals <claude-code|codex> <trace.jsonl> --out <session.goals.json> [--standards_dir <repo>] [--label_model <model>] [--engine cli|anyagent] [--service <name>] [--services <file>] [--label_service <name>] [--labeler claude|codex|pi|cursor] [--watch | --finish] [--material <reference.md>] [--rounds 3] [--no_names] [--run_dir <directory>] [--state_dir <directory>] [--resume]\n',
       );
       return 2;
     }
-    const out = resolve(v.out);
-    const standardsDir = resolve(v.standards_dir);
+    const out = resolve(flags.out);
     const stamp = new Date().toISOString().replaceAll(':', '-');
-    const runDirectory = resolve(v.run_dir ?? join(dirname(out), 'goal-runs', stamp));
-    // Refuse to overwrite a prior run: raw calls/rounds are the audit trail.
+    const runDirectory = resolve(flags.run_dir ?? join(dirname(out), 'goal-runs', stamp));
+    // Refuse to overwrite a prior run: raw calls and rounds are the audit trail.
     await mkdir(dirname(runDirectory), { recursive: true });
-    if (!v.resume) await mkdir(runDirectory);
+    if (!flags.resume) await mkdir(runDirectory);
     const lockPath = join(runDirectory, '.running');
     const handle = await open(lockPath, 'wx', 0o600).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'EEXIST')
@@ -160,25 +143,16 @@ export async function runGoalAnalysis(
       await handle.close();
     }
     const inputPath = resolve(input);
-    const definition = await readFile(join(standardsDir, 'GOAL_DEFINITION.md'), 'utf8');
-    const requirements = (
-      await readFile(join(standardsDir, 'skills/trace-goal-labeling/REQUIREMENTS.md'), 'utf8')
-    ).split('## 输出格式')[0]!;
-    const check = (
-      await readFile(join(standardsDir, 'skills/trace-goal-labeling/CHECK.md'), 'utf8')
-    ).split('## 输出')[0]!;
-    const incrementalRules = await readFile(
-      join(standardsDir, 'incremental/INCREMENTAL.md'),
-      'utf8',
-    );
-    const standards = [definition, requirements, incrementalRules].filter(Boolean).join('\n\n');
     const materials: Record<string, string> = Object.create(null);
-    for (const path of v.material ?? []) {
+    for (const path of flags.material ?? []) {
       const name = basename(path);
       if (Object.hasOwn(materials, name))
         throw new Error('Duplicate reference document name ' + name);
       materials[name] = await readFile(path, 'utf8');
     }
+    const { system, names } = goalStandards(await readStandards(flags.standards_dir), materials);
+    const naming = !flags.no_names;
+    // Each budget applies to one caller: the user-turn and labeler calls of a batch, or its naming.
     const context: SessionStageContext = {
       runId: 'goals/' + stamp,
       sessionId: '',
@@ -186,9 +160,9 @@ export async function runGoalAnalysis(
       locale: 'zh-CN',
       signal,
       budget: {
-        maxModelCalls: rounds * 4,
-        maxInputTokens: 600_000,
-        maxOutputTokens: 200_000,
+        maxModelCalls: 40,
+        maxInputTokens: 4_000_000,
+        maxOutputTokens: 400_000,
         maxRepairRounds: rounds - 1,
       },
     };
@@ -196,14 +170,14 @@ export async function runGoalAnalysis(
     let sequence = 0;
     let callDirectory = runDirectory;
     const prefixes = new WeakMap<object, string>();
-    const provider = (client: AgentClient, role: 'labeler' | 'reviewer') => {
-      if (v.engine === 'anyagent') {
-        const service = role === 'labeler' ? v.label_service : v.review_service;
+    const provider = (client: AgentClient, role: Role) => {
+      if (engine === 'anyagent') {
         const agent = new AnyAgentModelProvider({
           client,
           role,
           services,
-          ...(service ? { service } : {}),
+          ...(flags.state_dir ? { stateDirectory: resolve(flags.state_dir) } : {}),
+          ...(labelService ? { service: labelService } : {}),
           async onStart(request, prompt) {
             const prefix = join(callDirectory, String(++sequence).padStart(2, '0') + '-' + role);
             prefixes.set(request, prefix);
@@ -233,7 +207,7 @@ export async function runGoalAnalysis(
             await writeFile(prefix + '.usage.json', JSON.stringify(summary, null, 2) + '\n');
             await writeFile(prefix + '.response.json', JSON.stringify(response, null, 2) + '\n');
             output.stderr(
-              `${role} ${model} ${call.sessionId} input=${inputTokens} output=${outputTokens}\n`,
+              `${role} ${model ?? '(backend default; model not reported)'} ${call.sessionId} input=${inputTokens} output=${outputTokens}\n`,
             );
           },
         });
@@ -260,52 +234,44 @@ export async function runGoalAnalysis(
         },
       });
     };
+    const digest = (text: string) => createHash('sha256').update(text).digest('hex');
     const manifest = {
-      version: 2,
+      version: 3,
+      agentConfiguration: 'user-v1',
+      workflow: 'ops',
       format,
       inputPath,
       engine,
       labelService: labelService ?? null,
-      reviewService: reviewService ?? null,
       serviceHash: serviceHash(
-        [labelService, reviewService].map((name) => {
+        [labelService].map((name) => {
           if (!name) return null;
           const { baseURL, model, type } = services[name]!;
           return { baseURL, model, type: type ?? 'openai-compatible' };
         }),
       ),
-      labeler: { client: v.labeler, model: v.label_model },
-      reviewer: { client: v.reviewer, model: v.review_model },
+      labeler: { client: labeler, model: labelModel ?? null },
+      rounds,
+      naming,
       materials: Object.fromEntries(
-        Object.entries(materials).map(([name, content]) => [
-          name,
-          createHash('sha256').update(content).digest('hex'),
-        ]),
+        Object.entries(materials).map(([name, content]) => [name, digest(content)]),
       ),
-      standardsHash: createHash('sha256').update(standards).digest('hex'),
-      reviewStandardsHash: createHash('sha256').update(`${standards}\n\n${check}`).digest('hex'),
+      systemHash: digest(system),
+      namesHash: digest(names),
     };
-    if (v.resume) {
+    if (flags.resume) {
       if (!isDeepStrictEqual(await savedJson(join(runDirectory, 'manifest.json')), manifest))
         throw new Error('Resumed source, materials, standards or models do not match manifest');
       for (const name of await readdir(runDirectory))
         if (name.startsWith('batch-'))
-          calls.push(
-            ...(await recoveredCalls(join(runDirectory, name), {
-              labeler: v.labeler as AgentClient,
-              reviewer: v.reviewer as AgentClient,
-            })),
-          );
+          calls.push(...(await recoveredCalls(join(runDirectory, name), labeler as AgentClient)));
     } else {
       await writeJson(join(runDirectory, 'manifest.json'), manifest);
-      await writeFile(join(runDirectory, 'standards.md'), standards);
-      await writeFile(join(runDirectory, 'review-standards.md'), `${standards}\n\n${check}`);
+      await writeFile(join(runDirectory, 'system.md'), system);
+      await writeFile(join(runDirectory, 'NAMES.md'), names);
     }
-    const independence =
-      v.labeler !== v.reviewer
-        ? '标注与核查来自不同客户端、不同请求上下文；模型身份按客户端报告，未额外认证网关后端。'
-        : '标注与核查使用隔离请求上下文；同家族模型核查不构成模型层面的独立性。';
     const stem = out.endsWith('.json') ? out.slice(0, -5) : out;
+    const base = basename(out).replace(/\.goals\.json$/, '');
     await mkdir(dirname(out), { recursive: true });
     let publishedBatch = '';
     let publishedStatus = '';
@@ -332,6 +298,8 @@ export async function runGoalAnalysis(
         } = last;
         const inputHash = last.input.inputHash ?? '';
         await writeJson(out, result.snapshot);
+        await writeJson(stem + '.display.json', last.display);
+        await writeJson(stem + '.labels.json', result.state.labels);
         await writeJson(stem + '.check.json', {
           accepted: result.accepted,
           finished: view.checkpoint.finished,
@@ -339,28 +307,20 @@ export async function runGoalAnalysis(
             ...b.record,
             accepted: b.result.accepted,
             rounds: b.result.rounds.length,
-            issues: b.result.rounds.at(-1)!.issues,
+            issues: b.result.issues,
+            warnings: b.result.warnings,
           })),
-          semanticReview: result.semanticReview,
-          provenance: {
-            runDirectory,
-            inputHash,
-            labeler: v.label_model,
-            reviewer: v.review_model,
-            independence,
-          },
-          rounds: result.rounds.map((r) => ({ ...r, snapshot: undefined })),
+          provenance: { runDirectory, inputHash, labeler: labelModel ?? null },
+          rounds: result.rounds,
           calls,
         });
         await writeFile(
           stem + '.md',
-          goalReport(result.snapshot, actions, result, {
+          goalReport(result.snapshot, actions, result, last.display, {
             runDirectory,
             inputHash,
-            labeler: v.label_model!,
-            reviewer: v.review_model!,
-            independence,
-            engine: v.engine === 'anyagent' ? 'anyagent' : 'cli',
+            labeler: labelModel ?? '系统默认（实际模型见调用记录）',
+            engine: engine === 'anyagent' ? 'anyagent' : 'cli',
           }) +
             incrementalReport(
               ranges,
@@ -370,11 +330,12 @@ export async function runGoalAnalysis(
             ),
         );
         const lines = actions.map((a) => JSON.stringify(a)).join('\n') + '\n';
-        await writeFile(
-          join(dirname(out), basename(out).replace(/\.goals\.json$/, '') + '.actions.jsonl'),
-          lines,
+        await writeText(join(dirname(out), base + '.actions.jsonl'), lines);
+        await writeText(join(runDirectory, 'actions.jsonl'), lines);
+        await writeText(
+          join(dirname(out), base + '.events.jsonl'),
+          last.input.events.map((e) => JSON.stringify(e)).join('\n') + '\n',
         );
-        await writeFile(join(runDirectory, 'actions.jsonl'), lines);
         publishedBatch = last.record.directory + ':' + view.checkpoint.finished;
       }
       if (JSON.stringify(status) !== publishedStatus) {
@@ -382,7 +343,6 @@ export async function runGoalAnalysis(
         await writeJson(stem + '.state.json', {
           ...status,
           progress: last?.result.state.progress ?? {},
-          pending: last?.result.state.pending ?? {},
         });
         output.stdout(JSON.stringify(status) + '\n');
         publishedStatus = JSON.stringify(status);
@@ -393,8 +353,6 @@ export async function runGoalAnalysis(
       input: inputPath,
       format,
       context,
-      rounds,
-      materials,
       onUpdate: publish,
       models(directory, actions, events) {
         callDirectory = directory;
@@ -406,18 +364,25 @@ export async function runGoalAnalysis(
         );
         return {
           labeler: {
-            provider: provider(v.labeler as AgentClient, 'labeler'),
-            model: v.label_model!,
-            standards,
+            provider: provider(labeler as AgentClient, 'labeler'),
+            model: labelModel,
+            system,
             maxOutputTokens: 64_000,
             actionSources: sources,
+            fixRounds: rounds - 1,
+            attempts: 4,
           },
-          reviewer: {
-            provider: provider(v.reviewer as AgentClient, 'reviewer'),
-            model: v.review_model!,
-            standards: `${standards}\n\n${check}`,
-            maxOutputTokens: 12_000,
-          },
+          ...(naming
+            ? {
+                namer: {
+                  provider: provider(labeler as AgentClient, 'namer'),
+                  model: labelModel,
+                  spec: names,
+                  maxOutputTokens: 16_000,
+                  attempts: 4,
+                },
+              }
+            : {}),
           async close() {
             await Promise.all(agentProviders.splice(0).map((p) => p.close()));
           },
@@ -425,9 +390,9 @@ export async function runGoalAnalysis(
       },
     });
     do {
-      await run.update(v.finish ?? false);
-      if (v.watch) await delay(pollMs, undefined, { signal });
-    } while (v.watch);
+      await run.update(flags.finish ?? false);
+      if (flags.watch) await delay(pollMs, undefined, { signal });
+    } while (flags.watch);
     return run.view.batches.at(-1)?.result.accepted === false ? 1 : 0;
   } catch (error) {
     if (signal.aborted) return 130;

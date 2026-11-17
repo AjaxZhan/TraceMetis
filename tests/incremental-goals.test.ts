@@ -3,11 +3,17 @@ import { test } from 'node:test';
 import {
   analyzeGoalBatch,
   goalBatches,
+  labelingSystem,
+  nameBatch,
+  emptyDisplay,
   type Action,
-  type GoalModelOptions,
+  type LabelerOptions,
+  type ModelProvider,
+  type ModelRequest,
   type TraceEvent,
   type SessionStageContext,
 } from '@tracemetis/core';
+
 const context: SessionStageContext = {
   sessionId: 's',
   runId: 'new',
@@ -16,14 +22,18 @@ const context: SessionStageContext = {
   signal: new AbortController().signal,
   budget: { maxModelCalls: 10, maxInputTokens: 10000, maxOutputTokens: 10000, maxRepairRounds: 2 },
 };
-const actions: Action[] = ['Inspect', 'Save report', 'Announce report'].map((description, i) => ({
+const actions: Action[] = [
+  { kind: 'user', description: '帮我写一份报告' },
+  { kind: 'tool', description: 'Bash: Inspect sources' },
+  { kind: 'tool', description: 'Write: Save report' },
+  { kind: 'assistant', description: 'Report announced.' },
+].map((a, i) => ({
   id: 's/' + i,
   sessionId: 's',
   agentId: 'main',
   turnId: 't',
   eventIds: ['s/' + i],
-  kind: 'tool',
-  description,
+  ...(a as { kind: Action['kind']; description: string }),
 }));
 const source = { uri: 'mock:trace', locator: '1' };
 const events: TraceEvent[] = actions.map((a) => ({
@@ -32,46 +42,74 @@ const events: TraceEvent[] = actions.map((a) => ({
   sessionId: 's',
   agentId: 'main',
   turnId: 't',
-  kind: 'tool-call',
+  kind:
+    a.kind === 'user' ? 'user-message' : a.kind === 'assistant' ? 'assistant-message' : 'tool-call',
   source,
 }));
-events.splice(1, 0, {
-  ...events[0]!,
+events.splice(2, 0, {
+  ...events[1]!,
   id: 'intent',
   kind: 'reasoning',
   text: 'I will save this report.',
 });
-function model(replies: unknown[], prompts: string[] = []): GoalModelOptions {
-  return {
-    model: 'fixture',
-    standards: 'fixture',
-    maxOutputTokens: 100,
-    actionSources: Object.fromEntries(actions.map((a) => [a.id, source])),
-    provider: {
-      async generate(request) {
-        prompts.push(request.messages.at(-1)!.content);
-        assert.ok(replies.length, 'unexpected call');
-        return {
-          model: 'fixture',
-          content: JSON.stringify(replies.shift()),
-          inputTokens: 1,
-          outputTokens: 1,
-        };
-      },
-    },
+
+const system = labelingSystem({
+  'GOAL_DEFINITION.md': '# 定义',
+  'REQUIREMENTS.md': '# 要求',
+  'INCREMENTAL.md': '# 增量\n\n## 输出\n\n写 labels.json。',
+  'OPS.md': '# 操作\n\n## 输出\n\n只输出 ops。',
+});
+const ops = (...lines: object[]) =>
+  '```ops\n' + lines.map((l) => JSON.stringify(l)).join('\n') + '\n```';
+const name = JSON.stringify({ name: '写报告' });
+const first = ops(
+  {
+    op: 'add',
+    id: 'g2',
+    parent: 'g1',
+    name: '整理并保存报告',
+    summary: '',
+    progress: '在看资料',
+    evidence: [{ action: 2 }],
+  },
+  { op: 'label', action: 2, goal: 'g2', why: '检查资料', pending: '等保存结果' },
+  { op: 'label', action: 3, goal: 'g2', why: '保存报告' },
+);
+
+function fake(replies: (string | Error)[], options: { conversations?: boolean } = {}) {
+  const requests: ModelRequest[] = [];
+  let opened = 0;
+  const generate: ModelProvider['generate'] = async (request) => {
+    requests.push(request);
+    const next = replies.shift();
+    assert.ok(next !== undefined, 'unexpected call');
+    if (next instanceof Error) throw next;
+    return { model: 'fixture', content: next, inputTokens: 1, outputTokens: 1 };
   };
+  const provider: ModelProvider = options.conversations
+    ? {
+        generate,
+        async openConversation() {
+          opened++;
+          return { generate, close: async () => {} };
+        },
+      }
+    : { generate };
+  return { provider, requests, opened: () => opened };
 }
-const initial = {
-  goals: [{ id: 'g1', title: '报告', evidence: [{ action: 'a1' }] }],
-  assignments: [
-    { action: 'a1', target: 'g1', why: '检查资料', pending: '等候保存结果' },
-    { action: 'a2', target: 'g1', why: '写报告' },
-  ],
-  progress: { g1: '已保存报告' },
-};
+const labeler = (provider: ModelProvider, extra: Partial<LabelerOptions> = {}): LabelerOptions => ({
+  provider,
+  model: 'fixture',
+  system,
+  maxOutputTokens: 100,
+  actionSources: Object.fromEntries(actions.map((a) => [a.id, source])),
+  retryDelayMs: 0,
+  ...extra,
+});
+
 test('natural batches cut before announcements and plans, force a max and permit a short tail', () => {
   const examples = Array.from({ length: 31 }, (_, i) => ({
-    ...actions[0]!,
+    ...actions[1]!,
     description: i === 8 ? 'Plan: confirm' : 'run',
   }));
   examples[23] = { ...examples[23]!, kind: 'assistant' };
@@ -87,198 +125,243 @@ test('natural batches cut before announcements and plans, force a max and permit
   assert.deepEqual(goalBatches([]), []);
   assert.throws(() => goalBatches(examples, 0, 2));
 });
-test('one wire repair identifies all unknown delta fields and the expected batch format', async () => {
-  const prompts: string[] = [];
-  const result = await analyzeGoalBatch(actions.slice(0, 2), events.slice(0, 3), context, {
-    from: 1,
-    last: false,
-    labeler: model([{ schemaVersion: '0.1', goalUpdates: [] }, initial], prompts),
-    reviewer: model([{ issues: [] }]),
-  });
-  assert.equal(result.accepted, true);
-  assert.equal(prompts.length, 2);
-  assert.match(prompts[1]!, /schemaVersion, goalUpdates/);
-  assert.match(prompts[1]!, /Allowed top-level fields: goals, constraints, remove, assignments/);
-  assert.match(prompts[1]!, /a1 through a2/);
-});
-test('prefix only, independent review and repaired changes preserve the original handoff', async () => {
-  const prompts: string[] = [],
-    checks: string[] = [];
-  const previous = await analyzeGoalBatch(actions.slice(0, 2), events.slice(0, 3), context, {
-    from: 1,
-    last: false,
-    labeler: model([initial], prompts),
-    reviewer: model([{ issues: [] }], checks),
-  });
-  assert.equal(previous.accepted, true);
-  assert.match(prompts[0]!, /I will save this report/);
-  assert.doesNotMatch(prompts[0]!, /Announce report/);
-  assert.match(checks[0]!, /I will save this report/);
-  const patch = {
-    goals: [
-      {
-        id: 'g1',
-        status: 'achieved',
-        outcome: { text: '报告已发', basis: 'observed', evidence: [{ action: 'a3' }] },
-      },
-    ],
-    progress: { g1: '报告已发' },
-    assignments: [
-      { action: 'a1', target: 'g1', why: '检查报告资料' },
-      { action: 'a3', target: 'g1', why: '宣布交付' },
-    ],
-  };
-  const corrected = {
-    ...patch,
-    changes: [{ targets: ['g1', 'a1'], trigger: 'a3', why: '交付证实工作目的' }],
-  };
-  const batch = await analyzeGoalBatch(
-    actions,
-    events,
-    { ...context, revision: 2 },
-    {
-      from: 3,
-      last: true,
-      previous,
-      labeler: model([patch, corrected, corrected]),
-      reviewer: model([
-        { issues: [{ code: 'goal.semantic', severity: 'error', message: '核对归属' }] },
-        { issues: [] },
-      ]),
-    },
-  );
-  assert.equal(batch.accepted, true);
-  assert.deepEqual(
-    batch.rounds.map((r) => r.semanticReview),
-    ['not-run', 'performed', 'performed'],
-  );
-  assert.match(batch.rounds[0]!.issues[0]!.message, /Missing change/);
-  assert.deepEqual(batch.diff.resolved, ['a1']);
-  assert.equal(batch.snapshot.assignments.length, 3);
-  assert.equal(batch.snapshot.goals[0]!.id, 's/g1');
-  assert.equal(batch.snapshot.goals[0]!.outcome!.evidence[0]!.eventId, 's/2');
-  assert.ok(previous.state.pending.a1);
-  assert.equal(previous.snapshot.goals[0]!.status, 'active');
-  assert.equal(batch.diff.assignments[0]!.previousRationale, '检查资料');
-});
-test('future citations, unresolved final pending and changed prefix identity cannot pass', async () => {
-  const opts = { from: 1, last: true, labeler: model([initial]), reviewer: model([]) };
-  const end = await analyzeGoalBatch(
-    actions.slice(0, 2),
-    events.slice(0, 3),
-    { ...context, budget: { ...context.budget, maxRepairRounds: 0 } },
-    opts,
-  );
-  assert.equal(end.accepted, false);
-  assert.ok(end.rounds[0]!.issues.some((v) => v.message.includes('pending')));
-  const invalid = { ...initial, goals: [{ ...initial.goals[0], evidence: [{ action: 'a3' }] }] };
-  await assert.rejects(
-    analyzeGoalBatch(actions.slice(0, 2), events.slice(0, 3), context, {
-      ...opts,
-      labeler: model([invalid, invalid]),
-    }),
-    /Unknown compact evidence/,
-  );
-  await assert.rejects(
-    analyzeGoalBatch(
-      actions.slice().reverse(),
-      events,
-      { ...context, revision: 2 },
-      { ...opts, from: 3, previous: end },
-    ),
-    /prefix/,
-  );
-});
-
-test('repair resumes a rejected final delta and verifies its checkpoint before calling the model', async () => {
-  const endpointContext = { ...context, budget: { ...context.budget, maxRepairRounds: 0 } };
-  const inputs = actions.slice(0, 2);
-  const patch = {
-    ...initial,
-    goals: [
-      {
-        ...initial.goals[0],
-        status: 'achieved',
-        outcome: { text: '报告已保存', basis: 'observed', evidence: [{ action: 'a2' }] },
-      },
-    ],
-    assignments: initial.assignments.map((a) => ({
-      action: a.action,
-      why: a.why,
-      target: a.target,
-    })),
-  };
-  const issue = { code: 'goal.semantic', severity: 'error', message: '补充结果依据' };
-  const rejected = await analyzeGoalBatch(inputs, events.slice(0, 3), endpointContext, {
-    last: true,
-    from: 1,
-    labeler: model([patch]),
-    reviewer: model([{ issues: [issue] }]),
-  });
-  assert.equal(rejected.accepted, false);
-  const prompts: string[] = [];
-  const options = {
-    last: true,
-    from: 1,
-    repair: { content: JSON.stringify(patch), result: rejected },
-    labeler: model([patch], prompts),
-    reviewer: model([{ issues: [] }]),
-  };
-  const result = await analyzeGoalBatch(inputs, events.slice(0, 3), context, options);
-  assert.deepEqual(JSON.parse(prompts[0]!).feedback.issues, [issue]);
-  assert.equal(result.accepted, true);
-  await assert.rejects(
-    analyzeGoalBatch(inputs, events.slice(0, 3), context, {
-      ...options,
-      repair: {
-        result: rejected,
-        content: JSON.stringify({ ...patch, progress: { g1: '修改后的进度' } }),
-      },
-    }),
-    /does not match/,
-  );
-});
 
 test('live batching retains short tails and the still-extensible final action', () => {
-  const input = Array.from({ length: 15 }, () => actions[0]!);
+  const input = Array.from({ length: 15 }, () => actions[1]!);
   assert.deepEqual(goalBatches(input.slice(0, 7), 8, 14, false), []);
   assert.deepEqual(goalBatches(input.slice(0, 14), 8, 14, false), []);
   assert.deepEqual(goalBatches(input, 8, 14, false), [{ from: 1, to: 14 }]);
 });
 
-test('incremental labeling and review share a model-call budget and require valid usage', async () => {
-  const opts = {
+test('the first user message creates the root and one ops call labels the batch', async () => {
+  const model = fake([name, first]);
+  const views: string[] = [];
+  const result = await analyzeGoalBatch(actions.slice(0, 3), events.slice(0, 4), context, {
+    k: 1,
     from: 1,
     last: false,
-    labeler: model([initial]),
-    reviewer: model([{ issues: [] }]),
-  };
+    labeler: labeler(model.provider),
+    onView: async (v) => void views.push(v),
+  });
+  assert.equal(result.accepted, true, result.issues.join('\n'));
+  assert.equal(model.requests.length, 2);
+  assert.match(model.requests[0]!.messages[0]!.content, /根目标起一个工作名/);
+  assert.equal(model.requests[1]!.messages[0]!.content, system);
+  const prompt = model.requests[1]!.messages.at(-1)!.content;
+  assert.match(prompt, /第 1 批动作（动作 1–3）/);
+  assert.match(prompt, /意图：I will save this report\./);
+  assert.match(prompt, /已建立根目标 \*\*g1\*\*/);
+  assert.equal(views[0], result.view);
+  assert.deepEqual(
+    result.snapshot.goals.map((g) => [g.id, g.parentId, g.title]),
+    [
+      ['s/g1', null, '写报告'],
+      ['s/g2', 's/g1', '整理并保存报告'],
+    ],
+  );
+  assert.equal(result.snapshot.goals[0]!.status, 'active');
+  assert.deepEqual(
+    result.userTurns.map((t) => [t.action, t.decision, t.root]),
+    [[1, 'new_root', 'g1']],
+  );
+  assert.deepEqual(result.diff.added, ['g1', 'g2']);
+  assert.deepEqual(result.diff.pending, [2]);
+  assert.equal(result.state.progress.g2!.progress, '在看资料');
+});
+
+test('hard issues go back to the same conversation, and the next batch inherits the state', async () => {
+  const model = fake([
+    name,
+    ops(
+      {
+        op: 'add',
+        id: 'g2',
+        parent: 'g1',
+        name: '整理并保存报告',
+        summary: '',
+        progress: '在看资料',
+        evidence: [{ action: 2 }],
+      },
+      { op: 'label', action: 2, goal: 'g2', why: '检查资料' },
+    ),
+    ops({ op: 'label', action: 3, goal: 'g2', why: '保存报告' }),
+  ]);
+  const previous = await analyzeGoalBatch(actions.slice(0, 3), events.slice(0, 4), context, {
+    k: 1,
+    from: 1,
+    last: false,
+    labeler: labeler(model.provider),
+  });
+  assert.equal(previous.accepted, true);
+  assert.equal(previous.rounds.length, 2);
+  assert.ok(previous.rounds[0]!.issues.some((i) => /没有标注/.test(i)));
+  const fix = model.requests[2]!.messages;
+  assert.deepEqual(
+    fix.map((m) => m.role),
+    ['system', 'user', 'assistant', 'user'],
+  );
+  assert.match(fix.at(-1)!.content, /只写改这些问题要的操作/);
+
+  const next = fake([
+    ops(
+      { op: 'label', action: 4, goal: 'g2', why: '宣布交付' },
+      { op: 'set', id: 'g2', summary: '报告已保存并宣布', progress: '完成' },
+      { op: 'set', id: 'g1', summary: '写好了报告', progress: '完成' },
+    ),
+  ]);
+  const batch = await analyzeGoalBatch(
+    actions,
+    events,
+    { ...context, revision: 2 },
+    {
+      k: 2,
+      from: 4,
+      last: true,
+      previous: { state: previous.state },
+      labeler: labeler(next.provider),
+    },
+  );
+  assert.equal(batch.accepted, true, batch.issues.join('\n'));
+  const prompt = next.requests[0]!.messages.at(-1)!.content;
+  assert.match(prompt, /## 当前的目标树[\s\S]*\*\*g2\*\* 整理并保存报告/);
+  assert.match(prompt, /这一批之前的 3 个动作/);
+  assert.match(prompt, /这是最后一批/);
+  assert.equal(
+    batch.snapshot.goals.find((g) => g.id === 's/g2')!.outcome!.text,
+    '报告已保存并宣布',
+  );
+  assert.notEqual(batch.snapshot.goals[0]!.status, 'active');
   await assert.rejects(
     analyzeGoalBatch(
-      actions.slice(0, 2),
-      events.slice(0, 3),
+      actions.slice().reverse(),
+      events,
+      { ...context, revision: 2 },
       {
-        ...context,
-        budget: { ...context.budget, maxModelCalls: 1 },
+        k: 2,
+        from: 2,
+        last: true,
+        previous: { state: batch.state },
+        labeler: labeler(next.provider),
       },
-      opts,
+    ),
+    /prefix/,
+  );
+});
+
+test('a batch commits with the issues left after its fix rounds', async () => {
+  const bad = ops({ op: 'label', action: 2, goal: 'g9', why: '不存在的目标' });
+  const model = fake([name, bad, bad]);
+  const result = await analyzeGoalBatch(actions.slice(0, 3), events.slice(0, 4), context, {
+    k: 1,
+    from: 1,
+    last: false,
+    labeler: labeler(model.provider, { fixRounds: 1 }),
+  });
+  assert.equal(result.accepted, false);
+  assert.equal(result.rounds.length, 2);
+  assert.ok(result.issues.length);
+  assert.equal(result.state.labels.goals[0]!.id, 'g1');
+});
+
+test('a failed or empty answer is retried in a fresh conversation', async () => {
+  const model = fake([name, new Error('backend failed'), '  ', first], { conversations: true });
+  const result = await analyzeGoalBatch(actions.slice(0, 3), events.slice(0, 4), context, {
+    k: 1,
+    from: 1,
+    last: false,
+    labeler: labeler(model.provider),
+  });
+  assert.equal(result.accepted, true);
+  assert.equal(model.opened(), 4);
+  const failing = fake([name, new Error('a'), new Error('b')], { conversations: true });
+  await assert.rejects(
+    analyzeGoalBatch(actions.slice(0, 3), events.slice(0, 4), context, {
+      k: 1,
+      from: 1,
+      last: false,
+      labeler: labeler(failing.provider, { attempts: 2 }),
+    }),
+    /b/,
+  );
+});
+
+test('the model-call budget and reported usage are enforced', async () => {
+  await assert.rejects(
+    analyzeGoalBatch(
+      actions.slice(0, 3),
+      events.slice(0, 4),
+      { ...context, budget: { ...context.budget, maxModelCalls: 1 } },
+      { k: 1, from: 1, last: false, labeler: labeler(fake([name, first]).provider) },
     ),
     /budget/,
   );
-  for (const usage of [{}, { inputTokens: 1, outputTokens: 101 }]) {
-    await assert.rejects(
-      analyzeGoalBatch(actions.slice(0, 2), events.slice(0, 3), context, {
-        ...opts,
-        labeler: {
-          ...model([]),
-          provider: {
-            async generate() {
-              return { model: 'fixture', content: JSON.stringify(initial), ...usage };
-            },
-          },
-        },
-      }),
-      /usage|token|limit/i,
-    );
-  }
+  const silent: ModelProvider = {
+    async generate() {
+      return { model: 'fixture', content: name };
+    },
+  };
+  await assert.rejects(
+    analyzeGoalBatch(actions.slice(0, 3), events.slice(0, 4), context, {
+      k: 1,
+      from: 1,
+      last: false,
+      labeler: labeler(silent, { attempts: 1 }),
+    }),
+    /usage/,
+  );
+});
+
+test('naming writes checked box text for new nodes and gets one fix round', async () => {
+  const batch = await analyzeGoalBatch(actions.slice(0, 3), events.slice(0, 4), context, {
+    k: 1,
+    from: 1,
+    last: false,
+    labeler: labeler(fake([name, first]).provider),
+  });
+  const model = fake([
+    '```json\n' +
+      JSON.stringify({
+        names: { g1: '写一份完整的报告文档', g2: '保存报告' },
+        results: { g1: '', g2: '报告已保存。' },
+      }) +
+      '\n```',
+    '```json\n' +
+      JSON.stringify({
+        names: { g1: '写报告', g2: '保存报告' },
+        results: { g1: '', g2: '报告已保存' },
+      }) +
+      '\n```',
+  ]);
+  const named = await nameBatch(
+    undefined,
+    batch.state.labels,
+    emptyDisplay(),
+    {
+      provider: model.provider,
+      spec: '# NAMES',
+      maxOutputTokens: 100,
+      retryDelayMs: 0,
+    },
+    context,
+  );
+  assert.equal(named.fixRound, true);
+  assert.deepEqual(named.issues, []);
+  assert.match(model.requests[1]!.messages.at(-1)!.content, /g1 的名字超过 8 个字[\s\S]*不加句号/);
+  assert.deepEqual(named.display, {
+    goals: { g1: { short: '写报告', result: '' }, g2: { short: '保存报告', result: '报告已保存' } },
+    constraints: {},
+  });
+  assert.deepEqual(named.todo.names, { g1: '新建', g2: '新建' });
+  const again = await nameBatch(
+    batch.state.labels,
+    batch.state.labels,
+    named.display,
+    {
+      provider: fake([]).provider,
+      spec: '# NAMES',
+      maxOutputTokens: 100,
+    },
+    context,
+  );
+  assert.deepEqual(again.display, named.display);
 });

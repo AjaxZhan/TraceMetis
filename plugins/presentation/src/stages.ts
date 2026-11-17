@@ -22,7 +22,7 @@ import {
 } from './validation.js';
 
 export interface Config {
-  model: string;
+  model?: string | undefined;
   directory: string;
   concurrency: number;
   maxOutputTokens: number;
@@ -30,7 +30,7 @@ export interface Config {
 }
 export function parseConfig(value: unknown): Config {
   const o = record(value),
-    model = string(o.model),
+    model = o.model === undefined ? undefined : string(o.model),
     directory = string(o.directory);
   const concurrency = o.concurrency ?? 3,
     maxOutputTokens = o.maxOutputTokens ?? 8000,

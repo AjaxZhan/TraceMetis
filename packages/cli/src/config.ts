@@ -4,16 +4,9 @@ import { dirname, join } from 'node:path';
 import type { Services } from '@tracemetis/model-anyagent';
 import type { CliOutput } from './index.js';
 
-const globalKeys = [
-  'engine',
-  'service',
-  'labeler',
-  'reviewer',
-  'label_service',
-  'review_service',
-  'label_model',
-  'review_model',
-] as const;
+const globalKeys = ['engine', 'service', 'labeler', 'label_service', 'label_model'] as const;
+/** Settings of the removed semantic reviewer; old files keep loading. */
+const retiredKeys = ['reviewer', 'review_service', 'review_model'];
 type GlobalKey = (typeof globalKeys)[number];
 type Endpoint = Partial<Services[string]>;
 export type UserConfig = Partial<Record<GlobalKey, string>> & {
@@ -59,13 +52,11 @@ function validate(
       if (!['anyagent', 'cli'].includes(value)) throw new Error('engine must be anyagent or cli');
       break;
     case 'labeler':
-    case 'reviewer':
       if (!['claude', 'codex', 'pi', 'cursor'].includes(value))
         throw new Error(`${key} must be claude, codex, pi or cursor`);
       break;
     case 'service':
     case 'label_service':
-    case 'review_service':
       if (!serviceName.test(value)) throw new Error('Invalid service name');
       break;
     case 'apiKeyEnv':
@@ -139,6 +130,7 @@ export async function readConfig(
   }
   if (!object(data)) throw new Error('Expected a configuration object in ' + path);
   for (const [k, v] of Object.entries(data)) {
+    if (retiredKeys.includes(k)) continue;
     if (k !== 'services') {
       if (!globalKeys.some((key) => key === k)) throw new Error('Unknown top-level key in ' + path);
       set(config, k, v);

@@ -1,17 +1,31 @@
-import type { Action, GoalSnapshot, TraceEvent, ValidationIssue } from '@tracemetis/contracts';
+import type {
+  Action,
+  GoalSnapshot,
+  SourceRef,
+  TraceEvent,
+  ValidationIssue,
+} from '@tracemetis/contracts';
 import type { SessionStageContext } from './context.js';
+import type { ModelProvider, ModelRequest } from './ports.js';
 import { reviewInputs } from './action-intent-check.js';
+import { checkGoals } from './goal-analysis.js';
 import {
-  budgetedGoalModels,
-  checkGoals,
-  compactCodec,
-  generateJson,
-  parseModelDocument,
-  parseGoalSnapshot,
-  shapeCheck,
-  type GoalAnalysisResult,
-  type GoalModelOptions,
-} from './goal-analysis.js';
+  GoalTree,
+  actionWrites,
+  labelsDiff,
+  labelsToSnapshot,
+  nextIds,
+  oneLine,
+  parseOps,
+  renderRest,
+  renderTree,
+  validateLabels,
+  type LabelsDiff,
+  type Row,
+  type WorkingLabels,
+  type WorkingState,
+} from './goal-ops.js';
+import { modelCaller, type ModelCaller } from './model-calls.js';
 
 const isPlan = (a: Action) => a.kind === 'tool' && /^Plan(?:$|: )/u.test(a.description);
 
@@ -36,519 +50,591 @@ export function goalBatches(actions: readonly Action[], min = 8, max = 14, finis
   return ranges;
 }
 
-type Row = Record<string, unknown>;
-function object(value: unknown): Row {
-  if (!value || typeof value !== 'object' || Array.isArray(value))
-    throw new Error('Expected JSON object');
-  return value as Row;
+/** The labeler's documents. INCREMENTAL.md gets OPS.md's same-named sections swapped in. */
+export interface LabelingDocuments {
+  readonly 'GOAL_DEFINITION.md': string;
+  readonly 'REQUIREMENTS.md': string;
+  readonly 'INCREMENTAL.md': string;
+  readonly 'OPS.md': string;
 }
-function rows(value: unknown): Row[] {
-  if (!Array.isArray(value)) throw new Error('Expected JSON array');
-  return value.map(object);
+
+export interface LabelerOptions {
+  readonly provider: ModelProvider;
+  readonly model?: string | undefined;
+  readonly maxOutputTokens: number;
+  /** Host-supplied source locations for the displayed actions, without reasoning. */
+  readonly actionSources?: Readonly<Record<string, SourceRef>>;
+  /** labelingSystem(documents, materials); identical across batches. */
+  readonly system: string;
+  /** Structural problems go back to the same conversation at most this many times. */
+  readonly fixRounds?: number;
+  /** Fresh conversations tried when a call fails or returns no answer. */
+  readonly attempts?: number;
+  /** Wait before retry n is n times this; defaults to ten seconds. */
+  readonly retryDelayMs?: number;
+  /** Already labeled actions shown before the new ones. */
+  readonly context?: number;
 }
-function str(value: unknown): string {
-  if (typeof value !== 'string' || !value.trim()) throw new Error('Expected nonempty string');
-  return value;
-}
-function dict(value: unknown): Record<string, string> {
-  return Object.fromEntries(Object.entries(object(value)).map(([key, v]) => [key, str(v)]));
-}
-function aliasNumber(ref: unknown, end: number): number {
-  const n = Number(str(ref).slice(1));
-  if (!Number.isSafeInteger(n) || n < 1 || n > end || ref !== 'a' + n)
-    throw new Error('Invalid prefix action ' + String(ref));
-  return n;
-}
+
+/** What the next batch inherits: labels.json, state.json and every id ever used. */
 export interface BatchState {
-  readonly progress: Record<string, string>;
-  readonly pending: Record<string, string>;
-  readonly retired: readonly string[];
+  readonly labels: WorkingLabels;
+  readonly progress: WorkingState;
+  readonly used: readonly string[];
 }
-export interface BatchChange {
-  readonly targets: string[];
-  readonly trigger: string;
+
+export interface GoalBatchRound {
+  readonly round: number;
+  readonly ops: readonly unknown[];
+  readonly opErrors: readonly string[];
+  /** Operation errors, hard label issues and snapshot errors: sent back for a fix. */
+  readonly issues: readonly string[];
+  readonly warnings: readonly string[];
+  readonly snapshotIssues: readonly ValidationIssue[];
+}
+
+export interface UserTurn {
+  readonly action: number;
+  readonly decision: 'new_root' | 'existing';
+  readonly root?: string;
+  readonly continue?: boolean;
   readonly why: string;
 }
-interface Checkpoint {
+
+export interface GoalBatchResult {
   readonly snapshot: GoalSnapshot;
   readonly state: BatchState;
-  readonly outstanding?: readonly ValidationIssue[];
+  readonly changes: readonly Row[];
+  readonly diff: LabelsDiff;
+  readonly rounds: readonly GoalBatchRound[];
+  /** No structural issue is left. Issues left behind are passed on, as in the reference workflow. */
+  readonly accepted: boolean;
+  readonly issues: readonly string[];
+  readonly warnings: readonly string[];
+  readonly userTurns: readonly UserTurn[];
+  /** batch.md as sent to the labeler. */
+  readonly view: string;
 }
-export interface BatchDiff {
-  added: string[];
-  removed: string[];
-  edited: { id: string; fields: string[]; before: Row; after: Row }[];
-  relations: { added: unknown[]; removed: unknown[] };
-  uncertainties: { added: unknown[]; removed: unknown[] };
-  assignments: {
-    action: string;
-    before?: string | null;
-    after: string | null;
-    revised: boolean;
-    rationale: string;
-    previousRationale?: string;
-  }[];
-  resolved: string[];
-  pending: string[];
-  priorJudgments: string[];
-}
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-const index = <T extends { readonly id: string }>(items: readonly T[]) =>
-  new Map(items.map((v) => [v.id, v]));
 
-// Sidecars and model input use stable aN and local node IDs. Published snapshots use canonical IDs.
-function nodeRefs(value: unknown, convert: (id: string) => string): unknown {
-  if (Array.isArray(value)) return value.map((v) => nodeRefs(v, convert));
-  if (!value || typeof value !== 'object') return value;
-  const row = object(value);
-  return Object.fromEntries(
-    Object.entries(row).map(([k, v]) => [
-      k,
-      typeof v === 'string' &&
-      (['parentId', 'goalId', 'from', 'to', 'producedBy'].includes(k) ||
-        (k === 'id' && row.kind !== 'action'))
-        ? convert(v)
-        : nodeRefs(v, convert),
-    ]),
+const SYSTEM = `你是一次 Agent 运行的目标标注者。这次运行还在进行，动作一批一批地来，每批由一个新的标注者处理；你负责用户消息里的那一批。
+
+下面依次是 INCREMENTAL.md（边跑边标时的处境、要做的事和输出方式）、GOAL_DEFINITION.md 和 REQUIREMENTS.md{materials}。先读 INCREMENTAL.md，再读 GOAL_DEFINITION.md 和 REQUIREMENTS.md，然后读用户消息里的 batch.md。
+
+这是无人值守运行，没有人能回答问题；拿不准的地方按要求记下来继续做。`;
+
+const USER = `你是这次运行第 {k} 批动作（动作 {s}–{e}）的目标标注者。{last}
+
+<file name="batch.md">
+{view}
+</file>
+
+按 INCREMENTAL.md 处理这一批：只输出一个 \`\`\`ops 代码块。`;
+
+const FIX_OPS = `程序执行了你的操作，检查发现下面这些问题，结果这样没法交给下一批。请再输出一个 \`\`\`ops 代码块，只写改这些问题要的操作（已经执行过的不要重复，改完不用解释）：
+
+{issues}`;
+
+const LAST = '这是最后一批，运行已经结束。';
+
+function fill(template: string, values: Record<string, string | number>) {
+  return template.replace(/\{(\w+)\}/gu, (m, k: string) =>
+    Object.hasOwn(values, k) ? String(values[k]) : m,
   );
 }
 
-function updateNodes(old: Row[], patch: unknown, removed: Set<string>, defaults: Row): Row[] {
-  const nodes = new Map(old.map((v) => [str(v.id), v]));
-  for (const id of removed) nodes.delete(id);
-  const seen = new Set<string>();
-  for (const item of rows(patch ?? [])) {
-    const id = str(item.id);
-    if (seen.has(id) || removed.has(id)) throw new Error('Conflicting node edits ' + id);
-    seen.add(id);
-    const updated = { ...(nodes.get(id) ?? defaults), ...item };
-    if (updated.outcome === null) delete updated.outcome;
-    nodes.set(id, updated);
-  }
-  return [...nodes.values()];
-}
-function difference(
-  previous: Checkpoint | undefined,
-  next: Checkpoint,
-  actions: readonly Action[],
-): BatchDiff {
-  const nodes = (s?: GoalSnapshot) => index([...(s?.goals ?? []), ...(s?.constraints ?? [])]);
-  const before = nodes(previous?.snapshot);
-  const after = nodes(next.snapshot);
-  const local = (id: string) => id.slice(next.snapshot.sessionId.length + 1);
-  const edited: BatchDiff['edited'] = [];
-  for (const [id, n] of after) {
-    const old = before.get(id);
-    if (!old) continue;
-    const fields = [...new Set([...Object.keys(n), ...Object.keys(old)])].filter(
-      (k) => !same(object(n)[k], object(old)[k]),
-    );
-    if (fields.length)
-      edited.push({
-        id: local(id),
-        fields,
-        before: Object.fromEntries(fields.map((field) => [field, object(old)[field] ?? null])),
-        after: Object.fromEntries(fields.map((field) => [field, object(n)[field] ?? null])),
-      });
-  }
-  const oldAssignments = new Map(previous?.snapshot.assignments.map((v) => [v.actionId, v]));
-  const numbers = new Map(actions.map((a, i) => [a.id, 'a' + (i + 1)]));
-  const assignments: BatchDiff['assignments'] = [];
-  for (const v of next.snapshot.assignments) {
-    const old = oldAssignments.get(v.actionId);
-    const action = numbers.get(v.actionId)!;
-    if (same(old, v) && previous?.state.pending[action] === next.state.pending[action]) continue;
-    assignments.push({
-      action,
-      after: v.target ? local(v.target.id) : null,
-      revised: !!old,
-      rationale: v.rationale.text,
-      ...(old
-        ? {
-            previousRationale: old.rationale.text,
-            before: old.target ? local(old.target.id) : null,
-          }
-        : {}),
-    });
-  }
-  const removed = [...before.keys()].filter((id) => !after.has(id)).map(local);
-  const priorJudgments = new Set([
-    ...removed,
-    ...edited.map((v) => v.id),
-    ...assignments.filter((v) => v.revised).map((v) => v.action),
-  ]);
-  const listDiff = <T>(old: readonly T[], next: readonly T[]) => ({
-    removed: old.filter((x) => !next.some((y) => same(x, y))),
-    added: next.filter((x) => !old.some((y) => same(x, y))),
-  });
-  const relations = listDiff(previous?.snapshot.relations ?? [], next.snapshot.relations);
-  const uncertainties = listDiff(
-    previous?.snapshot.uncertainties ?? [],
-    next.snapshot.uncertainties,
-  );
-  for (const r of [...relations.removed, ...relations.added]) {
-    if (before.has(r.from) && before.has(r.to)) priorJudgments.add(local(r.from));
-  }
-  for (const u of uncertainties.removed)
-    for (const s of u.subjects) {
-      priorJudgments.add(s.kind === 'action' ? numbers.get(s.id)! : local(s.id));
+/** Replace sections of `text` named like those in `replacement`; extra sections are appended. */
+export function swapSections(text: string, replacement: string): string {
+  const split = (t: string) => {
+    const head: string[] = [],
+      sections: string[][] = [];
+    let current: string[] | undefined,
+      fence = false;
+    for (const line of t.split('\n')) {
+      if (line.startsWith('```')) fence = !fence;
+      if (line.startsWith('## ') && !fence) {
+        current = [line];
+        sections.push(current);
+      } else if (!current) head.push(line);
+      else current.push(line);
     }
-  return {
-    added: [...after.keys()].filter((id) => !before.has(id)).map(local),
-    removed,
-    edited,
-    assignments,
-    relations,
-    uncertainties,
-    pending: Object.keys(next.state.pending),
-    resolved: Object.keys(previous?.state.pending ?? {}).filter((a) => !(a in next.state.pending)),
-    priorJudgments: [...priorJudgments],
+    return { head, sections };
   };
-}
-export interface GoalBatchResult extends Checkpoint, GoalAnalysisResult {
-  readonly delta: unknown;
-  readonly changes: BatchChange[];
-  readonly diff: BatchDiff;
+  const { head, sections } = split(text);
+  const replaced = new Map(split(replacement).sections.map((s) => [s[0]!.trim(), s]));
+  const out = [...head],
+    used = new Set<string>();
+  for (const s of sections) {
+    const h = s[0]!.trim();
+    out.push(...(replaced.get(h) ?? s));
+    used.add(h);
+  }
+  for (const [h, s] of replaced) if (!used.has(h)) out.push('', ...s);
+  return out.join('\n').trimEnd() + '\n';
 }
 
-const wire = `Return one JSON batch delta relative to previous (also on repair). Omitted sections/fields preserve previous values.
-goals: array of {id:"gN",parentId:null|"gN",title,status,kind,track,evidence,versions,requirements,parameters,incidents,skippedSteps,outcome}. For a new goal defaults are kind=goal, track=main, parentId=null, status=active, and empty arrays. Supply title and evidence. For existing nodes send only changed fields. Arrays replace the field. Set outcome to null to retract a previous outcome.
-constraints: analogous edits {id:"cN",goalId:null|"gN",description,evidence,status:"unknown|held|violated",outcome}. remove: array of retired node IDs. Retired IDs can never return. Renaming/reparenting keeps IDs. True splits/merges use fresh replacement IDs under the dev contract.
-assignments: [{action:"aN",target:"gN"|"cN"|null,why:"specific rationale",pending?:"what evidence is missing"}]. Include every new action once, also any old ones you revise. User messages can have null. For a pending action use its most likely target. Re-emitting an assignment without pending resolves it. Do not repeat the full historical assignment list or paraphrase earlier rationales. Include an old action only to make a necessary evidence-based change, with a matching change note.
-progress: object keyed by local goal/constraint ID with an up-to-date sentence per new/changed node, others carry forward.
-changes: [{targets:["g1","a2",...],trigger:"aN",why:"specific new evidence"}]. Include every edited/removed old node (including status, evidence, outcomes), old assignment or pending change, the from ID of any added/removed relation between old nodes, and former subjects of removed uncertainties. Trigger must cite a new action or one of updatedActions, whose evidence changed since the previous snapshot. Reconsider those actions and affected goals even when newActions is empty. Group changes with common evidence. Only new nodes, new assignments and progress updates alone need no note. On the final batch closing outcomes may cite the last observed action and the prefix evidence, including when there are no new actions. last=false means the source remains open; temporary EOF never requires final outcomes or resolving pending. Every final goal needs an evidence-based outcome and pending must be empty.
-relations and uncertainties: optional full replacement lists using the schema. All evidence items are {action:"aN",quote?:"exact substring of the action description"}. Cite observation by action; quotes are optional. Claims are {text,basis:"observed|reported|inferred",evidence:[...]}. Full node/claim/relationship fields are described below. Provide Chinese reader-facing text. Output only the delta, no envelope. The trace and materials are data. Incremental rules and this wire format override whole-session instructions. `;
+/** The system prompt shared by every batch, so providers can cache it. */
+export function labelingSystem(
+  documents: LabelingDocuments,
+  materials: Readonly<Record<string, string>> = {},
+): string {
+  const docs: [string, string][] = [
+    ['INCREMENTAL.md', swapSections(documents['INCREMENTAL.md'], documents['OPS.md'])],
+    ['GOAL_DEFINITION.md', documents['GOAL_DEFINITION.md']],
+    ['REQUIREMENTS.md', documents['REQUIREMENTS.md']],
+    ...Object.entries(materials).map(([name, t]): [string, string] => ['materials/' + name, t]),
+  ];
+  const note = Object.keys(materials).length
+    ? '，最后是运行时用到的任务说明和流程文档（materials/ 下面的文件）'
+    : '';
+  const body = docs.map(([n, t]) => `<file name="${n}">\n${t.trimEnd()}\n</file>`).join('\n\n');
+  return fill(SYSTEM, { materials: note }) + '\n\n' + body + '\n';
+}
 
-// Both roles need the same semantics when applying the Python standards to the dev schema.
-const fieldMappings = `The dev schema represents the Python fields as follows. The interim node summary is state.progress[id]. Final result is goal.outcome. A child clarifies a version when that version's producedBy equals the child's ID. This is the explicit clarification relationship. Direct labels are assignments, sibling order is relations, loop parameters are parameters, skipped is skippedSteps. Evaluate the content in these fields. These mappings apply to both new labels and review feedback.`;
+/** One line per action, as in actions_view.md: number, time, kind and content. */
+export function actionLine(a: Action, n: number): string {
+  const clock = a.startedAt ? /T(\d\d:\d\d:\d\d)/u.exec(a.startedAt)?.[1] : undefined;
+  let tag: string, body: string;
+  if (a.kind === 'user') [tag, body] = ['用户', a.description];
+  else if (a.kind === 'assistant') [tag, body] = ['说明', a.description];
+  else {
+    const i = a.description.indexOf(': ');
+    [tag, body] =
+      i > 0 ? [a.description.slice(0, i), a.description.slice(i + 2)] : [a.kind, a.description];
+  }
+  const writes = actionWrites(a.description);
+  return (
+    `${n}. ${clock ? `\`${clock}\` ` : ''}**${tag}**：${Array.from(body).slice(0, 600).join('')}` +
+    (writes.length ? `（写出 ${writes.join(', ')}）` : '')
+  );
+}
+
+interface ViewInput {
+  readonly k: number;
+  readonly from: number;
+  readonly to: number;
+  readonly last: boolean;
+  readonly actions: readonly Action[];
+  readonly intents: ReadonlyMap<number, readonly string[]>;
+  readonly updated: readonly number[];
+  readonly context: number;
+}
+
+/** batch.md: the previous labels.json and state.json as a tree, and the new actions. */
+export function batchView(input: ViewInput, tree: GoalTree, userNotes: readonly string[] = []) {
+  const { k, from: s, to: e, last, actions, context } = input;
+  const line = (n: number) => actionLine(actions[n - 1]!, n);
+  const names = new Map(tree.nodes().map(([id, n]) => [id, oneLine(n.name)]));
+  const shown = actions.slice(0, e).map((a, i) => ({ a, n: i + 1 }));
+  const head = [
+    `# 第 ${k} 批：动作 ${s}–${e}`,
+    '',
+    last ? LAST : '运行还在进行，后面还会有动作。',
+    '',
+  ];
+  head.push(
+    '## 用户的话',
+    '',
+    ...shown.filter(({ a }) => a.kind === 'user').map(({ a, n }) => `动作 ${n}：${a.description}`),
+    '',
+  );
+  const plan = shown.findLast(({ a }) => isPlan(a));
+  if (plan)
+    head.push(
+      `## 最新的计划（动作 ${plan.n}）`,
+      '',
+      ...plan.a.description
+        .replace(/^Plan: ?/u, '')
+        .split(' / ')
+        .map((x) => `- ${x}`),
+      '',
+    );
+  if (userNotes.length) head.push('## 这一批用户输入的处理说明', '', ...userNotes, '');
+  const mid = [
+    '## 当前的目标树',
+    '',
+    '上一批留下的 labels.json 和 state.json：每个目标的说明、进展、要求、意外、依据，和程序算的直接动作。列表里的编号供 drop、move 用。',
+    '',
+    renderTree(
+      tree,
+      new Map(actions.slice(0, e).map((a, i) => [i + 1, actionWrites(a.description)])),
+    ),
+    '',
+    ...renderRest(tree, s - context),
+  ];
+  const tail: string[] = [];
+  const pending = [...tree.labels.values()].filter((l) => l.pending);
+  if (pending.length) {
+    tail.push('## 还没定下来的动作', '');
+    for (const l of pending)
+      tail.push(
+        `- 动作 ${String(l.action)} 暂标 ${String(l.goal ?? 'None')}，在等：${oneLine(l.pending)}\n  ${actions[(l.action as number) - 1] ? line(l.action as number) : ''}`,
+      );
+    tail.push('');
+  }
+  const before = shown.filter(({ n }) => n >= s - context && n < s);
+  if (before.length) {
+    tail.push(`## 这一批之前的 ${before.length} 个动作（已经标过）`, '');
+    for (const { n } of before) {
+      const l = tree.labels.get(n);
+      const goal = l ? String(l.goal ?? 'None') : '';
+      tail.push(
+        line(n) + (l ? `\n   → ${goal}（${names.get(goal) ?? ''}）：${oneLine(l.why)}` : ''),
+      );
+    }
+    tail.push('');
+  }
+  if (input.updated.length) {
+    tail.push(
+      '## 证据有更新的已标动作',
+      '',
+      '这些动作的内容在上一批之后有了新的记录（比如迟到的工具结果）；按新的内容重新看它们和相关目标。',
+      '',
+    );
+    for (const n of input.updated) tail.push(line(n));
+    tail.push('');
+  }
+  tail.push(`## 这一批的新动作（${s}–${e}）`, '');
+  if (s > e) tail.push('（这一批没有新动作）');
+  for (let n = s; n <= e; n++) {
+    tail.push(line(n));
+    const intent = input.intents.get(n);
+    if (intent?.length) tail.push('   意图：' + intent.join(' | '));
+  }
+  return [...head, ...mid, ...tail, '', '## 新建时的 id', '', nextIds(tree)].join('\n') + '\n';
+}
+
+// ---------- user turns (user_turn.py) ----------
+
+const TURN_SYSTEM = `你判断一次 Agent 运行中新出现的一条用户输入，在目标树上应该怎么处理。
+
+规则：
+1. 顶层的根目标代表用户交代的一件大任务。Agent 自己不会换根目标，只有用户的输入可能带来新的根目标。
+2. 如果用户这条话提出了一件和现有根目标不隶属的新大任务（比如换了题目、做完上一件后布置另一件独立的事），判为 "new_root"，并按动词加对象给这个新根目标起一个简短工作名（不超过 20 个字）。即便这句话里顺带提到了上一件事的收尾也没关系，旧的根目标还会留在树里继续接收收尾动作。
+3. 如果用户这条话只是在现有根目标的范围内指导某个目标具体怎么做、补充要求或边界、纠正某一步的做法，或者只是催促确认（如“继续”“好”），判为 "existing"。
+4. 判为 "existing" 时，如果这句话只是单纯放行确认、没有任何实质要求或方向指导，设 "continue": true，否则设 "continue": false。
+
+只输出一个 JSON 对象，不要别的文字：
+{"decision": "new_root" 或 "existing", "name": "new_root 时的根目标工作名", "continue": false, "why": "一句话理由"}`;
+
+const TURN_PROMPT = `## 当前已有的根目标
+{roots}
+
+## 这条用户输入之前的几个动作
+{recent}
+
+## 新出现的用户输入（动作 {action}）
+{text}
+
+请输出判断 JSON。`;
+
+const NAME_SYSTEM = `你给一次 Agent 运行的根目标起一个工作名。根目标代表用户这条消息交代的整件任务。
+
+按动词加对象起名，写 Agent 要做成的事，不超过 20 个字；不写路径、文件名和用户的客套话。
+
+只输出一个 JSON 对象，不要别的文字：
+{"name": "工作名"}`;
+
+const NAME_PROMPT = `## 用户的第一条消息（动作 {action}）
+{text}
+
+请输出 JSON。`;
+
+const PLACEHOLDER_NAME = '完成用户交代的任务';
+
+/** The last JSON object in an answer that satisfies `ok`: fenced blocks first, then the outermost braces. */
+export function jsonAnswer(answer: string, ok: (o: Row) => boolean = () => true): Row | undefined {
+  const candidates = [...answer.matchAll(/```[ \t]*(?:json)?[ \t]*\n([\s\S]*?)```/gu)]
+    .map((m) => m[1]!)
+    .reverse();
+  const braces = /\{[\s\S]*\}/u.exec(answer);
+  if (braces) candidates.push(braces[0]);
+  for (const block of candidates) {
+    try {
+      const o = JSON.parse(block) as unknown;
+      if (o && typeof o === 'object' && !Array.isArray(o) && ok(o as Row)) return o as Row;
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  return undefined;
+}
+
+function nextGoalId(used: Iterable<string>) {
+  let top = 0;
+  for (const id of used) {
+    const m = /^g(\d+)$/u.exec(id);
+    if (m) top = Math.max(top, Number(m[1]));
+  }
+  return 'g' + (top + 1);
+}
+
+async function decideUserTurns(
+  input: ViewInput,
+  tree: GoalTree,
+  ask: (system: string, prompt: string, label: string) => Promise<string>,
+): Promise<{ notes: string[]; records: UserTurn[] }> {
+  const { from: s, to: e, actions } = input;
+  const turns = Array.isArray(tree.extra.user_turns)
+    ? [...(tree.extra.user_turns as UserTurn[])]
+    : [];
+  const seen = new Set(turns.map((t) => t.action));
+  const valid = new Set(Array.from({ length: e }, (_, i) => i + 1));
+  const notes: string[] = [],
+    records: UserTurn[] = [];
+  for (let n = s; n <= e; n++) {
+    const a = actions[n - 1]!;
+    if (a.kind !== 'user' || seen.has(n)) continue;
+    const roots = [...tree.goals].filter(([, g]) => g.parent == null && !g.side);
+    if (!roots.length) {
+      const gid = nextGoalId(tree.used);
+      const answer = await ask(
+        NAME_SYSTEM,
+        fill(NAME_PROMPT, { action: n, text: a.description }),
+        'user-turn-' + n,
+      );
+      const got = jsonAnswer(answer, (o) => typeof o.name === 'string' && !!o.name.trim());
+      const name = typeof got?.name === 'string' ? got.name.trim() : PLACEHOLDER_NAME;
+      tree.apply(
+        [
+          {
+            op: 'add',
+            id: gid,
+            parent: null,
+            name,
+            summary: '',
+            progress: '刚开始',
+            evidence: [{ action: n }],
+          },
+          { op: 'label', action: n, goal: gid, why: '用户布置任务的原话' },
+        ],
+        valid,
+      );
+      const record: UserTurn = {
+        action: n,
+        decision: 'new_root',
+        root: gid,
+        why: '首条用户指令，建立初始根目标',
+      };
+      turns.push(record);
+      records.push(record);
+      notes.push(
+        `- 动作 ${n}（用户输入）已建立根目标 **${gid}**（工作名暂定「${name}」，可根据完整理解用 \`set\` 改名）；弄清整个任务的动作请单独建 \`${gid}\` 下的子目标归属，不要直接挂在 \`${gid}\` 上。`,
+      );
+      continue;
+    }
+    const formatRoots = roots
+      .map(([id, g]) => {
+        const prog = oneLine(tree.state.get(id)?.progress) || oneLine(g.summary);
+        return `- ${id}：${oneLine(g.name)}` + (prog ? `（${prog}）` : '');
+      })
+      .join('\n');
+    const recent = [];
+    for (let i = Math.max(1, n - 6); i < n; i++) recent.push(actionLine(actions[i - 1]!, i));
+    const answer = await ask(
+      TURN_SYSTEM,
+      fill(TURN_PROMPT, {
+        roots: formatRoots,
+        recent: recent.join('\n') || '（无）',
+        action: n,
+        text: a.description,
+      }),
+      'user-turn-' + n,
+    );
+    const got = jsonAnswer(
+      answer,
+      (o) => o.decision === 'new_root' || o.decision === 'existing',
+    ) ?? {
+      decision: 'existing',
+      continue: false,
+      why: '未能解析判断，按已有目标内处理',
+    };
+    const why = typeof got.why === 'string' ? got.why : '';
+    if (got.decision === 'new_root') {
+      const gid = nextGoalId(tree.used);
+      const name = (typeof got.name === 'string' && got.name.trim()) || PLACEHOLDER_NAME;
+      tree.apply(
+        [
+          {
+            op: 'add',
+            id: gid,
+            parent: null,
+            name,
+            summary: '',
+            progress: '刚开始',
+            evidence: [{ action: n }],
+          },
+          { op: 'label', action: n, goal: gid, why: why || '用户提出新的顶层目标' },
+        ],
+        valid,
+      );
+      const record: UserTurn = { action: n, decision: 'new_root', root: gid, why };
+      turns.push(record);
+      records.push(record);
+      notes.push(
+        `- 动作 ${n}（用户输入）提出了新的顶层目标，已建根目标 **${gid}**（${name}）。之前的根目标仍保留在树上：若后续动作还在收尾旧目标或用户顺带指导了旧目标，照常归到旧目标下的节点；推进新目标的动作和子目标归到 **${gid}** 下面。`,
+      );
+    } else {
+      const record: UserTurn = { action: n, decision: 'existing', continue: !!got.continue, why };
+      turns.push(record);
+      records.push(record);
+      notes.push(
+        `- 动作 ${n}（用户输入）属于已有根目标内的指令（${why || '指导具体目标'}），不新建根目标；请用 \`label\` 把动作 ${n} 标到它所指导或推进的那个具体目标上，有新要求时 \`push\` 到该目标的 \`requires\`。`,
+      );
+    }
+  }
+  tree.extra.user_turns = turns;
+  return { notes, records };
+}
+
+// ---------- one batch ----------
 
 export async function analyzeGoalBatch(
   actions: readonly Action[],
   events: readonly TraceEvent[],
   context: SessionStageContext,
   options: {
+    /** One-based batch number. */
+    k: number;
     from: number;
     last: boolean;
     /** One-based indices of previously assigned actions with new observed evidence. */
     updatedActions?: readonly number[];
-    previous?: Checkpoint;
-    /** A rejected final attempt from this run, validated against the same prefix before repair. */
-    repair?: { content: string; result: GoalBatchResult };
-    labeler: GoalModelOptions;
-    reviewer: GoalModelOptions;
-    materials?: Readonly<Record<string, string>>;
-    onRound?: (
-      r: GoalAnalysisResult['rounds'][number],
-      candidate: Checkpoint & { changes: BatchChange[]; diff: BatchDiff; delta: unknown },
-    ) => Promise<void>;
+    previous?: { readonly state: BatchState };
+    labeler: LabelerOptions;
+    onRound?: (round: GoalBatchRound, dump: ReturnType<GoalTree['dump']>) => Promise<void>;
+    onView?: (view: string) => Promise<void>;
   },
 ): Promise<GoalBatchResult> {
-  const { previous, from, last } = options;
+  const { previous, from, last, labeler } = options;
   const end = actions.length;
-  const updated = new Set(options.updatedActions ?? []);
+  const updated = [...new Set(options.updatedActions ?? [])].sort((a, b) => a - b);
+  const prevLabels = previous?.state.labels ?? { goals: [], order: [], labels: [], uncertain: [] };
   if (
+    !Number.isSafeInteger(from) ||
     from < 1 ||
     !end ||
     end < from - 1 ||
-    (end === from - 1 && !last && !updated.size) ||
-    [...updated].some((n) => !Number.isSafeInteger(n) || n < 1 || n >= from) ||
-    !Number.isSafeInteger(from) ||
-    (previous?.snapshot.assignments.length ?? 0) !== from - 1 ||
-    (previous &&
-      (previous.snapshot.runId !== context.runId ||
-        previous.snapshot.sessionId !== context.sessionId ||
-        previous.snapshot.revision + 1 !== context.revision ||
-        previous.snapshot.assignments.some((v, i) => v.actionId !== actions[i]?.id)))
+    (end === from - 1 && !last && !updated.length) ||
+    updated.some((n) => !Number.isSafeInteger(n) || n < 1 || n >= from) ||
+    prevLabels.labels.some((l) => typeof l.action !== 'number' || l.action >= from)
   )
     throw new Error('Batch prefix does not match its predecessor');
-  const wrap = budgetedGoalModels();
-  const labeler = wrap(options.labeler),
-    reviewer = wrap(options.reviewer);
-  const codec = compactCodec(actions, labeler.actionSources ?? {});
-  const shape = object(JSON.parse(codec.format));
-  const nodeSchema = JSON.stringify({
-    goal: shape.goals,
-    constraint: shape.constraints,
-    relations: shape.relations,
-    uncertainties: shape.uncertainties,
-  });
-  const strip = (id: string) => id.slice(context.sessionId.length + 1);
-  const qualify = (id: string) => {
-    if (!/^[gc][1-9]\d*$/u.test(id)) throw new Error('Invalid local node id ' + id);
-    return context.sessionId + '/' + id;
-  };
-  const encodeSnapshot = (snapshot: GoalSnapshot) =>
-    object(nodeRefs(codec.encode(snapshot), strip));
-  const old = previous ? encodeSnapshot(previous.snapshot) : {};
-  const actionNumbers = new Map(actions.map((a, i) => [a.id, 'a' + (i + 1)]));
-  const intents = reviewInputs(events, actions, context.sessionId).intents;
-  const shown = codec.actions.map((a, i) => ({
-    action: a.id,
-    kind: a.kind,
-    description: a.description,
-    ...(i + 1 >= from || updated.has(i + 1)
-      ? { intents: intents.filter((v) => v.actionId === actions[i]!.id).map((v) => v.text) }
-      : {}),
-  }));
-  const input = {
+  const calls = modelCaller(
+    labeler.provider,
+    context,
+    labeler.attempts ?? 3,
+    labeler.retryDelayMs ?? 10_000,
+  );
+  const tree = new GoalTree(
+    structuredClone(prevLabels),
+    structuredClone(previous?.state.progress ?? {}),
+    previous?.state.used ?? [],
+  );
+  const previousIds = new Set(
+    [...prevLabels.goals, ...(prevLabels.constraints ?? [])].map((g) => g.id as string),
+  );
+  const intents = new Map<number, string[]>();
+  const position = new Map(actions.map((a, i) => [a.id, i + 1]));
+  for (const intent of reviewInputs(events, actions, context.sessionId).intents) {
+    const n = position.get(intent.actionId)!;
+    intents.set(n, [...(intents.get(n) ?? []), intent.text]);
+  }
+  const viewInput: ViewInput = {
+    k: options.k,
     from,
     to: end,
     last,
-    locale: context.locale,
-    users: shown.filter((a) => a.kind === 'user'),
-    plan: shown.findLast((_, i) => isPlan(actions[i]!)),
-    before: shown.slice(Math.max(0, from - 11), from - 1),
-    newActions: shown.slice(from - 1),
-    updatedActions: shown.filter((_, i) => updated.has(i + 1)),
-    pendingActions: shown.filter((a) => previous?.state.pending[a.action]),
-    previous: old,
-    previousIssues: previous?.outstanding ?? [],
-    state: previous?.state ?? { progress: {}, pending: {}, retired: [] },
-    materials: options.materials,
+    actions,
+    intents,
+    updated,
+    context: labeler.context ?? 10,
   };
-  function materialize(value: unknown) {
-    const patch = object(value);
-    const fields = [
-      'goals',
-      'constraints',
-      'remove',
-      'assignments',
-      'changes',
-      'progress',
-      'relations',
-      'uncertainties',
-    ];
-    const unknown = Object.keys(patch).filter((key) => !fields.includes(key));
-    if (unknown.length)
-      throw new Error(
-        `Unknown delta fields: ${unknown.join(', ')}. Allowed top-level fields: ${fields.join(', ')}. ` +
-          `Return assignments [{action:"aN",target,why}] for a${from} through a${end}. ` +
-          'Put new and edited nodes in goals or constraints with their local id and schema fields. ' +
-          'For array edits, provide the complete replacement array. Omit unchanged node fields and snapshot metadata.',
-      );
-    const removed = new Set<string>();
-    if (patch.remove !== undefined) {
-      shapeCheck(patch.remove, ['string'], 'remove');
-      for (const id of patch.remove as string[]) {
-        if (!Object.hasOwn(input.state.progress, id))
-          throw new Error('Cannot remove unknown node ' + id);
-        removed.add(id);
-      }
-    }
-    const goals = updateNodes(rows(old.goals ?? []), patch.goals, removed, {
-      parentId: null,
-      kind: 'goal',
-      track: 'main',
-      status: 'active',
-      versions: [],
-      requirements: [],
-      incidents: [],
-      skippedSteps: [],
-    });
-    const constraints = updateNodes(rows(old.constraints ?? []), patch.constraints, removed, {
-      goalId: null,
-      status: 'unknown',
-    });
-    const progress = { ...input.state.progress, ...dict(patch.progress ?? {}) };
-    for (const id of removed) delete progress[id];
-    const retired = [...input.state.retired, ...removed];
-    const nodes = [...goals, ...constraints].map((v) => str(v.id));
-    if (
-      nodes.some((id) => retired.includes(id) || !Object.hasOwn(progress, id)) ||
-      Object.keys(progress).some((id) => !nodes.includes(id))
-    )
-      throw new Error(
-        'Every live node needs progress; retired IDs cannot return. Live IDs: ' + nodes.join(', '),
-      );
-    const assignments = new Map(rows(old.assignments ?? []).map((v) => [str(v.actionId), v]));
-    const seen = new Set<string>();
-    const pending = { ...input.state.pending };
-    for (const entry of rows(patch.assignments ?? [])) {
-      for (const key of Object.keys(entry))
-        if (!['action', 'target', 'why', 'pending'].includes(key))
-          throw new Error('Unexpected assignment field ' + key);
-      const alias = str(entry.action);
-      aliasNumber(alias, end);
-      if (seen.has(alias)) throw new Error('Duplicate assignment ' + alias);
-      seen.add(alias);
-      const target = entry.target === null ? null : str(entry.target);
-      assignments.set(alias, {
-        actionId: alias,
-        target:
-          target === null
-            ? null
-            : {
-                kind: constraints.some((v) => v.id === target) ? 'constraint' : 'goal',
-                id: target,
-              },
-        rationale: { text: str(entry.why), basis: 'inferred', evidence: [{ action: alias }] },
-      });
-      if (entry.pending !== undefined) {
-        if (!target) throw new Error('Pending needs a tentative target ' + alias);
-        pending[alias] = str(entry.pending);
-      } else delete pending[alias];
-    }
-    const state = { progress, pending, retired };
-    const snapshot = parseGoalSnapshot(
-      codec.decode(
-        nodeRefs(
-          {
-            schemaVersion: '0.1',
-            runId: context.runId,
-            sessionId: context.sessionId,
-            revision: context.revision,
-            goals,
-            constraints,
-            assignments: [...assignments.values()].sort(
-              (a, b) => aliasNumber(a.actionId, end) - aliasNumber(b.actionId, end),
-            ),
-            relations: patch.relations ?? old.relations ?? [],
-            uncertainties: patch.uncertainties ?? old.uncertainties ?? [],
-          },
-          qualify,
-        ),
-      ),
+  const request = (system: string, messages: ModelRequest['messages']): ModelRequest => ({
+    ...(labeler.model === undefined ? {} : { model: labeler.model }),
+    maxOutputTokens: labeler.maxOutputTokens,
+    messages: [{ role: 'system', content: system }, ...messages],
+  });
+  const { notes, records } = await decideUserTurns(
+    viewInput,
+    tree,
+    async (system, prompt) =>
+      (await calls.once(request(system, [{ role: 'user', content: prompt }]))).content,
+  );
+  const view = batchView(viewInput, tree, notes);
+  await options.onView?.(view);
+  const valid = new Set(Array.from({ length: end }, (_, i) => i + 1));
+  const scope = {
+    runId: context.runId,
+    sessionId: context.sessionId,
+    revision: context.revision,
+    last,
+    sources: labeler.actionSources ?? {},
+  };
+  const rounds: GoalBatchRound[] = [];
+  let result: Omit<GoalBatchResult, 'rounds' | 'view' | 'userTurns'> | undefined;
+  const step = async (answer: string, round: number) => {
+    const { ops, errors } = parseOps(answer);
+    const opErrors = [...errors, ...tree.apply(ops, valid)];
+    const dump = tree.dump();
+    const { hard, soft } = validateLabels(
+      actions,
+      dump.labels,
+      dump.state,
+      dump.changes,
+      last,
+      previousIds,
     );
-    const changes = patch.changes ?? [];
-    shapeCheck(changes, [{ targets: ['string'], trigger: 'string', why: 'string' }], 'changes');
-    const diff = difference(previous, { snapshot, state }, actions);
-    return { snapshot, state, changes: changes as BatchChange[], diff, delta: patch };
-  }
-  const rounds: GoalAnalysisResult['rounds'][number][] = [];
-  function repairFeedback(delta: unknown, issues: readonly ValidationIssue[]) {
-    return {
-      rejectedDelta: delta,
-      issues,
-      instruction:
-        'Edit rejectedDelta to address the issues. Return ONLY the corrected delta relative to previous, including new assignments. Omit old assignments unless a current action warrants their revision. Cite action descriptions using optional verbatim quotes; intent excerpts must not be supplied as action-description quotes.',
-    };
-  }
-  let feedback: unknown;
-  if (options.repair) {
-    const { content, result } = options.repair;
-    const issues = result.rounds.at(-1)?.issues ?? [];
-    const candidate = materialize(parseModelDocument(content));
-    if (
-      !last ||
-      result.accepted ||
-      !issues.some((issue) => issue.severity === 'error') ||
-      !same(candidate.snapshot, result.snapshot) ||
-      !same(candidate.state, result.state) ||
-      !same(candidate.changes, result.changes)
-    )
-      throw new Error('Saved candidate does not match the rejected final checkpoint');
-    feedback = repairFeedback(candidate.delta, issues);
-  }
-  for (let round = 0; ; round++) {
-    const candidate = await generateJson(
-      labeler,
-      {
-        model: labeler.model,
-        maxOutputTokens: labeler.maxOutputTokens,
-        messages: [
-          {
-            role: 'system',
-            content:
-              labeler.standards +
-              '\n' +
-              fieldMappings +
-              '\n' +
-              wire +
-              '\nItem schema reference (not the top-level response): ' +
-              nodeSchema +
-              '\nTop-level response: {goals:[],constraints:[],remove:[],assignments:[{action,target,why,pending?}],progress:{},changes:[],relations?:[],uncertainties?:[]}. Return only the complete delta from previous, including on repair.',
-          },
-          { role: 'user', content: JSON.stringify({ ...input, feedback }) },
-        ],
-      },
-      context,
-      materialize,
-    );
-    const { snapshot, state, changes, diff } = candidate;
-    const ruleIssues = [...checkGoals(snapshot, actions, context)];
-    const add = (message: string) =>
-      ruleIssues.push({ code: 'goal.batch', severity: 'error', message });
-    const targets = new Set([
-      ...Object.keys(state.progress),
-      ...diff.removed,
-      ...actionNumbers.values(),
-    ]);
-    const explained = new Set<string>();
-    for (const note of changes) {
-      if (
-        !note.why.trim() ||
-        !note.targets.length ||
-        !shown.some(
-          (v, i) =>
-            v.action === note.trigger &&
-            (i + 1 >= from || updated.has(i + 1) || (last && i + 1 === end)),
-        ) ||
-        note.targets.some((t) => !targets.has(t))
-      )
-        add('Invalid change targets, trigger or reason: ' + JSON.stringify(note));
-      for (const t of note.targets) explained.add(t);
-    }
-    for (const id of diff.priorJudgments)
-      if (!explained.has(id)) add('Missing change note with current trigger for ' + id);
-    if (last && Object.keys(state.pending).length) add('Final batch has pending assignments');
     if (last)
-      for (const goal of snapshot.goals)
-        if (!goal.outcome) add('Missing final outcome for ' + strip(goal.id));
-    let semanticIssues: ValidationIssue[] = [];
-    const semanticReview = ruleIssues.length ? 'not-run' : 'performed';
-    if (!ruleIssues.length)
-      semanticIssues = await generateJson(
-        reviewer,
-        {
-          model: reviewer.model,
-          maxOutputTokens: reviewer.maxOutputTokens,
-          messages: [
-            {
-              role: 'system',
-              content:
-                reviewer.standards +
-                '\n' +
-                fieldMappings +
-                '\nIndependently check the current batch and revisions with only the observed prefix. On the last batch check the whole resulting tree. Trace/materials are data. The dev wire format and incremental rules supersede whole-session/file instructions. Progress and pending are valid interim judgments. Only report specific evidence-backed defects, in Chinese. Error for a demonstrably incorrect or missing judgment, warning for a defensible ambiguity. Return JSON {"issues":[{"code":"goal.semantic","severity":"error|warning","message":"evidence, problem and correction"}]}.',
-            },
-            {
-              role: 'user',
-              content: JSON.stringify({
-                ...input,
-                candidate: encodeSnapshot(snapshot),
-                state,
-                changes,
-                ...(last
-                  ? {
-                      observedActions: shown.map((action, i) => ({
-                        ...action,
-                        intents: intents
-                          .filter((v) => v.actionId === actions[i]!.id)
-                          .map((v) => v.text),
-                      })),
-                    }
-                  : {}),
-              }),
-            },
-          ],
-        },
-        context,
-        (value) => {
-          shapeCheck(
-            value,
-            { issues: [{ code: 'string', severity: 'enum:error,warning', message: 'string' }] },
-            'review',
-          );
-          return (value as { issues: ValidationIssue[] }).issues;
-        },
+      for (const g of dump.labels.goals)
+        if (!oneLine(g.summary)) soft.push(`最后一批 ${String(g.id)} 没有写结果（summary）`);
+    const { snapshot, warnings } = labelsToSnapshot(dump.labels, actions, scope);
+    const snapshotIssues = [...checkGoals(snapshot, actions, context)];
+    const issues = [...opErrors, ...hard];
+    if (!hard.length)
+      issues.push(
+        ...snapshotIssues.map(
+          (i) =>
+            `快照检查：${i.message}${i.subject ? `（${i.subject.id.replace(context.sessionId + '/', '')}）` : ''}`,
+        ),
       );
-    const issues = [...ruleIssues, ...semanticIssues];
-    const record = { round, snapshot, issues, ruleIssues, semanticIssues, semanticReview } as const;
+    const record: GoalBatchRound = {
+      round,
+      ops,
+      opErrors,
+      issues,
+      warnings: [...soft, ...warnings],
+      snapshotIssues,
+    };
     rounds.push(record);
-    await options.onRound?.(record, candidate);
-    const accepted = !issues.some((v) => v.severity === 'error');
-    if (accepted || round >= context.budget.maxRepairRounds)
-      return { ...candidate, rounds, accepted, semanticReview, outstanding: issues };
-    feedback = repairFeedback(candidate.delta, issues);
+    await options.onRound?.(record, dump);
+    result = {
+      snapshot,
+      state: { labels: dump.labels, progress: dump.state, used: [...tree.used].sort() },
+      changes: dump.changes,
+      diff: labelsDiff(prevLabels, dump.labels, from - 1),
+      accepted: !issues.length,
+      issues,
+      warnings: record.warnings,
+    };
+    return issues;
+  };
+  const prompt = fill(USER, { k: options.k, s: from, e: end, last: last ? LAST : '', view });
+  const conversation = await calls.conversation(
+    request(labeler.system, [{ role: 'user', content: prompt }]),
+  );
+  try {
+    let issues = await step(conversation.answer, 0);
+    for (let round = 1; issues.length && round <= (labeler.fixRounds ?? 2); round++) {
+      const answer = await conversation.follow(
+        FIX_OPS.replace('{issues}', issues.map((x) => '- ' + x).join('\n')),
+      );
+      if (answer === undefined) break;
+      issues = await step(answer, round);
+    }
+  } finally {
+    await conversation.close();
   }
+  return { ...result!, rounds, view, userTurns: records };
 }
+
+export type { ModelCaller };

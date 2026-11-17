@@ -127,13 +127,9 @@ test('analyze-goals resolves saved endpoint models and role overrides, resumes a
   assert.equal((await config('label_service', 'not-configured')).code, 0);
   assert.match((await analyze()).stderr, /Unknown model service/);
   assert.equal((await analyze('--service', 'test')).code, 0);
-  assert.equal(
-    (await analyze('--service', 'wrong', '--label_service', 'test', '--review_service', 'test'))
-      .code,
-    0,
-  );
+  assert.equal((await analyze('--service', 'wrong', '--label_service', 'test')).code, 0);
   assert.match(
-    (await analyze('--service', 'test', '--review_model', 'different')).stderr,
+    (await analyze('--service', 'test', '--label_model', 'different')).stderr,
     /do not match manifest/,
   );
   assert.equal((await config('service.test.baseURL', 'https://changed.example')).code, 0);

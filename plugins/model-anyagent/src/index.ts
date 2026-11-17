@@ -19,6 +19,7 @@ import type {
   ModelResponse,
   RunContext,
 } from '@tracemetis/core';
+import { claudeAdapter } from './claude.js';
 
 export type AgentClient = 'claude' | 'codex' | 'pi' | 'cursor';
 export type Services = Record<string, LlmServiceConfig>;
@@ -41,30 +42,99 @@ export function validateServices(services: Services): void {
   new AnyAgent({ adapters: [], services });
 }
 
+/** Check every role before starting a pipeline; no session or SDK process is created. */
+export function validateServiceBindings(
+  services: Services,
+  bindings: readonly { client: AgentClient; service?: string }[],
+): void {
+  const runtime = new AnyAgent({
+    services,
+    adapters: [new ClaudeAdapter(), new CodexAdapter(), new PiAdapter(), new CursorAdapter()],
+  });
+  const available = runtime.modelServices();
+  for (const { client, service } of bindings) {
+    if (service && !available.find((s) => s.id === service)?.backends.includes(client))
+      throw new Error(`Model service ${service} is not compatible with ${client}`);
+  }
+}
+
 export interface AgentCall {
   client: AgentClient;
   sessionId: string;
   runId: string;
   nativeSessionId?: string;
-  requestedModel: string;
+  requestedModel?: string | undefined;
   reportedModel?: string;
-  identitySource: 'sdk-reported' | 'thread-model' | 'requested';
+  identitySource: 'sdk-reported' | 'thread-model' | 'requested' | 'backend-default';
   elapsedMs: number;
   status: 'completed' | 'failed' | 'cancelled';
   continued: boolean;
   inputTokens?: number;
   outputTokens?: number;
+  /** Safe classification only; raw transport errors and failed output stay private. */
+  failure?: {
+    code: 'authentication-required' | 'authentication-rejected' | 'api-error' | 'usage' | 'backend';
+    message: string;
+  };
+}
+
+function failureReason(
+  client: AgentClient,
+  error: string | undefined,
+  output: string,
+  maxOutputTokens: number,
+  invalidUsage: boolean,
+): NonNullable<AgentCall['failure']> {
+  // Claude's SDK marks authentication messages as assistant output, then reports only
+  // "Claude returned an API error.". Match known markers without echoing that output.
+  if (client === 'claude' && error === 'Claude returned an API error.') {
+    if (/^\s*Not logged in\b/i.test(output))
+      return {
+        code: 'authentication-required',
+        message:
+          'Claude is not logged in. Check the current user Claude login/settings, or the service explicitly selected in ~/.tracemetis/config.json.',
+      };
+    if (
+      /^\s*(?:Invalid API key|Invalid authentication credentials|Authentication failed)\b/i.test(
+        output,
+      )
+    )
+      return {
+        code: 'authentication-rejected',
+        message:
+          'Claude rejected authentication. Check the selected service API key or current user Claude login.',
+      };
+    return {
+      code: 'api-error',
+      message:
+        'Claude returned an API error. Check the selected service credentials, base URL and model.',
+    };
+  }
+  if (invalidUsage || error === 'Missing or out-of-budget output token usage.')
+    return {
+      code: 'usage',
+      message: `The SDK omitted valid token usage or exceeded the requested output limit (${maxOutputTokens} tokens).`,
+    };
+  return {
+    code: 'backend',
+    message: 'The SDK backend failed; inspect the private session journal for its diagnostic.',
+  };
 }
 
 export interface ProviderOptions {
-  /** Root for durable agent state; defaults to ~/.tracemetis. */
+  /** Root for AnyAgent records and workspaces; native configuration remains with the user. */
   stateDirectory?: string;
   /** Continue a saved labeler with the same backend, model, service and instructions. */
   resumeSessionId?: string;
   client: AgentClient;
-  role: 'labeler' | 'reviewer';
+  role: 'labeler' | 'namer';
   services?: Services;
   service?: string;
+  /**
+   * Repeat the instructions at the top of a session's first prompt. User Claude settings can
+   * replace the SDK system prompt, so this defaults to on for Claude without a selected service.
+   */
+  inlineInstructions?: boolean;
   adapter?: AgentAdapter;
   onStart?: (request: ModelRequest, prompt: string) => Promise<void>;
   onResult?: (call: AgentCall, output: string, request: ModelRequest) => Promise<void>;
@@ -74,7 +144,7 @@ interface Session {
   agent: AgentSession;
 }
 
-/** Owns one batch. A revision continues its labeler. Every review starts an independent thread. */
+/** Owns one conversation per batch; a fix round continues it. `openConversation` starts an isolated one. */
 export class AnyAgentModelProvider implements ModelProvider {
   private labeler?: Session;
   private busy = false;
@@ -84,28 +154,28 @@ export class AnyAgentModelProvider implements ModelProvider {
 
   constructor(private readonly options: ProviderOptions) {
     if (options.resumeSessionId && options.role !== 'labeler')
-      throw new Error(
-        'Only labeler sessions can be resumed; reviews require an independent session',
-      );
+      throw new Error('Only labeler sessions can be resumed');
     this.resumeId = options.resumeSessionId;
   }
 
-  private async open(model: string, instructions: string): Promise<Session> {
-    const { client, role, service, services, adapter } = this.options;
-    const root = resolve(
+  private directory(): string {
+    return resolve(
       this.options.stateDirectory ?? join(homedir(), '.tracemetis'),
       'agents',
-      client,
+      this.options.client,
     );
-    const native = join(root, 'native');
+  }
+
+  private async open(model: string | undefined, instructions: string): Promise<Session> {
+    const { client, role, service, services, adapter } = this.options;
+    const root = this.directory();
     const workspaces = join(root, 'workspaces');
-    await mkdir(native, { recursive: true, mode: 0o700 });
     await mkdir(workspaces, { recursive: true, mode: 0o700 });
     const adapters = {
-      claude: () => new ClaudeAdapter({ env: { CLAUDE_CONFIG_DIR: native } }),
-      codex: () => new CodexAdapter({ env: { ...process.env, CODEX_HOME: native } }),
-      pi: () => new PiAdapter({ agentDir: native }),
-      cursor: () => new CursorAdapter({ stateRoot: native }),
+      claude: () => claudeAdapter(!service),
+      codex: () => new CodexAdapter(),
+      pi: () => new PiAdapter(),
+      cursor: () => new CursorAdapter(),
     };
     const runtime = new AnyAgent({
       adapters: [adapter ?? adapters[client]()],
@@ -130,7 +200,7 @@ export class AnyAgentModelProvider implements ModelProvider {
     try {
       const agent = await runtime.createSession(definition, {
         backend: client,
-        model,
+        ...(model === undefined ? {} : { model }),
         workspace,
         policy: { mode: 'deny' },
         requiredCapabilities: ['textOnly', 'resume', 'cancellation'],
@@ -161,7 +231,7 @@ export class AnyAgentModelProvider implements ModelProvider {
     // A child owns its native session. Different nodes never share a labeler history.
     const options = { ...this.options };
     delete options.resumeSessionId;
-    const child = new AnyAgentModelProvider({ ...options, role: 'labeler' });
+    const child = new AnyAgentModelProvider(options);
     const lifetime = new AbortController();
     const conversation: ModelConversation = {
       generate(request, run) {
@@ -183,14 +253,17 @@ export class AnyAgentModelProvider implements ModelProvider {
     const signal = AbortSignal.any([context.signal, AbortSignal.timeout(1_200_000)]);
     signal.throwIfAborted();
     if (this.busy) throw new Error('Overlapping calls on one batch provider');
-    const { client, role } = this.options;
+    const { client } = this.options;
+    const model =
+      request.model ??
+      (this.options.service ? this.options.services?.[this.options.service]?.model : undefined);
     const system = request.messages
       .filter((m) => m.role === 'system')
       .map((m) => m.content)
       .join('\n\n');
     const messages = request.messages.filter((m) => m.role !== 'system');
     if (
-      !request.model ||
+      (request.model !== undefined && !request.model.trim()) ||
       !system ||
       messages.at(-1)?.role !== 'user' ||
       !Number.isSafeInteger(request.maxOutputTokens) ||
@@ -200,20 +273,23 @@ export class AnyAgentModelProvider implements ModelProvider {
     if (
       this.labeler &&
       (this.labeler.agent.agent.instructions !== system ||
-        this.labeler.agent.snapshot.options.model !== request.model)
+        this.labeler.agent.snapshot.options.model !== model)
     )
       throw new Error('Labeler model or instructions changed within a batch');
     const continued = !!this.labeler || !!this.resumeId;
     // JSON repairs already include the last assistant reply and its correction instruction.
     const lastAssistant = messages.at(-2);
     const previous = this.labeler?.agent.snapshot.messages.at(-1);
+    const inline =
+      this.options.inlineInstructions ?? (client === 'claude' && !this.options.service);
     const prompt =
       continued &&
       lastAssistant?.role === 'assistant' &&
       previous?.role === 'assistant' &&
       previous.text === lastAssistant.content
         ? messages.at(-1)!.content
-        : messages
+        : (inline && !continued ? `<system>\n${system}\n</system>\n\n` : '') +
+          messages
             .map((m) => (messages.length === 1 ? m.content : m.role + ':\n' + m.content))
             .join('\n\n');
     this.busy = true;
@@ -221,7 +297,7 @@ export class AnyAgentModelProvider implements ModelProvider {
     let keep = false;
     try {
       await this.options.onStart?.(request, prompt);
-      current = this.labeler ?? (await this.open(request.model, system));
+      current = this.labeler ?? (await this.open(model, system));
       signal.throwIfAborted();
       const started = Date.now();
       const run = current.agent.start(prompt, { maxOutputTokens: request.maxOutputTokens });
@@ -243,16 +319,29 @@ export class AnyAgentModelProvider implements ModelProvider {
         elapsedMs: Date.now() - started,
         continued,
         status: result.status === 'completed' && !validUsage ? 'failed' : result.status,
-        requestedModel: request.model,
+        requestedModel: model,
         ...(result.reportedModel ? { reportedModel: result.reportedModel } : {}),
         identitySource: result.reportedModel
           ? client === 'codex'
             ? 'thread-model'
             : 'sdk-reported'
-          : 'requested',
+          : model === undefined
+            ? 'backend-default'
+            : 'requested',
         ...(typeof nativeId === 'string' ? { nativeSessionId: nativeId } : {}),
         ...(inputTokens !== undefined ? { inputTokens } : {}),
         ...(outputTokens !== undefined ? { outputTokens } : {}),
+        ...(result.status === 'failed' || (result.status === 'completed' && !validUsage)
+          ? {
+              failure: failureReason(
+                client,
+                result.error,
+                result.output,
+                request.maxOutputTokens,
+                result.status === 'completed' && !validUsage,
+              ),
+            }
+          : {}),
       };
       // Backend diagnostics can include transport secrets. Only normalized metadata is journaled.
       await this.options.onResult?.(
@@ -261,13 +350,22 @@ export class AnyAgentModelProvider implements ModelProvider {
         request,
       );
       signal.throwIfAborted();
-      if (result.status !== 'completed')
-        throw new Error(client + ' SDK run ' + result.status + ' (' + run.id + ')');
-      if (!validUsage) throw new Error(client + ' SDK omitted valid token usage');
-      keep = role === 'labeler';
-      if (keep) this.labeler = current;
+      if (call.status !== 'completed')
+        throw new Error(
+          client +
+            ' SDK run ' +
+            call.status +
+            ' (' +
+            run.id +
+            ')' +
+            (call.failure ? ': ' + call.failure.message : '') +
+            ' Private journal: ' +
+            join(this.directory(), 'sessions', result.sessionId + '.jsonl'),
+        );
+      keep = true;
+      this.labeler = current;
       return {
-        model: result.reportedModel ?? request.model,
+        model: result.reportedModel ?? model,
         content: result.output,
         inputTokens: inputTokens!,
         outputTokens: outputTokens!,

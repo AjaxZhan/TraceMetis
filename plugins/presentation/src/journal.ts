@@ -40,7 +40,7 @@ export interface ConversationJob {
 export async function job<T>(options: {
   directory: string;
   identity: unknown;
-  model: string;
+  model?: string | undefined;
   system: string;
   maxOutputTokens: number;
   /** Explicitly increased cap for fresh attempts after an interruption or failure. */

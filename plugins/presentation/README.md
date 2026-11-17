@@ -31,6 +31,10 @@ work. The CLI binds AnyAgent; embedding hosts may inject another provider with
    reference materials, and returns all short titles, conclusions and version
    labels. Validation checks coverage, lengths, evidence references and that
    result numbers occur in the supplied text. ASCII counts as half a character.
+   When the goal run already wrote box names and results (`display.json`, the
+   `NAMES.md` format), `presentationFromNames` builds this layer from them
+   without a model call: the name becomes the title, and the result becomes the
+   summary claim with the goal's outcome evidence. `analyze` uses this path.
 2. **Reader questions:** one new conversation per node receives the node,
    its parent/descendants, relevant actions, reference materials and bounded
    raw-event excerpts. It identifies the local facts a business reader needs.
@@ -67,7 +71,7 @@ rejected instead of silently reusing stale text.
 The CLI requires a fresh `--run_dir`, or explicit `--resume` with matching inputs,
 client, model and service binding. A `.running` lock prevents concurrent writers;
 remove a stale lock only after verifying its recorded process has stopped.
-Native SDK state stays under `~/.tracemetis/agents/` (or `--state_dir`), separately
+AnyAgent records stay under `~/.tracemetis/agents/` (or `--state_dir`), separately
 from shareable run artifacts. Credentials are not written into the audit manifest.
 When using native authentication instead of a named service, the manifest records
 native mode; changes to external native configuration cannot be detected.
@@ -77,3 +81,7 @@ files are atomically replaced, but the two-file publication is not a transaction
 The final report counts saved responses and failed requests, including repairs
 and older attempts. Token figures cover returned responses; usage missing from
 failed SDK calls is marked incomplete. Gateways may report zero input tokens.
+
+Model selection is optional: absent overrides use the Agent’s user configuration
+and authentication. Native configuration and transcript locations are unchanged
+by `--state_dir`.

@@ -24,94 +24,101 @@ const context: SessionStageContext = {
   },
 };
 type Input = {
+  k: number;
   from: number;
   to: number;
   last: boolean;
-  newActions: { action: string; description: string }[];
-  updatedActions: { action: string; description: string }[];
-  previous: { goals?: { id: string }[] };
-  state: { pending: Record<string, string> };
+  /** Lines of the actions with updated evidence. */
+  updated: string[];
+  prompt: string;
 };
+const section = (prompt: string, heading: RegExp) => {
+  const start = prompt.search(heading);
+  if (start < 0) return [];
+  const rest = prompt.slice(start).split('\n').slice(1);
+  const end = rest.findIndex((l) => l.startsWith('## '));
+  return rest.slice(0, end < 0 ? undefined : end).filter((l) => /^\d+\. |^- 动作 /u.test(l));
+};
+/** Answers the labeler with ops read off batch.md and the namer with one box per node. */
+function answer(prompt: string, state: { failures: number; rejects: number }, labels: Input[]) {
+  if (prompt.includes('按 NAMES.md 写 names.json')) {
+    const ids = [...prompt.matchAll(/\*\*(g\d+)\*\*/gu)].map((m) => m[1]!);
+    return (
+      '```json\n' +
+      JSON.stringify({
+        names: Object.fromEntries(ids.map((id) => [id, '完成任务'])),
+        results: Object.fromEntries(ids.map((id) => [id, ''])),
+      }) +
+      '\n```'
+    );
+  }
+  const range = /第 (\d+) 批动作（动作 (\d+)–(\d+)）/u.exec(prompt)!;
+  const [k, from, to] = [Number(range[1]), Number(range[2]), Number(range[3])];
+  const last = prompt.includes('这是最后一批');
+  const updated = section(prompt, /^## 证据有更新的已标动作/mu);
+  labels.push({ k, from, to, last, updated, prompt });
+  if (state.failures-- > 0) throw new Error('fixture model interrupted');
+  const ops: object[] = [];
+  if (!prompt.includes('**g1**'))
+    ops.push({
+      op: 'add',
+      id: 'g1',
+      parent: null,
+      name: '完成任务',
+      summary: '',
+      progress: '开始',
+      evidence: [{ action: 1 }],
+    });
+  if (state.rejects-- > 0) ops.push({ op: 'label', action: from, goal: 'g9', why: '不存在' });
+  for (let n = from; n <= to; n++)
+    ops.push({
+      op: 'label',
+      action: n,
+      goal: 'g1',
+      why: '动作 ' + n,
+      ...(k === 1 && n === 1 && !last ? { pending: '等待后续结果' } : {}),
+    });
+  for (const line of updated)
+    ops.push({
+      op: 'label',
+      action: Number(line.split('.')[0]),
+      goal: 'g1',
+      why: '新证据：' + line,
+    });
+  if (last)
+    for (const line of section(prompt, /^## 还没定下来的动作/mu))
+      ops.push({
+        op: 'label',
+        action: Number(/动作 (\d+)/u.exec(line)![1]),
+        goal: 'g1',
+        why: '结果已确认',
+      });
+  ops.push({
+    op: 'set',
+    id: 'g1',
+    progress: '已观察 ' + to + ' 个动作',
+    ...(last ? { summary: '任务完成' } : {}),
+  });
+  return '```ops\n' + ops.map((o) => JSON.stringify(o)).join('\n') + '\n```';
+}
 
 function fixtureModel() {
   const labels: Input[] = [];
-  let failures = 0,
-    rejects = 0;
-  const generate = async (request: ModelRequest): Promise<ModelResponse> => {
-    const reviewer = request.messages[0]!.content.includes('Independently check');
-    const input = JSON.parse(request.messages.at(-1)!.content) as Input;
-    let value: unknown;
-    if (reviewer) {
-      value = {
-        issues:
-          rejects-- > 0 ? [{ code: 'goal.semantic', severity: 'error', message: '补充证据' }] : [],
-      };
-    } else {
-      labels.push(input);
-      if (failures-- > 0) throw new Error('fixture model interrupted');
-      const previous = !!input.previous.goals?.length;
-      const trigger =
-        input.updatedActions[0]?.action ?? input.newActions.at(-1)?.action ?? 'a' + input.to;
-      const changes: string[] = [];
-      const assignments: { action: string; target: string; why: string; pending?: string }[] =
-        input.newActions.map((a) => ({ action: a.action, target: 'g1', why: a.description }));
-      for (const a of input.updatedActions) {
-        assignments.push({ action: a.action, target: 'g1', why: '新证据：' + a.description });
-        changes.push(a.action);
-      }
-      if (!previous && !input.last && assignments[0]) assignments[0].pending = '等待后续结果';
-      if (input.last)
-        for (const action of Object.keys(input.state.pending)) {
-          if (!assignments.some((a) => a.action === action))
-            assignments.push({ action, target: 'g1', why: '结果已确认' });
-          changes.push(action);
-        }
-      if (previous && input.last) changes.push('g1');
-      value = {
-        goals: !previous
-          ? [
-              {
-                id: 'g1',
-                title: '完成任务',
-                evidence: [{ action: 'a1' }],
-                ...(input.last
-                  ? {
-                      status: 'achieved',
-                      outcome: {
-                        text: '任务完成',
-                        basis: 'observed',
-                        evidence: [{ action: trigger }],
-                      },
-                    }
-                  : {}),
-              },
-            ]
-          : input.last
-            ? [
-                {
-                  id: 'g1',
-                  status: 'achieved',
-                  outcome: { text: '任务完成', basis: 'observed', evidence: [{ action: trigger }] },
-                },
-              ]
-            : [],
-        assignments,
-        progress: { g1: '已观察 ' + input.to + ' 个动作' },
-        changes: changes.length
-          ? [{ targets: [...new Set(changes)], trigger, why: '根据新增证据更新' }]
-          : [],
-      };
-    }
-    return { model: 'fixture', content: JSON.stringify(value), inputTokens: 1, outputTokens: 1 };
-  };
+  const state = { failures: 0, rejects: 0 };
+  const generate = async (request: ModelRequest): Promise<ModelResponse> => ({
+    model: 'fixture',
+    content: answer(request.messages.at(-1)!.content, state, labels),
+    inputTokens: 1,
+    outputTokens: 1,
+  });
   return {
     generate,
     labels,
     fail: () => {
-      failures = 1;
+      state.failures = 1;
     },
-    reject: () => {
-      rejects = 1;
+    reject: (n = 1) => {
+      state.rejects = n;
     },
   };
 }
@@ -130,7 +137,7 @@ async function fixture(t: TestContext) {
   await writeFile(file, '');
   const model = fixtureModel();
   const updates: GoalRunView[] = [];
-  async function open(name = 'run', rounds = 1, format: 'claude-code' | 'codex' = 'claude-code') {
+  async function open(name = 'run', format: 'claude-code' | 'codex' = 'claude-code') {
     const directory = join(root, name);
     await mkdir(directory, { recursive: true });
     return GoalRun.open({
@@ -138,19 +145,18 @@ async function fixture(t: TestContext) {
       input: file,
       format,
       context,
-      rounds,
-      materials: {},
       models: (_directory, actions, events) => ({
         labeler: {
           provider: model,
           model: 'fixture',
-          standards: '',
+          system: 'fixture',
           maxOutputTokens: 1000,
+          fixRounds: 0,
+          attempts: 1,
           actionSources: Object.fromEntries(
             actions.map((a) => [a.id, events.find((e) => e.id === a.id)!.source]),
           ),
         },
-        reviewer: { provider: model, model: 'fixture', standards: '', maxOutputTokens: 1000 },
         async close() {},
       }),
       async onUpdate(view) {
@@ -160,6 +166,11 @@ async function fixture(t: TestContext) {
   }
   return { root, file, model, updates, open };
 }
+const pending = (view: GoalRunView) =>
+  view.batches
+    .at(-1)!
+    .result.state.labels.labels.filter((l) => l.pending)
+    .map((l) => l.action);
 
 test('complete replay and appended reads publish the same successive trees without future actions', async (t) => {
   const f = await fixture(t);
@@ -180,7 +191,7 @@ test('complete replay and appended reads publish the same successive trees witho
     f.model.labels.map((i) => i.to),
     [8, 16, 24, 25],
   );
-  assert.doesNotMatch(JSON.stringify(f.model.labels[0]), /动作 8"/);
+  assert.doesNotMatch(f.model.labels[0]!.prompt, /动作 8\b/);
   await writeFile(f.file, jsonl(rows.slice(0, 3)));
   let live = await f.open('live');
   assert.equal((await live.update()).batches.length, 0);
@@ -198,16 +209,26 @@ test('complete replay and appended reads publish the same successive trees witho
   assert.equal(f.model.labels.length, before);
   assert.equal(idle.bufferedActions, 1);
   assert.equal(idle.checkpoint.finished, false);
-  assert.ok(idle.batches.at(-1)!.result.state.pending.a1);
+  assert.deepEqual(pending(idle), [1]);
   const final = await live.update(true);
   assert.deepEqual(
     final.batches.map((b) => b.result.snapshot),
     fullView.batches.map((b) => b.result.snapshot),
   );
-  assert.deepEqual(final.batches.at(-1)!.result.state.pending, {});
+  assert.deepEqual(pending(final), []);
   assert.equal(final.checkpoint.finished, true);
   await live.update(true);
   assert.equal(f.model.labels.length, before + 1);
+  const directory = join(f.root, 'live', final.batches[0]!.record.directory);
+  for (const name of [
+    'batch.md',
+    'labels.json',
+    'state.json',
+    'changes.json',
+    'ops.json',
+    'display.json',
+  ])
+    await readFile(join(directory, name));
 });
 
 test('late tool results revise an existing assignment while action count is unchanged', async (t) => {
@@ -243,13 +264,11 @@ test('late tool results revise an existing assignment while action count is unch
   assert.equal(run.view.observedActions, 9);
   assert.equal(run.view.batches.length, 2);
   const input = f.model.labels.at(-1)!;
-  assert.deepEqual(input.newActions, []);
-  assert.deepEqual(
-    input.updatedActions.map((a) => a.action),
-    ['a1'],
-  );
-  assert.match(input.updatedActions[0]!.description, /failed/);
-  assert.equal(run.view.batches.at(-1)!.result.diff.assignments[0]!.revised, true);
+  assert.ok(input.from > input.to);
+  assert.equal(input.updated.length, 1);
+  assert.match(input.updated[0]!, /^1\. .*failed/u);
+  const labels = run.view.batches.at(-1)!.result.state.labels.labels;
+  assert.match(String(labels.find((l) => l.action === 1)!.why), /^新证据/u);
   const restored = await f.open();
   await restored.update();
   assert.equal(restored.view.batches.length, 2);
@@ -270,13 +289,10 @@ test('a completed tree can continue after an append that extends its last action
   await run.update();
   assert.equal(run.view.observedActions, 1);
   assert.equal(run.view.checkpoint.finished, false);
-  assert.deepEqual(
-    f.model.labels.at(-1)!.updatedActions.map((a) => a.action),
-    ['a1'],
-  );
+  assert.match(f.model.labels.at(-1)!.updated[0]!, /^1\. /u);
   await run.update(true);
   assert.equal(run.view.checkpoint.finished, true);
-  assert.deepEqual(f.model.labels.at(-1)!.newActions, []);
+  assert.ok(f.model.labels.at(-1)!.from > f.model.labels.at(-1)!.to);
 });
 
 test('incomplete trailing UTF-8 and JSON stay buffered and prevent finalization', async (t) => {
@@ -327,22 +343,25 @@ test('source rewrites and truncation fail before any new model call', async (t) 
   assert.equal(f.model.labels.length, count);
 });
 
-test('final semantic repair keeps the tree revision and cumulative round history', async (t) => {
+test('an unaccepted final batch is relabeled once per invocation and keeps its revision', async (t) => {
   const f = await fixture(t);
   await writeFile(f.file, jsonl([message(1)]));
-  f.model.reject();
+  f.model.reject(2);
   let run = await f.open();
   await run.update(true);
+  assert.equal(f.model.labels.length, 2);
   assert.equal(run.view.batches[0]!.result.accepted, false);
-  run = await f.open('run', 2);
+  run = await f.open();
   await run.update(true);
+  assert.equal(f.model.labels.length, 3);
   assert.equal(run.view.batches.length, 1);
   assert.equal(run.view.batches[0]!.result.snapshot.revision, 1);
-  assert.equal(run.view.batches[0]!.result.rounds.length, 2);
   assert.equal(run.view.batches[0]!.result.accepted, true);
+  await run.update(true);
+  assert.equal(f.model.labels.length, 3);
 });
 
-test('CLI watch publishes each batch, stops without finalizing, and resumes to finish', async (t) => {
+test('CLI watch publishes each batch with names, stops without finalizing, and resumes to finish', async (t) => {
   const f = await fixture(t);
   const abort = new AbortController();
   t.mock.method(CliModelProvider.prototype, 'generate', f.model.generate);
@@ -359,8 +378,6 @@ test('CLI watch publishes each batch, stops without finalizing, and resumes to f
     '--engine',
     'cli',
     '--label_model',
-    'fixture',
-    '--review_model',
     'fixture',
   ];
   const states: { revision: number; finished: boolean }[] = [];
@@ -403,6 +420,10 @@ test('CLI watch publishes each batch, stops without finalizing, and resumes to f
   };
   assert.equal(status.finished, true);
   assert.equal(status.revision, 3);
+  const display = JSON.parse(
+    await readFile(join(f.root, 'session.goals.display.json'), 'utf8'),
+  ) as { goals: Record<string, { short?: string }> };
+  assert.equal(display.goals.g1!.short, '完成任务');
 });
 
 test('Codex complete replay and append resume use identical incremental snapshots', async (t) => {
@@ -418,13 +439,13 @@ test('Codex complete replay and append resume use identical incremental snapshot
     },
   }));
   await writeFile(f.file, jsonl([header, ...rows]));
-  const full = await f.open('full', 1, 'codex');
+  const full = await f.open('full', 'codex');
   await full.update(true);
   await writeFile(f.file, jsonl([header, ...rows.slice(0, 9)]));
-  let live = await f.open('live', 1, 'codex');
+  let live = await f.open('live', 'codex');
   await live.update();
   await appendFile(f.file, jsonl(rows.slice(9)));
-  live = await f.open('live', 1, 'codex');
+  live = await f.open('live', 'codex');
   await live.update(true);
   assert.deepEqual(
     live.view.batches.map((b) => b.result.snapshot),
@@ -496,7 +517,7 @@ test('invalid checkpoint counters and corrupted committed snapshots are rejected
   await writeFile(path, original);
   const resultPath = join(f.root, 'run', run.view.batches[0]!.record.directory, 'result.json');
   const result = JSON.parse(await readFile(resultPath, 'utf8'));
-  result.snapshot.assignments = [];
+  result.snapshot.revision = 9;
   await writeFile(resultPath, JSON.stringify(result));
   await assert.rejects(f.open(), /Invalid goal batch checkpoint/);
   assert.equal(f.model.labels.length, 1);
@@ -510,15 +531,16 @@ test('CLI persists model calls and the source audit accepts completed and reopen
     join(bin, 'claude'),
     `#!/usr/bin/env node
 let prompt = ''; for await (const chunk of process.stdin) prompt += chunk;
-const input = JSON.parse(prompt.trim().split('\\n').at(-1));
-const reviewer = process.argv.includes('review');
-const prior = !!input.previous.goals?.length;
-const value = reviewer ? { issues: [] } : {
-  goals: prior ? [] : [{ id: 'g1', title: '任务', evidence: [{ action: 'a1' }], outcome: { text: '已观察', basis: 'observed', evidence: [{ action: 'a1' }] } }],
-  assignments: input.newActions.map(a => ({action:a.action, target:'g1', why:a.description})),
-  progress: {g1:'已观察'}
-};
-process.stdout.write(JSON.stringify({is_error:false,subtype:'success',result:JSON.stringify(value),usage:{input_tokens:1,output_tokens:1,cache_read_input_tokens:0,cache_creation_input_tokens:0},modelUsage:{fixture:{}}}));
+let value;
+if (prompt.includes('按 NAMES.md 写 names.json'))
+  value = '\`\`\`json\\n' + JSON.stringify({ names: { g1: '任务' }, results: { g1: '已观察' } }) + '\\n\`\`\`';
+else {
+  const m = /（动作 (\\d+)–(\\d+)）/.exec(prompt), ops = [];
+  if (!prompt.includes('**g1**')) ops.push({ op: 'add', id: 'g1', parent: null, name: '任务', summary: '已观察', progress: '已观察', evidence: [{ action: 1 }] });
+  for (let n = +m[1]; n <= +m[2]; n++) ops.push({ op: 'label', action: n, goal: 'g1', why: '动作 ' + n });
+  value = '\`\`\`ops\\n' + ops.map((o) => JSON.stringify(o)).join('\\n') + '\\n\`\`\`';
+}
+process.stdout.write(JSON.stringify({is_error:false,subtype:'success',result:value,usage:{input_tokens:1,output_tokens:1,cache_read_input_tokens:0,cache_creation_input_tokens:0},modelUsage:{fixture:{}}}));
 `,
     { mode: 0o755 },
   );
@@ -534,12 +556,8 @@ process.stdout.write(JSON.stringify({is_error:false,subtype:'success',result:JSO
     'cli',
     '--labeler',
     'claude',
-    '--reviewer',
-    'claude',
     '--label_model',
     'label',
-    '--review_model',
-    'review',
     '--standards_dir',
     process.cwd(),
     '--run_dir',

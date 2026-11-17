@@ -1,0 +1,24 @@
+{
+  "engine": "anyagent",
+  "service": "claude",
+  "labeler": "claude",
+  "reviewer": "codex",
+  "label_model": "claude-opus-5.5",
+  "review_model": "gpt-6.1-sol",
+  "label_service": "claude",
+  "review_service": "codex",
+  "services": {
+    "claude": {
+      "type": "anthropic-compatible",
+      "baseURL": "https://your-claude-endpoint.example",
+      "model": "claude-opus-5.5",
+      "apiKey": "REPLACE_WITH_CLAUDE_API_KEY"
+    },
+    "codex": {
+      "type": "openai-compatible",
+      "baseURL": "https://your-codex-endpoint.example/v1",
+      "model": "gpt-6.1-sol",
+      "apiKey": "REPLACE_WITH_CODEX_API_KEY"
+    }
+  }
+}

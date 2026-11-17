@@ -6,9 +6,9 @@ import type { ModelProvider, ModelRequest, ModelResponse, RunContext } from '@tr
 
 export interface CliModelCall {
   readonly client: 'claude' | 'codex';
-  readonly requestedModel: string;
+  readonly requestedModel?: string | undefined;
   /** Claude reports this identity; Codex uses the requested model (not a backend attestation). */
-  readonly reportedModel: string;
+  readonly reportedModel?: string | undefined;
   readonly response: ModelResponse;
   readonly elapsedMs: number;
   readonly rawOutput: string;
@@ -38,7 +38,7 @@ function tokens(value: unknown): number {
 export function decodeCliResponse(
   client: 'claude' | 'codex',
   raw: string,
-  requestedModel: string,
+  requestedModel?: string,
 ): ModelResponse {
   if (client === 'claude') {
     const result = object(JSON.parse(raw));
@@ -100,7 +100,7 @@ export class CliModelProvider implements ModelProvider {
   async generate(request: ModelRequest, context: RunContext): Promise<ModelResponse> {
     context.signal.throwIfAborted();
     if (
-      !request.model ||
+      (request.model !== undefined && !request.model.trim()) ||
       !Number.isSafeInteger(request.maxOutputTokens) ||
       request.maxOutputTokens < 1
     )
@@ -110,9 +110,7 @@ export class CliModelProvider implements ModelProvider {
       'agents',
       this.options.client,
     );
-    const native = join(root, 'native');
     const workspaces = join(root, 'cli-workspaces');
-    await mkdir(native, { recursive: true, mode: 0o700 });
     await mkdir(workspaces, { recursive: true, mode: 0o700 });
     const directory = await mkdtemp(join(workspaces, 'call-'));
     const started = Date.now();
@@ -131,8 +129,7 @@ export class CliModelProvider implements ModelProvider {
             '-p',
             '--output-format',
             'json',
-            '--model',
-            request.model,
+            ...(request.model === undefined ? [] : ['--model', request.model]),
             '--tools',
             '',
             '--strict-mcp-config',
@@ -146,7 +143,6 @@ export class CliModelProvider implements ModelProvider {
           ]
         : [
             'exec',
-            '--ignore-user-config',
             '--skip-git-repo-check',
             '--sandbox',
             'read-only',
@@ -158,8 +154,7 @@ export class CliModelProvider implements ModelProvider {
             'web_search="disabled"',
             '-c',
             'project_doc_max_bytes=0',
-            '--model',
-            request.model,
+            ...(request.model === undefined ? [] : ['--model', request.model]),
             '--json',
             '-',
           ];
@@ -173,10 +168,9 @@ export class CliModelProvider implements ModelProvider {
           ...process.env,
           ...(client === 'claude'
             ? {
-                CLAUDE_CONFIG_DIR: native,
                 CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(request.maxOutputTokens),
               }
-            : { CODEX_HOME: native }),
+            : {}),
         },
       });
       let stdout = '';
