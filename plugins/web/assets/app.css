@@ -991,7 +991,7 @@ table.sessions {
 }
 
 .analysis-row .buttons {
-  justify-content: flex-end;
+  justify-content: flex-start;
 }
 
 /* One block per session; its analyses are rows inside it */
