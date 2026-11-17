@@ -112,7 +112,7 @@ artifacts the producing stage cannot see, such as raw events for a stage that on
 sees actions. That keeps a reviewer independent of the work it reviews. A check
 reports `ValidationIssue`s with a subject and a reference to the rule it enforces.
 
-The whole-session goal labeler consumes actions. In the incremental CLI, each batch labeler also sees the intent excerpts for its new actions. Its independent reviewer sees the same bounded evidence and the proposed prefix snapshot. A session check created with
+The whole-session goal labeler consumes actions. In the incremental CLI, each batch labeler reads `batch.md` and answers with ops; the program applies them and runs the label checks, and hard issues go back to the same conversation for bounded fix rounds. A session check created with
 `createActionIntentCheck` receives the same actions plus excerpts of recorded
 reasoning associated with individual action events. It derives the excerpts in
 memory from the full session on each invocation. The check version includes the

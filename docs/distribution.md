@@ -23,6 +23,10 @@ Package files are allowlisted to build outputs and their TypeScript sources so
 source and declaration maps resolve correctly. Build metadata is excluded, and npm
 includes its standard manifest files. Historical logs and prototype files are not
 part of these packages.
+The CLI also bundles four versioned goal-analysis rules under `standards/`, so
+`analyze` and `analyze-goals` do not require a Python prototype checkout.
+`--standards_dir` remains available for explicit rule overrides. Presentation
+prompts ship with `@tracemetis/presentation`.
 
 Before publication, select a license, confirm namespace ownership, define the
 compatibility policy, install all packed dependency packages in a clean directory,

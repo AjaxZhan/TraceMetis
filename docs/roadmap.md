@@ -31,9 +31,14 @@ approach for acceptance.
    references and mismatched presentation revisions. Bound repairs and model
    usage. With G5-C, review action attribution, outcome evidence and whether the
    titles and summaries convey what happened. Record warnings and repair attempts.
-4. **Ship the offline command and evaluate it.** Wire the services and HTML
-   exporter into a proposed `tracemetis analyze <session.jsonl> --out <directory>`
-   command. Generate the held-out session's page without manual edits. Have a
+4. **Ship the offline command and evaluate it.** The command
+   `tracemetis analyze <claude-code|codex> <session.jsonl> --out <directory>` now
+   composes source/action processing, incremental ops labeling with program
+   checks and fix rounds, per-batch naming, presentation and HTML export through
+   AnyAgent. A real-model G5-C run completes all 14 batches with no remaining
+   issues; see [known issues](#known-issues-from-the-g5-c-ops-run). Integration tests cover both source formats,
+   recovery and cancellation, plus all 128 G5-C actions in 14 batches using a
+   scripted SDK adapter. Generate the held-out session's page without manual edits. Have a
    reader answer the milestone questions and follow the evidence links. Record
    wrong or unsupported answers, elapsed time and model usage.
 
@@ -42,12 +47,44 @@ sources and compare grouping on the full [G5-C log](../examples/g5c/raw/session.
 with the [128 prototype actions](../examples/g5c/actions.json).
 
 Once step 1 produces inspectable actions, work on steps 2 and 3 can overlap.
-Try automatic summaries early against the [display guidance](../DISPLAY_TEXT.md),
+Check box names and results against [NAMES.md](../incremental/NAMES.md),
 especially for failed attempts and outcomes known only from an agent's report.
 Use recorded model responses in CI and a budgeted real-model run for acceptance.
 The goal-analysis command uses the same incremental path for complete files and
 append-only logs. Recovery, stable goal IDs, late evidence and live watching have
 fixture coverage; real-model acceptance remains a separate evaluation.
+
+## Known issues from the G5-C ops run
+
+The first real-model run of the ops workflow (Claude, G5-C, 128 actions,
+14 batches) finished with every batch accepted. It exposed these problems,
+which are recorded here and not yet fixed:
+
+- [ ] **Input token usage is not reported.** With Claude on user settings, almost
+      every call reports `inputTokens=0` (output tokens look right). The
+      input-token budget therefore has no effect, and cost figures in
+      `check.json` and the presentation report undercount. Find out whether the
+      SDK omits cached input or AnyAgent drops it, then fix accounting before
+      any evaluation records usage.
+- [ ] **Soft warnings accumulate.** Warnings grew from 4 in the first batch to
+      26 in the last, mostly `[要求 6] … 引文在动作 N 里找不到` (a quoted
+      passage is not found in the cited action). Determine whether the cause is
+      the quote check, the action text shown in `batch.md`, or the model's
+      quoting, and whether warnings are counted per batch or for the whole tree.
+- [ ] **No parity check against the Python reference.** The TS checks
+      (`validateLabels`, `checkNames`) are ports of `check_labels.py` and
+      `names.py`. Run both on the same `labels.json` / `display.json` and
+      compare the issues they report.
+- [ ] **Claude ignores the SDK system prompt on user settings.** The
+      instructions are now inlined into the first prompt
+      (`inlineInstructions`). Confirm whether this is an AnyAgent or SDK
+      defect and remove the workaround once it is fixed upstream.
+
+The Python workflow (`incremental/*.py`, `skills/trace-goal-labeling/scripts/`,
+`panel/`, `integrations/echo_controller/`) stays in the repository as the
+reference for these comparisons; see [MIGRATION.md](MIGRATION.md). Its page
+features not yet in the HTML exporter (user-message markers, goal ordering)
+are candidates once the held-out evaluation shows readers need them.
 
 ## Foundation
 
@@ -77,12 +114,13 @@ fixture coverage; real-model acceptance remains a separate evaluation.
       usage accounting, output checks and model-call budgets.
 - [x] Deterministic action grouping.
 - [x] In-memory intent extraction and action association for independent session checks.
-- [x] Goal-tree model stage, intent-aware reviewer, structural checks and bounded repair.
-      The `analyze-goals` command runs incremental labeling, independent review and
-      revisions on each action batch, with full prefix snapshots, change provenance
-      and per-round audit records for both complete and growing logs.
+- [x] Ops-based incremental labeling with program checks and bounded fix rounds
+      ([MIGRATION.md](MIGRATION.md)). The `analyze-goals` command runs one ops call
+      per batch, user-turn decisions and per-batch naming, with full prefix
+      snapshots, change provenance and per-round audit records for both complete
+      and growing logs. The independent reviewer was removed.
 - [x] Goal-run checkpoint recovery, append verification, live watching and explicit completion.
-- [x] Claude, Codex, Pi and Cursor SDK session isolation under `~/.tracemetis`.
+- [x] Independent Claude, Codex, Pi and Cursor SDK sessions with AnyAgent records under `~/.tracemetis`; user configuration/authentication inherited by default.
 - [x] Display and detail stage plugins with AnyAgent conversations; per-node reader
       questions, fact cards and lossless layout in three turns. The
       `generate-presentation` command publishes the presentation and offline HTML.
@@ -93,6 +131,8 @@ fixture coverage; real-model acceptance remains a separate evaluation.
 - [ ] Debug inspection by run, session and revision, including an explicitly selected check's evidence.
 - [x] Offline HTML exporter plugin with evidence navigation, rule-based expansion,
       action attribution, optional presentation input and `export-html` CLI.
+- [x] Complete offline `analyze` command with fixed input snapshots, bundled rules,
+      model-service preflight, stage recovery and final artifact hashes.
 - [ ] End-to-end CLI on held-out logs, without manual content editing.
 
 ## Extensibility validation
@@ -110,12 +150,15 @@ fixture coverage; real-model acceptance remains a separate evaluation.
 - [x] Bounded analysis calls with an explicit base revision and committed checkpoint result.
 - [x] Full committed-view contract and a read-only port for revision-aware polling.
 - [ ] Detailed split/merge lineage and optional revision patch contracts.
-- [ ] Offline batch replay: duplicate, late, partial and interrupted inputs.
+- [x] Offline batch replay: duplicate, late, partial and interrupted inputs
+      (`GoalRun` fixtures for duplicate appends, late evidence, partial records
+      and interruption).
 - [ ] Runtime identity/reference checks and atomic view publication/readback.
 - [ ] Local reanalysis and checkpoint concurrency tests.
 - [ ] Test that appends during an update of one trajectory are processed together
       in the next update, using the cursor and goal snapshot committed by the first.
-- [ ] Live source watching and revision-aware viewer updates.
+- [x] Live source watching (`analyze-goals --watch`).
+- [ ] Revision-aware viewer updates.
 
 ## Multi-session analysis
 

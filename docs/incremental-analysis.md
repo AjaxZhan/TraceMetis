@@ -2,7 +2,30 @@
 
 `analyze-goals` accepts an explicitly supplied Claude Code or Codex JSONL file.
 `GoalRun` owns reading, batch scheduling, durable checkpoints and publication;
-`analyzeGoalBatch` owns goal deltas, validation and bounded review/repair.
+`analyzeGoalBatch` owns user-turn decisions, the `ops` call, program checks and
+fix rounds; `nameBatch` writes the box names and results. The workflow follows
+[MIGRATION.md](MIGRATION.md) and the rules in `incremental/INCREMENTAL.md`,
+`incremental/OPS.md` and `incremental/NAMES.md`.
+
+## One batch
+
+1. New user messages are decided first. The first one creates root `g1` (named
+   by a short model call). Each later one either starts a new root or stays
+   under an existing one.
+2. The program writes `batch.md`: the tree so far, the new actions, labeled
+   actions whose evidence changed, and pending actions. The labeler answers with
+   one `ops` code block (JSON Lines: `add`, `set`, `label`, `change`, ...).
+3. The program applies the ops and runs the label checks. Hard issues go back to
+   the same conversation; the labeler answers with more ops. `--rounds N` allows
+   `N - 1` fix rounds (default 2). Soft issues are only recorded.
+4. A failed or empty answer is retried in a fresh conversation. Fix rounds are
+   not retried.
+5. The batch is committed even when issues remain. The issues are kept in
+   `check.json` and shown to the next batch.
+6. `nameBatch` names new or changed boxes in `display.json` and checks them
+   (name width, result width, no trailing period or paths, numbers must appear
+   in the tree, unique names under one parent), with one fix round. `--no_names`
+   skips it.
 
 ## Input and completion
 
@@ -40,11 +63,14 @@ have `from = to + 1`; `updatedActions` lists affected prior action numbers.
 
 A run directory contains:
 
-- `manifest.json`: immutable source, models, service binding hashes, materials and standards.
+- `manifest.json` (`version: 3`, `workflow: "ops"`): immutable source, models, rounds, naming, service binding hashes and the hashes of `system.md` and `NAMES.md`.
+- `system.md`, `NAMES.md`: the labeler's system prompt and the naming rules used by this run.
 - `checkpoint.json`: source cursor/hash, buffered events, observed-event count, completion and committed batch records.
 - `batch-NN-<id>/input.json`: exact events/actions supplied to this attempt and the source read cursor/hash.
-- `batch-NN-<id>/result.json`, `snapshot.json`, `state.json`, `diff.json`, `changes.json`, `check.json`: candidate, progress/pending state, changes and verdict.
-- `batch-NN-<id>/round-N.json` and model call files: candidates, checks, raw output, usage and SDK session metadata.
+- `batch-NN-<id>/batch.md`, `tree.md`: the labeler's view and the tree after the batch.
+- `batch-NN-<id>/result.json`, `snapshot.json`, `labels.json`, `state.json`, `ops.json`, `diff.json`, `changes.json`, `check.json`: result, working labels, progress, applied ops, diff, changes and remaining issues.
+- `batch-NN-<id>/display.json`, `names.meta.json`: box names/results and the naming check.
+- `batch-NN-<id>/round-N.json` and model call files: ops, op errors, issues, raw output, usage and SDK session metadata.
 - `batches.json`, `actions.jsonl`: published index and latest analyzed action prefix.
 
 Source input is checkpointed before analysis. The observed count advances with
@@ -63,10 +89,9 @@ file contains only its analyzed prefix, not buffered future actions.
 saved batch structure. It restores stable goal IDs and previous snapshots rather
 than asking the model to recreate them. It requires the same input path, backend,
 model, service endpoint, standards and task materials. Key rotation is permitted.
-Increasing `--rounds` allows a rejected final candidate to use the remaining
-rounds; the revision stays fixed and prior review rounds remain in the record.
-An interrupted/uncommitted attempt does not consume the successful batch's repair
-limit, though its call records are retained for usage inspection.
+A final batch left with issues is relabeled once per invocation; the revision
+stays fixed. An interrupted/uncommitted attempt is retried, and its call records
+are retained for usage inspection.
 
 Only one writer may own a run directory. `.running` records its PID and start
 time. Normal exit and signals release it. After an uncatchable crash, verify that
@@ -82,14 +107,15 @@ of whether the producer has finished. Multiple output files are refreshed
 individually; consumers needing a consistent recovery boundary use the checkpoint
 and its immutable batch directory.
 
-Structural failures block commitment. Semantic errors remain inspectable and
-are carried to the next batch; the final candidate determines the exit status
-(0 accepted/no batch, 1 rejected/error, 130 cancelled). The core shares call/token
-budgets between labeler and reviewer. Each review has an independent context.
+Issues left after the fix rounds do not block commitment. They remain
+inspectable and are shown to the next batch; the final batch determines the exit
+status (0 accepted/no batch, 1 issues left/error, 130 cancelled). Call and token
+budgets cover labeling, user-turn decisions and naming.
 
 `node tooling/audit-goal-run.mjs <session.goals.json>` validates consumed source
-hashes, committed prefix inputs, action assignments, review records and the
-published snapshot without a model call. Tests cover complete-vs-append parity,
+hashes, each batch's `batch.md` and labeler requests, the system prompt, the
+label, progress, change and display files, and the published snapshot without a
+model call. Tests cover complete-vs-append parity,
 late evidence, short tails, partial records, finish-only updates, reopening,
 interruption/restart, no-op reads, source mutation and CLI watching.
 
