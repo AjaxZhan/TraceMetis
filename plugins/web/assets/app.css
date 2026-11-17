@@ -921,15 +921,24 @@ table.sessions {
 
 /* Analyses */
 
+/* One column grid for the whole list; blocks and rows share it as subgrids so
+   titles, progress bars and buttons line up from row to row and block to block. */
 .analysis-list {
   display: grid;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) 240px auto;
+  column-gap: 18px;
+  row-gap: 10px;
+}
+
+.analysis-list > .empty {
+  grid-column: 1 / -1;
 }
 
 .analysis-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 240px auto;
-  gap: 18px;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  row-gap: 12px;
   align-items: center;
   padding: 14px 16px;
   border: 1px solid var(--border);
@@ -988,6 +997,11 @@ table.sessions {
 /* One block per session; its analyses are rows inside it */
 
 .session-block {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  row-gap: 0;
+  align-content: start;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
@@ -996,6 +1010,8 @@ table.sessions {
 }
 
 .session-block-head {
+  grid-column: 1 / -1;
+  min-width: 0;
   padding: 12px 16px 2px;
 }
 
@@ -2814,8 +2830,8 @@ blockquote.blk {
     border-top: 1px solid var(--border);
   }
 
-  .analysis-row {
-    grid-template-columns: 1fr;
+  .analysis-list {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .field {
