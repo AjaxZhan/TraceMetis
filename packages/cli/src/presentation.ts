@@ -30,7 +30,7 @@ import { resolveAgents, type AgentChoice } from './agents.js';
 import type { CliOutput } from './index.js';
 
 const usage =
-  'Usage: tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl> --out <presentation.json> --run_dir <directory> [--html <session.html>] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--agent claude|codex|pi|cursor] [--model <model>] [--concurrency 3] [--state_dir <directory>] [--resume] [--retry_output_tokens <limit>]\n';
+  'Usage: tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl> --out <presentation.json> --run_dir <directory> [--html <session.html>] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--agent claude|codex|pi|cursor] [--provider <name>] [--model <model>] [--effort low|medium|high] [--concurrency 3] [--state_dir <directory>] [--resume] [--retry_output_tokens <limit>]\n';
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 async function jsonl(path: string): Promise<unknown[]> {
   return (await readFile(path, 'utf8'))
@@ -72,7 +72,9 @@ export async function runPresentation(
           state_dir: { type: 'string' },
           material: { type: 'string', multiple: true },
           agent: { type: 'string' },
+          provider: { type: 'string' },
           model: { type: 'string' },
+          effort: { type: 'string' },
           concurrency: { type: 'string', default: '3' },
           retry_output_tokens: { type: 'string' },
           resume: { type: 'boolean' },
@@ -101,7 +103,7 @@ export async function runPresentation(
     let agent = host.agent;
     if (!agent) {
       const resolved = resolveAgents(config, {
-        present: { client: v.agent, model: v.model },
+        present: { client: v.agent, provider: v.provider, model: v.model, effort: v.effort },
       });
       agent = { choice: resolved.stages.present, services: resolved.services };
     }

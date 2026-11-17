@@ -95,7 +95,7 @@ export interface AgentUsage {
   readonly client: string;
   /** Requested model; absent means the agent's default. */
   readonly model?: string;
-  /** Saved model configuration it came from. */
+  /** Named model configuration it came from, in analyses started before they were removed. */
   readonly config?: string;
   readonly provider?: string;
   readonly effort?: string;
@@ -228,18 +228,15 @@ export interface ProviderView {
   readonly apiKey: ApiKeyView;
 }
 
-export interface ModelView {
-  readonly name: string;
-  /** Without a provider, the agent's own login serves the model. */
+/**
+ * An agent, the provider and model it runs, and its thinking effort. A provider and model go
+ * together: a model without a provider is served by the agent's own login.
+ */
+export interface AgentSetting {
+  readonly client?: string;
   readonly provider?: string;
   readonly model?: string;
   readonly effort?: string;
-}
-
-/** `model` names a model configuration. */
-export interface AgentSetting {
-  readonly client?: string;
-  readonly model?: string;
 }
 
 export interface ConfigOption {
@@ -249,7 +246,7 @@ export interface ConfigOption {
 }
 
 export interface ConfigIssue {
-  /** `engine`, `agent.<field>`, `stages.<stage>.<field>`, `providers.<name>[.<field>]` or `models.<name>[.<field>]`. */
+  /** `engine`, `agent.<field>`, `stages.<stage>.<field>` or `providers.<name>[.<field>]`. */
   readonly field: string;
   readonly message: string;
 }
@@ -284,7 +281,6 @@ export interface ConfigView {
   readonly agent: AgentSetting;
   readonly stages: Readonly<Partial<Record<AnalysisStage, AgentSetting>>>;
   readonly providers: readonly ProviderView[];
-  readonly models: readonly ModelView[];
   /** The limits the file sets; the rest use `options.budgets`. */
   readonly budgets: Budgets;
   readonly issues: readonly ConfigIssue[];
@@ -309,25 +305,20 @@ export interface ProviderInput {
   readonly apiKey: ApiKeyInput;
 }
 
-export interface ModelInput {
-  readonly name: string;
-  readonly provider?: string;
-  readonly model?: string;
-  readonly effort?: string;
-}
-
 export interface ConfigInput {
   readonly engine?: string;
   readonly prefill?: Prefill;
   readonly agent: AgentSetting;
   readonly stages: Readonly<Partial<Record<AnalysisStage, AgentSetting>>>;
   readonly providers: readonly ProviderInput[];
-  readonly models: readonly ModelInput[];
   /** Replaces the file's limits; omitted keeps them. */
   readonly budgets?: Budgets;
 }
 
-/** Lists the models a provider serves, from the form as it is, before it is saved. */
+/**
+ * Lists the models a provider serves, from the form as it is, before it is saved; a saved
+ * provider is sent by name with its key kept.
+ */
 export interface DiscoverModelsRequest {
   readonly provider: ProviderInput;
 }

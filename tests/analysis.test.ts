@@ -207,7 +207,6 @@ async function fixture(t: TestContext, format = 'claude-code', count = 17) {
       ...emptyConfig(),
       agent: { client: 'claude', model: 'fixture-label' },
     };
-  configuration.models['fixture-label'] = { model: 'fixture-label' };
   const args = [
     format,
     input,
@@ -478,8 +477,12 @@ test('system defaults flow through all stages and resume without injecting model
   delete f.configuration.agent.model;
   const modelFlag = f.args.indexOf('--present_model');
   f.args.splice(modelFlag, 2);
-  // A model configuration is inert until explicitly selected.
-  f.configuration.models.unused = { model: 'must-not-be-selected' };
+  // A provider is inert until a stage selects it.
+  f.configuration.providers.unused = {
+    protocol: 'anthropic-compatible',
+    baseURL: 'https://fixture.invalid',
+    apiKey: 'test-key',
+  };
   f.model.intercept(async (c) => {
     assert.equal(c.model, undefined);
     assert.equal(c.llm, undefined);
@@ -498,7 +501,6 @@ test('system defaults flow through all stages and resume without injecting model
   const before = f.model.calls.length;
   assert.equal(await f.run(['--resume']), 0, f.errors());
   assert.equal(f.model.calls.length, before);
-  f.configuration.models['new-override'] = { model: 'new-override' };
   f.configuration.stages.name = { model: 'new-override' };
   assert.equal(await f.run(['--resume']), 1);
   assert.equal(f.model.calls.length, before);
@@ -506,9 +508,9 @@ test('system defaults flow through all stages and resume without injecting model
 
 test('preflight rejects incomplete presentation configuration and existing output directories', async (t) => {
   const f = await fixture(t);
-  f.configuration.stages.organize = { model: 'missing' };
+  f.configuration.stages.organize = { provider: 'missing', model: 'x' };
   assert.equal(await f.run(), 1);
-  assert.match(f.errors(), /Unknown model configuration missing/);
+  assert.match(f.errors(), /Unknown model provider missing/);
   delete f.configuration.stages.organize;
   assert.equal(f.model.calls.length, 0);
   await assert.rejects(readdir(f.out), /ENOENT/);
@@ -519,8 +521,17 @@ test('preflight rejects incomplete presentation configuration and existing outpu
     baseURL: 'https://fixture.invalid',
     apiKey: 'test-key',
   };
-  f.configuration.models.incompatible = { provider: 'incompatible', model: 'fixture' };
-  assert.equal(await f.run(['--label_agent', 'codex', '--label_model', 'incompatible']), 1);
+  assert.equal(
+    await f.run([
+      '--label_agent',
+      'codex',
+      '--label_provider',
+      'incompatible',
+      '--label_model',
+      'x',
+    ]),
+    1,
+  );
   assert.equal(f.model.calls.length, 0);
   assert.match(f.errors(), /not compatible with codex/);
   assert.equal(await f.run(), 0, f.errors());
@@ -552,20 +563,27 @@ test('saved providers and models are applied per stage without recording credent
     baseURL: 'https://fixture.invalid',
     apiKey: secret,
   };
-  f.configuration.models.team = { provider: 'team', model: 'service-default', effort: 'medium' };
-  f.configuration.agent.model = 'team';
+  f.configuration.agent = {
+    client: 'claude',
+    provider: 'team',
+    model: 'service-default',
+    effort: 'medium',
+  };
   assert.equal(await f.run(), 0, f.errors());
   const manifest = await json(join(f.out, 'analysis.manifest.json'));
   assert.deepEqual(manifest.agents.label, {
     client: 'claude',
     model: 'service-default',
-    config: 'team',
     effort: 'medium',
     provider: 'team',
     service: 'team',
   });
-  // A flag naming no model configuration is a model of the agent's own login.
-  assert.deepEqual(manifest.agents.present, { client: 'claude', model: 'fixture-present' });
+  // A model flag without a provider runs on the agent's own login; the effort still applies.
+  assert.deepEqual(manifest.agents.present, {
+    client: 'claude',
+    model: 'fixture-present',
+    effort: 'medium',
+  });
   const summary = await json(join(f.out, 'session.goals.state.json'));
   assert.equal(summary.agents.label.provider, 'team');
   const scan = async (dir: string): Promise<void> => {
@@ -674,7 +692,6 @@ async function service(f: Awaited<ReturnType<typeof fixture>>) {
     configPath,
     JSON.stringify({
       agent: { client: 'claude', model: 'fixture-label' },
-      models: { 'fixture-label': { model: 'fixture-label' } },
     }),
   );
   const runner: AnalysisRunner = (args, output, host) =>

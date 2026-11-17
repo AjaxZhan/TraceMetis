@@ -15,18 +15,19 @@ tracemetis serve            # prints the address; Ctrl+C stops the service
 tracemetis serve --open     # also opens the browser
 ```
 
-| Page     | What it does                                                                                                                                         |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Sessions | Asks once before scanning, lists converted sessions, imports one file by path                                                                        |
-| Analyses | Every analysis the service or the command line started, with its state and log                                                                       |
-| Analysis | The tree as it is built (new boxes green, updated blue), progress, the agents and models used, details, actions with raw events, replay, HTML export |
-| Settings | Providers, models (with **Discover models**) and each stage's agent and model in `~/.tracemetis/config.json`; API keys never reach the browser       |
+| Page     | What it does                                                                                                                                              |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sessions | Asks once before scanning, lists converted sessions, imports one file by path                                                                             |
+| Analyses | Every analysis the service or the command line started, with its state and log                                                                            |
+| Analysis | The tree as it is built (new boxes green, updated blue), progress, the agents and models used, details, actions with raw events, replay, HTML export      |
+| Settings | Providers, and each stage's agent, provider, model (with **Discover models**) and effort in `~/.tracemetis/config.json`; API keys never reach the browser |
 
 Select one or more sessions and choose **Analyze** (a completed log) or **Watch live**
-(a log that is still being written). The start dialog shows the agent and model of the default
-and of each stage for confirmation. It proposes the choices of the last analysis started here,
+(a log that is still being written). The start dialog shows the agent, provider, model and
+thinking effort of the default and of each stage for confirmation, in the same table as
+Settings. It proposes the choices of the last analysis started here,
 or the saved settings when **New analyses propose** in Settings says so (`prefill` in the
-file). An empty choice keeps what Settings say. **Manage providers and models** opens Settings
+file). An empty choice keeps what Settings say. **Manage providers** opens Settings
 in another tab, and what is saved there appears in the open dialog. Live analyses start at once; completed ones run two at a
 time. A watched analysis can be finished from its page once the agent has ended, which runs
 the final batch and the detail cards.
@@ -37,12 +38,17 @@ analysis page is opened), so the total rises as the agent writes. When the log o
 analysis has grown, its page shows **Analyze N new actions** and Sessions marks **View** with
 `+N`. Continuing reuses the batches and cards that are unchanged.
 
-Settings shows each provider and model configuration as a tab (`+` adds one). An unnamed
-model configuration is named from its provider and model, such as `team-gpt-5`, and the name
-follows them until it is edited. Discovered models are listed under the model name field. A tab's
-**Save** and **Delete** write only that item and leave other unsaved edits pending; the bottom
-bar saves everything. **Restore defaults** clears the default agent and model, each stage's
-choices and the engine, and keeps providers and models.
+The agents table in Settings and in the start dialog has a row for the default and one per
+stage: an agent, a provider (empty is the agent's own login), a model name and a thinking
+effort. Empty fields fall back to the default row, and their labels say to what. A provider
+and its model go together, so a row that types only a model runs it on the agent's own login.
+With a provider chosen, **Discover models** asks it for its models; the model field then lists
+them and still takes any typed name, and every row on that provider offers the same list.
+
+Settings shows each provider as a tab (`+` adds one). Renaming a provider moves the rows that
+use it along. A tab's **Save** and **Delete** write only that provider and leave other unsaved
+edits pending; the bottom bar saves everything. **Restore defaults** clears the agents table,
+the budgets and the engine, and keeps providers.
 
 Sessions are grouped by the working directory the agent ran in, the directory with the
 latest session first. A directory folds from its header, whose checkbox selects its sessions;

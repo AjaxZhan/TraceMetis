@@ -1,5 +1,4 @@
 import type {
-  AnalysisStage,
   ApiKeyInput,
   BudgetField,
   BudgetName,
@@ -7,12 +6,24 @@ import type {
   ConfigInput,
   ConfigOption,
   ConfigView,
-  DiscoverModelsResult,
   ProviderInput,
 } from '../../shared/protocol.js';
+import {
+  BUILT_IN,
+  STAGES,
+  agentTable,
+  discoveries,
+  isEmpty,
+  resolveRow,
+  rowOf,
+  rowsOf,
+  settingOf,
+  tableProblems,
+  type AgentRow,
+  type AgentRows,
+} from '../agent-table.js';
 import { api } from '../api.js';
 import type { Page } from '../app.js';
-import { combo } from '../combo.js';
 import { h, modal, replace, toast, type Child } from '../dom.js';
 
 interface DraftProvider {
@@ -30,40 +41,27 @@ interface DraftProvider {
   envPresent?: boolean;
 }
 
-interface DraftModel {
-  name: string;
-  previousName?: string;
-  provider: string;
-  model: string;
-  effort: string;
-}
-
-interface DraftAgent {
-  client: string;
-  model: string;
-}
-
-interface Draft {
+/** The default and stage rows are the agents table's. */
+interface Draft extends AgentRows {
   engine: string;
   /** Empty means `last`, the default. */
   prefill: string;
-  agent: DraftAgent;
-  stages: Record<AnalysisStage, DraftAgent>;
   providers: DraftProvider[];
-  models: DraftModel[];
   /** The fields each budget has, as typed; empty means the default. */
   budgets: Record<BudgetName, Partial<Record<BudgetField, string>>>;
 }
 
-/** What a discovery found for a model card; kept out of the draft so it never marks it dirty. */
-interface Discovery {
-  busy: boolean;
-  found?: readonly string[];
-  message?: string;
-  failed?: boolean;
+const rowsIn = (d: AgentRows): AgentRow[] => [d.agent, ...STAGES.map((s) => d.stages[s])];
+
+/** Rows on provider `from` move to `to`; without `to` they fall back to the default. */
+function retarget(d: AgentRows, from: string, to: string) {
+  for (const row of rowsIn(d))
+    if (row.provider === from) {
+      row.provider = to;
+      if (!to) row.model = '';
+    }
 }
 
-const STAGES: readonly AnalysisStage[] = ['label', 'organize', 'name', 'present'];
 const PREFILL_OPTIONS: readonly ConfigOption[] = [
   {
     id: 'last',
@@ -104,7 +102,6 @@ const BUDGET_COLUMNS: Record<BudgetField, string> = {
 const SECTION_ERRORS: Record<string, readonly string[]> = {
   'settings-agents': ['agent.', 'stage.'],
   'settings-budgets': ['budget.'],
-  'settings-models': ['model.'],
   'settings-providers': ['provider.'],
 };
 const NAME = /^[a-zA-Z][\w-]{0,63}$/;
@@ -136,15 +133,10 @@ function budgetsOf(draft: Draft): Budgets {
 }
 
 function draftOf(view: ConfigView): Draft {
-  const agent = (s: { client?: string; model?: string } | undefined): DraftAgent => ({
-    client: s?.client ?? '',
-    model: s?.model ?? '',
-  });
   return {
     engine: view.engine ?? '',
     prefill: view.prefill ?? '',
-    agent: agent(view.agent),
-    stages: Object.fromEntries(STAGES.map((s) => [s, agent(view.stages[s])])) as Draft['stages'],
+    ...rowsOf(view.agent, view.stages),
     providers: view.providers.map((p) => ({
       name: p.name,
       previousName: p.name,
@@ -157,13 +149,6 @@ function draftOf(view: ConfigView): Draft {
       ...(p.apiKey.kind === 'env'
         ? { loadedEnv: p.apiKey.name, envPresent: p.apiKey.present }
         : {}),
-    })),
-    models: view.models.map((m) => ({
-      name: m.name,
-      previousName: m.name,
-      provider: m.provider ?? '',
-      model: m.model ?? '',
-      effort: m.effort ?? '',
     })),
     budgets: budgetDraft(view),
   };
@@ -192,35 +177,16 @@ function providerInput(p: DraftProvider): ProviderInput {
 }
 
 function inputOf(draft: Draft): ConfigInput {
-  const agent = (a: DraftAgent) => {
-    const client = opt(a.client);
-    const model = opt(a.model);
-    return { ...(client ? { client } : {}), ...(model ? { model } : {}) };
-  };
   const engine = opt(draft.engine);
   const prefill = draft.prefill === 'last' || draft.prefill === 'settings' ? draft.prefill : '';
   return {
     ...(engine ? { engine } : {}),
     ...(prefill ? { prefill } : {}),
-    agent: agent(draft.agent),
+    agent: settingOf(draft.agent),
     stages: Object.fromEntries(
-      STAGES.flatMap((s) => {
-        const setting = agent(draft.stages[s]);
-        return Object.keys(setting).length ? [[s, setting]] : [];
-      }),
+      STAGES.flatMap((s) => (isEmpty(draft.stages[s]) ? [] : [[s, settingOf(draft.stages[s])]])),
     ),
     providers: draft.providers.map(providerInput),
-    models: draft.models.map((m) => {
-      const provider = opt(m.provider);
-      const model = opt(m.model);
-      const effort = opt(m.effort);
-      return {
-        name: m.name.trim(),
-        ...(provider ? { provider } : {}),
-        ...(model ? { model } : {}),
-        ...(effort ? { effort } : {}),
-      };
-    }),
     budgets: budgetsOf(draft),
   };
 }
@@ -238,19 +204,15 @@ function validURL(text: string) {
 
 function problems(draft: Draft): Map<string, string> {
   const errors = new Map<string, string>();
-  const names = (kind: string, list: readonly { name: string }[]) => {
-    const seen = new Set<string>();
-    list.forEach((item, i) => {
-      const name = item.name.trim();
-      if (!NAME.test(name))
-        errors.set(`${kind}.${i}.name`, 'Use a letter, then letters, digits, - or _ (up to 64)');
-      else if (seen.has(name)) errors.set(`${kind}.${i}.name`, `Another ${kind} has this name`);
-      seen.add(name);
-    });
-    return seen;
-  };
-  const providers = names('provider', draft.providers);
-  const models = names('model', draft.models);
+  const providers = new Set<string>();
+  draft.providers.forEach((p, i) => {
+    const name = p.name.trim();
+    if (!NAME.test(name))
+      errors.set(`provider.${i}.name`, 'Use a letter, then letters, digits, - or _ (up to 64)');
+    else if (providers.has(name))
+      errors.set(`provider.${i}.name`, 'Another provider has this name');
+    providers.add(name);
+  });
   draft.providers.forEach((p, i) => {
     if (p.baseURL.trim() && !validURL(p.baseURL.trim()))
       errors.set(
@@ -262,18 +224,7 @@ function problems(draft: Draft): Map<string, string> {
     if (p.key === 'value' && (!p.value || /[\r\n\0]/.test(p.value)))
       errors.set(`provider.${i}.value`, 'Paste the key on one line');
   });
-  draft.models.forEach((m, i) => {
-    if (!m.model.trim()) errors.set(`model.${i}.model`, 'Enter or choose a model name');
-    else if (/[\r\n\0]/.test(m.model)) errors.set(`model.${i}.model`, 'One line only');
-    if (m.provider && !providers.has(m.provider))
-      errors.set(`model.${i}.provider`, 'Choose a defined provider');
-  });
-  for (const [key, agent] of [
-    ['agent', draft.agent],
-    ...STAGES.map((s) => [`stage.${s}`, draft.stages[s]] as const),
-  ] as const)
-    if (agent.model && !models.has(agent.model))
-      errors.set(`${key}.model`, 'Choose a defined model');
+  for (const [key, message] of tableProblems(draft, [...providers])) errors.set(key, message);
   for (const b of BUDGET_NAMES)
     for (const [f, value] of Object.entries(draft.budgets[b])) {
       const least = f === 'maxRepairRounds' ? 0 : 1;
@@ -306,15 +257,13 @@ function preview(draft: Draft): string {
         },
       ]),
     );
-  if (input.models.length)
-    out.models = Object.fromEntries(input.models.map(({ name, ...rest }) => [name, rest] as const));
   if (input.budgets && Object.keys(input.budgets).length) out.budgets = input.budgets;
   return JSON.stringify(out, null, 2);
 }
 
-type Kind = 'provider' | 'model';
-type Item = DraftProvider | DraftModel;
-const itemsOf = (d: Draft, kind: Kind): Item[] => (kind === 'provider' ? d.providers : d.models);
+type Kind = 'provider';
+type Item = DraftProvider;
+const itemsOf = (d: Draft, kind: Kind): Item[] => (kind === 'provider' ? d.providers : []);
 
 /**
  * The saved configuration with one item of the draft saved or deleted, in the draft's order.
@@ -334,24 +283,15 @@ function savingOne(saved: Draft, draft: Draft, kind: Kind, item: Item, remove: b
     } else if (previous) list.push(previous);
   }
   list.push(...old.filter((s) => !used.has(s)));
-  const from = item.previousName;
-  const to = remove ? '' : item.name.trim();
-  if (kind === 'provider') {
-    base.providers = list as DraftProvider[];
-    if (from) for (const m of base.models) if (m.provider === from) m.provider = to;
-  } else {
-    base.models = list as DraftModel[];
-    if (from)
-      for (const a of [base.agent, ...STAGES.map((s) => base.stages[s])])
-        if (a.model === from) a.model = to;
-  }
+  base.providers = list;
+  if (item.previousName) retarget(base, item.previousName, remove ? '' : item.name.trim());
   return base;
 }
 
 const isDefault = (d: Draft) =>
   !d.engine &&
   !d.prefill &&
-  [d.agent, ...STAGES.map((s) => d.stages[s])].every((a) => !a.client && !a.model) &&
+  rowsIn(d).every(isEmpty) &&
   BUDGET_NAMES.every((b) => Object.values(d.budgets[b]).every((v) => !v.trim()));
 
 export const settingsPage: Page = (container, ctx) => {
@@ -361,10 +301,13 @@ export const settingsPage: Page = (container, ctx) => {
   let savedDraft: Draft | undefined;
   let saved = '';
   let saving = false;
-  let discoveries = new WeakMap<DraftModel, Discovery>();
-  const selected = new WeakMap<HTMLSelectElement, () => string>();
+  /** Kept out of the draft, so a discovery never marks it changed. */
+  const found = discoveries((name) => {
+    const p = draft?.providers.find((x) => x.name.trim() === name);
+    return p && providerInput(p);
+  });
   /** The open tab of each list, kept across renders and renames. */
-  const open: Record<Kind, Item | undefined> = { provider: undefined, model: undefined };
+  const open: Record<Kind, Item | undefined> = { provider: undefined };
   const tabItems = new WeakMap<HTMLElement, { kind: Kind; item: Item }>();
   const body = h('div', { class: 'settings' }, h('p', { class: 'muted' }, 'Loading…'));
   const status = h('span', { class: 'save-status' });
@@ -385,13 +328,13 @@ export const settingsPage: Page = (container, ctx) => {
     {
       class: 'button quiet',
       title:
-        'Clear what new analyses propose, the default agent and model, each stage’s choices, the budgets and the engine. Providers and models stay. Save to apply.',
+        'Clear what new analyses propose, the default and each stage’s agent, provider, model and effort, the budgets and the engine. Providers stay. Save to apply.',
       onclick: () => {
         if (!draft) return;
         draft.engine = '';
         draft.prefill = '';
-        draft.agent = { client: '', model: '' };
-        for (const s of STAGES) draft.stages[s] = { client: '', model: '' };
+        draft.agent = rowOf(undefined);
+        for (const s of STAGES) draft.stages[s] = rowOf(undefined);
         for (const b of BUDGET_NAMES)
           for (const f of Object.keys(draft.budgets[b]) as BudgetField[]) draft.budgets[b][f] = '';
         render();
@@ -483,7 +426,7 @@ export const settingsPage: Page = (container, ctx) => {
     draft = draftOf(next);
     savedDraft = draftOf(next);
     saved = JSON.stringify(draft);
-    discoveries = new WeakMap();
+    found.clear();
   }
 
   const savedItem = (kind: Kind, item: Item) =>
@@ -514,11 +457,7 @@ export const settingsPage: Page = (container, ctx) => {
       const at = list.indexOf(item);
       if (remove) {
         list.splice(at, 1);
-        if (kind === 'provider') {
-          for (const m of draft.models) if (m.provider === item.name) m.provider = '';
-        } else
-          for (const a of [draft.agent, ...STAGES.map((s) => draft!.stages[s])])
-            if (a.model === item.name) a.model = '';
+        retarget(draft, item.name, '');
         open[kind] = list[Math.min(at, list.length - 1)];
         toast(`Deleted ${kind} “${item.name}”`);
       } else {
@@ -547,15 +486,12 @@ export const settingsPage: Page = (container, ctx) => {
       return;
     }
     const s = savedDraft!;
-    const users =
-      kind === 'provider'
-        ? s.models.filter((m) => m.provider === item.previousName).map((m) => `“${m.name}”`)
-        : [];
-    const chosen =
-      kind === 'model' &&
-      [s.agent, ...STAGES.map((stage) => s.stages[stage])].some(
-        (a) => a.model === item.previousName,
-      );
+    const users = [
+      ...(s.agent.provider === item.previousName ? ['The default'] : []),
+      ...STAGES.filter((stage) => s.stages[stage].provider === item.previousName).map(
+        (stage) => view!.options.stages.find((o) => o.id === stage)?.label ?? stage,
+      ),
+    ];
     const remove = h('button', { class: 'button danger' }, 'Delete');
     const dialog = modal(
       h(
@@ -566,13 +502,11 @@ export const settingsPage: Page = (container, ctx) => {
           null,
           `This removes “${item.previousName}” from the configuration file now. Other unsaved changes stay unsaved.`,
         ),
-        (users.length > 0 || chosen) &&
+        users.length > 0 &&
           h(
             'p',
             { class: 'warn-note' },
-            users.length
-              ? `${users.join(', ')} will use the agent’s own login instead.`
-              : 'The default or the stages that chose it fall back to the default model.',
+            `${users.join(', ')} ${users.length > 1 ? 'use' : 'uses'} it, and will fall back to ${s.agent.provider === item.previousName ? 'the agent’s own login and model' : 'the default'}.`,
           ),
         h(
           'div',
@@ -613,19 +547,28 @@ export const settingsPage: Page = (container, ctx) => {
     }
   }
 
-  const label = (options: readonly ConfigOption[], id: string) =>
-    options.find((o) => o.id === id)?.label ?? id;
-
-  /** What an empty choice falls back to, shown in the selects that offer it. */
-  const fallback = (kind: 'client' | 'model', select: HTMLSelectElement) => {
-    const d = draft!;
-    if (select.dataset.scope === 'default')
-      return kind === 'client' ? 'Claude' : 'The agent’s default model';
-    const client = d.agent.client || 'claude';
-    return kind === 'client'
-      ? `Default (${label(view!.options.agents, client)})`
-      : `Default (${d.agent.model || 'agent’s default'})`;
-  };
+  /** The agents table of the last render; provider renames rebuild it in place. */
+  let agents: ReturnType<typeof agentTable> | undefined;
+  const agentsHolder = h('div');
+  function renderAgents() {
+    if (!draft || !view) return;
+    const d = draft;
+    agents = agentTable({
+      view,
+      rows: d,
+      providers: () => d.providers.map((p) => p.name.trim()).filter(Boolean),
+      discoveries: found,
+      fallback: (stage) =>
+        stage
+          ? { base: resolveRow(d.agent, BUILT_IN), from: () => 'Default' }
+          : { base: BUILT_IN, from: () => undefined },
+      changed: (rebuild) => {
+        if (rebuild) renderAgents();
+        update();
+      },
+    });
+    replace(agentsHolder, agents.element);
+  }
 
   /** Refreshes the save bar, preview and name lists without rebuilding inputs. */
   function update() {
@@ -671,26 +614,7 @@ export const settingsPage: Page = (container, ctx) => {
     }
     const pre = body.querySelector('.json-preview');
     if (pre) pre.textContent = preview(draft);
-    for (const select of body.querySelectorAll<HTMLSelectElement>('select[data-list]')) {
-      const current = selected.get(select)?.() ?? select.value;
-      const kind = select.dataset.list as 'providers' | 'models' | 'clients';
-      const names =
-        kind === 'clients'
-          ? view.options.agents.map((a) => a.id)
-          : (kind === 'providers' ? draft.providers : draft.models)
-              .map((s) => s.name.trim())
-              .filter(Boolean);
-      const empty =
-        select.dataset.empty ?? fallback(kind === 'clients' ? 'client' : 'model', select);
-      replace(
-        select,
-        h('option', { value: '' }, empty),
-        names.map((n) =>
-          h('option', { value: n }, kind === 'clients' ? label(view!.options.agents, n) : n),
-        ),
-      );
-      select.value = names.includes(current) ? current : '';
-    }
+    agents?.refresh();
   }
 
   const error = (key: string) =>
@@ -746,69 +670,20 @@ export const settingsPage: Page = (container, ctx) => {
       ),
     );
 
-  /** A select over a list that `update` keeps current; `empty` is the label of no choice. */
-  const listSelect = (
-    list: 'providers' | 'models' | 'clients',
-    get: () => string,
-    set: (v: string) => void,
-    attrs: Record<string, string> = {},
-  ) => {
-    const select = h('select', {
-      'data-list': list,
-      ...attrs,
-      onchange: (e: Event) => {
-        set((e.target as HTMLSelectElement).value);
-        update();
-        if (list === 'providers' || attrs['data-scope'] === 'default') render();
-      },
-    });
-    selected.set(select, get);
-    return select;
-  };
-
-  /** Renames move every reference along, so a renamed provider or model stays selected. */
-  // An empty name is no reference: empty choices mean the default or the agent's own login.
+  /** The last name of each provider that was not empty, which the rows refer to meanwhile. */
+  const named = new WeakMap<DraftProvider, string>();
+  /** Rows follow a renamed provider; while its name is cleared they keep the last one. */
   const renameProvider = (p: DraftProvider, name: string) => {
-    if (p.name) for (const m of draft!.models) if (m.provider === p.name) m.provider = name;
+    const from = named.get(p) ?? p.name.trim();
     p.name = name;
-  };
-  const renameModel = (m: DraftModel, name: string) => {
-    const d = draft!;
-    if (m.name)
-      for (const a of [d.agent, ...STAGES.map((s) => d.stages[s])])
-        if (a.model === m.name) a.model = name;
-    m.name = name;
-  };
-
-  /** Names filled in from the provider and model, which keep following them until edited. */
-  const autoNames = new WeakMap<DraftModel, string>();
-  const suggestName = (m: DraftModel): string => {
-    const model = m.model.trim();
-    if (!model) return '';
-    let base = [m.provider, model]
-      .filter(Boolean)
-      .join('-')
-      .replace(/[^\w-]+/g, '-')
-      .replace(/-{2,}/g, '-')
-      .replace(/^-+|-+$/g, '');
-    if (!/^[a-zA-Z]/.test(base)) base = 'm-' + base;
-    base = base.slice(0, 64);
-    const taken = new Set(draft!.models.filter((o) => o !== m).map((o) => o.name.trim()));
-    let name = base;
-    for (let n = 2; taken.has(name); n++) name = `${base.slice(0, 60)}-${n}`;
-    return name;
-  };
-  /** Fills in an unnamed model configuration, or one whose name was filled in this way. */
-  const autoName = (m: DraftModel) => {
-    if (m.name.trim() && m.name !== autoNames.get(m)) return;
-    const name = suggestName(m);
-    if (!name || name === m.name) return;
-    renameModel(m, name);
-    autoNames.set(m, name);
-    const input = body.querySelector<HTMLInputElement>(
-      '.tabbed[data-kind="model"] .item-panel .service-name',
-    );
-    if (input) input.value = name;
+    const to = name.trim();
+    if (!to) return;
+    named.set(p, to);
+    if (from && from !== to) {
+      retarget(draft!, from, to);
+      found.forget(from);
+    }
+    renderAgents();
   };
 
   const issuesFor = (prefix: string) =>
@@ -997,123 +872,6 @@ export const settingsPage: Page = (container, ctx) => {
     );
   }
 
-  async function discover(m: DraftModel) {
-    const provider = draft!.providers.find((p) => p.name === m.provider);
-    if (!provider) return;
-    discoveries.set(m, { busy: true, message: 'Asking the provider…' });
-    render();
-    try {
-      const { models } = await api.post<DiscoverModelsResult>('/api/config/models', {
-        provider: providerInput(provider),
-      });
-      discoveries.set(m, {
-        busy: false,
-        found: models,
-        message: `${models.length} models found. Choose one, or type any name.`,
-      });
-    } catch (e) {
-      discoveries.set(m, { busy: false, failed: true, message: (e as Error).message });
-    }
-    render();
-  }
-
-  function modelCard(m: DraftModel, i: number): HTMLElement {
-    const found = discoveries.get(m);
-    const nameInput = text(
-      m.model,
-      (v) => {
-        m.model = v;
-        autoName(m);
-      },
-      {
-        class: 'model-name',
-        placeholder: m.provider ? 'claude-sonnet-4-5, gpt-5, …' : 'opus, gpt-5, …',
-        'aria-label': 'Model name',
-      },
-    );
-    const effort = h(
-      'select',
-      {
-        'aria-label': 'Thinking effort',
-        onchange: (e: Event) => {
-          m.effort = (e.target as HTMLSelectElement).value;
-          update();
-        },
-      },
-      h('option', { value: '' }, 'Per stage (the pipeline decides)'),
-      view!.options.efforts.map((o) => h('option', { value: o.id }, o.label)),
-    );
-    effort.value = m.effort;
-    return h(
-      'article',
-      { class: 'service-card' },
-      h(
-        'div',
-        { class: 'service-head' },
-        text(m.name, (v) => renameModel(m, v), {
-          class: 'service-name',
-          placeholder: 'name (filled in from the model)',
-          'aria-label': 'Model configuration name',
-        }),
-      ),
-      error(`model.${i}.name`),
-      field(
-        'Provider',
-        'Without a provider, the agent’s own login serves the model.',
-        listSelect(
-          'providers',
-          () => m.provider,
-          (v) => {
-            m.provider = v;
-            autoName(m);
-          },
-          {
-            'data-empty': 'Agent’s own login',
-            'aria-label': 'Provider',
-          },
-        ),
-        `model.${i}.provider`,
-      ),
-      field(
-        'Model name',
-        m.provider
-          ? 'Discover lists what the provider serves; any name can be typed, listed or not.'
-          : 'The name the agent accepts, such as an alias of its own login.',
-        h(
-          'div',
-          null,
-          h(
-            'div',
-            { class: 'inline tight' },
-            combo(nameInput, found?.found ?? []),
-            m.provider &&
-              h(
-                'button',
-                {
-                  type: 'button',
-                  class: 'button small',
-                  disabled: !!found?.busy,
-                  title: 'Ask the provider which models it serves',
-                  onclick: () => void discover(m),
-                },
-                found?.busy ? 'Discovering…' : 'Discover models',
-              ),
-          ),
-          found?.message &&
-            h('div', { class: `discovery${found.failed ? ' failed' : ''}` }, found.message),
-        ),
-        `model.${i}.model`,
-      ),
-      field(
-        'Thinking effort',
-        'Applies to every call on this model. Only Claude and the Codex command honor it.',
-        effort,
-      ),
-      issueList(issuesFor(`models.${m.name}`)),
-      itemActions('model', m),
-    );
-  }
-
   /** One tab per item, `+` at the far right, and the open item's form below. */
   function tabbed(
     kind: Kind,
@@ -1162,10 +920,9 @@ export const settingsPage: Page = (container, ctx) => {
             list.push(item);
             open[kind] = item;
             render();
-            // A new model's configuration name follows its model name, so that comes first.
             body
               .querySelector<HTMLInputElement>(
-                `.tabbed[data-kind="${kind}"] .item-panel ${kind === 'model' ? '.model-name' : '.service-name'}`,
+                `.tabbed[data-kind="${kind}"] .item-panel .service-name`,
               )
               ?.select();
           },
@@ -1179,50 +936,7 @@ export const settingsPage: Page = (container, ctx) => {
       bar,
       shown
         ? h('div', { class: 'item-panel', role: 'tabpanel' }, panel(shown, list.indexOf(shown)))
-        : h(
-            'p',
-            { class: 'muted item-empty' },
-            kind === 'provider'
-              ? 'No providers. Choose + to add one.'
-              : 'No model configurations. Choose + to add one.',
-          ),
-    );
-  }
-
-  function stageRow(stage: AnalysisStage): HTMLElement {
-    const d = draft!;
-    const option = view!.options.stages.find((s) => s.id === stage);
-    const setting = d.stages[stage];
-    return h(
-      'div',
-      { class: 'stage-row' },
-      h(
-        'div',
-        { class: 'stage-name' },
-        h('b', null, option?.label ?? stage),
-        h('span', { class: 'muted small' }, option?.description ?? ''),
-      ),
-      listSelect(
-        'clients',
-        () => setting.client,
-        (v) => (setting.client = v),
-        {
-          'aria-label': `Agent for ${option?.label ?? stage}`,
-        },
-      ),
-      h(
-        'div',
-        null,
-        listSelect(
-          'models',
-          () => setting.model,
-          (v) => (setting.model = v),
-          {
-            'aria-label': `Model for ${option?.label ?? stage}`,
-          },
-        ),
-        error(`stage.${stage}.model`),
-      ),
+        : h('p', { class: 'muted item-empty' }, 'No providers. Choose + to add one.'),
     );
   }
 
@@ -1279,9 +993,7 @@ export const settingsPage: Page = (container, ctx) => {
     if (!draft || !view) return;
     const d = draft;
     const v = view;
-    const topIssues = v.issues.filter(
-      (i) => !i.field.startsWith('providers.') && !i.field.startsWith('models.'),
-    );
+    const topIssues = v.issues.filter((i) => !i.field.startsWith('providers.'));
     container.querySelector('.path-note')!.textContent = v.path;
     replace(
       body,
@@ -1299,44 +1011,14 @@ export const settingsPage: Page = (container, ctx) => {
         h(
           'p',
           { class: 'muted' },
-          'Turning the log into actions is mechanical. The other stages each run on a coding agent and a model; a stage without its own choice uses the default.',
+          'Turning the log into actions is mechanical. The other stages each run on a coding agent and a model; a stage without its own choice uses the default. Without a provider, the agent’s own login serves the model. With one, Discover models lists what it serves; any name can be typed, listed or not. Only Claude and the Codex command honor the thinking effort.',
         ),
         field(
           'New analyses propose',
           'Starting an analysis always shows these choices for confirmation first.',
           choices(PREFILL_OPTIONS, d.prefill, 'last', (x) => (d.prefill = x)),
         ),
-        field(
-          'Default agent',
-          null,
-          choices(v.options.agents, d.agent.client, 'claude', (x) => (d.agent.client = x)),
-        ),
-        field(
-          'Default model',
-          'A model configuration below, or the model the agent is set up with.',
-          listSelect(
-            'models',
-            () => d.agent.model,
-            (x) => (d.agent.model = x),
-            {
-              'data-scope': 'default',
-              'aria-label': 'Default model',
-            },
-          ),
-          'agent.model',
-        ),
-        h(
-          'div',
-          { class: 'stage-table' },
-          h(
-            'div',
-            { class: 'stage-row head-row' },
-            h('span', null, 'Stage'),
-            h('span', null, 'Agent'),
-            h('span', null, 'Model'),
-          ),
-          STAGES.map(stageRow),
-        ),
+        agentsHolder,
         h(
           'details',
           { class: 'advanced' },
@@ -1361,30 +1043,6 @@ export const settingsPage: Page = (container, ctx) => {
       ),
       h(
         'section',
-        { class: 'card', id: 'settings-models', 'data-nav': 'Models' },
-        h('h2', null, 'Models'),
-        h(
-          'p',
-          { class: 'muted' },
-          'A model configuration names a model, the provider that serves it and its thinking effort. Agents pick one by name.',
-        ),
-        tabbed(
-          'model',
-          d.models,
-          (m, i) => modelCard(m as DraftModel, i),
-          () => {
-            // Named from its provider and model once the model name is entered.
-            return {
-              name: '',
-              provider: d.providers.length === 1 ? d.providers[0]!.name : '',
-              model: '',
-              effort: '',
-            };
-          },
-        ),
-      ),
-      h(
-        'section',
         { class: 'card', id: 'settings-providers', 'data-nav': 'Providers' },
         h('h2', null, 'Providers'),
         h(
@@ -1395,7 +1053,7 @@ export const settingsPage: Page = (container, ctx) => {
         tabbed(
           'provider',
           d.providers,
-          (p, i) => providerCard(p as DraftProvider, i),
+          (p, i) => providerCard(p, i),
           () => {
             let n = d.providers.length + 1;
             while (d.providers.some((p) => p.name === `provider${n}`)) n++;
@@ -1422,6 +1080,7 @@ export const settingsPage: Page = (container, ctx) => {
         h('pre', { class: 'json-preview' }),
       ),
     );
+    renderAgents();
     buildNav();
     update();
   }

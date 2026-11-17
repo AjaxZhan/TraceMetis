@@ -20,10 +20,16 @@ export type EffortLevel = (typeof EFFORTS)[number];
 export type ApiKeySetting = string | { env: string };
 /** An endpoint and how to authenticate to it. */
 export type ProviderConfig = { protocol?: Protocol; baseURL?: string; apiKey?: ApiKeySetting };
-/** A named model: without a provider, the agent's own login serves it. */
-export type ModelConfig = { provider?: string; model?: string; effort?: EffortLevel };
-/** `model` names a model configuration. */
-export type AgentSetting = { client?: AgentClientName; model?: string };
+/**
+ * What a stage runs on. `provider` and `model` go together: without a provider, the agent's
+ * own login serves the model. `effort` replaces the effort the pipeline asks for.
+ */
+export type AgentSetting = {
+  client?: AgentClientName;
+  provider?: string;
+  model?: string;
+  effort?: EffortLevel;
+};
 /**
  * Spending limits of one invocation: `goals` applies to each caller of a batch (its user-turn
  * and labeler calls, or its naming), `presentation` to one presentation run. A resumed run
@@ -60,7 +66,6 @@ export type UserConfig = {
   agent: AgentSetting;
   stages: Partial<Record<Stage, AgentSetting>>;
   providers: Record<string, ProviderConfig>;
-  models: Record<string, ModelConfig>;
   budgets: Partial<Record<BudgetName, BudgetSetting>>;
 };
 
@@ -68,7 +73,6 @@ export const emptyConfig = (): UserConfig => ({
   agent: {},
   stages: Object.create(null) as UserConfig['stages'],
   providers: Object.create(null) as UserConfig['providers'],
-  models: Object.create(null) as UserConfig['models'],
   budgets: Object.create(null) as UserConfig['budgets'],
 });
 
@@ -84,8 +88,9 @@ export function budgetOf<B extends BudgetName>(
 
 export const CONFIG_NAME = /^[a-zA-Z][\w-]{0,63}$/;
 const providerFields = ['protocol', 'baseURL', 'apiKey', 'apiKeyEnv'] as const;
-const modelFields = ['provider', 'model', 'effort'] as const;
-const agentFields = ['client', 'model'] as const;
+const agentFields = ['client', 'provider', 'model', 'effort'] as const;
+/** Fields of the removed named model configurations, which agents now set themselves. */
+const legacyModelFields = ['provider', 'model', 'effort'] as const;
 /** Keys of the single-service format; they are migrated when a file is read. */
 const legacyKeys = ['service', 'labeler', 'label_service', 'label_model', 'services'];
 /** Settings of the removed semantic reviewer; old files keep loading. */
@@ -94,10 +99,9 @@ const usage = `Usage: tracemetis config [--global] <key> [<value>]
        tracemetis config [--global] get <key> | set [--stdin] <key> [<value>] | unset <key> | list
 Keys: engine
       prefill                               ${PREFILLS.join('|')}: what the web start dialog proposes
-      agent.{client,model}                  default agent and model configuration
-      stage.<${STAGES.join('|')}>.{client,model}
+      agent.{${agentFields.join(',')}}    default agent, provider, model and effort
+      stage.<${STAGES.join('|')}>.{${agentFields.join(',')}}
       provider.<name>.{${providerFields.join(',')}}
-      model.<name>.{${modelFields.join(',')}}
       budget.goals.{${budgetFields.slice(0, 3).join(',')}}
       budget.presentation.{${budgetFields.join(',')}}
 File: ~/.tracemetis/config.json
@@ -114,7 +118,6 @@ type Path =
       readonly name: string;
       readonly field: (typeof providerFields)[number];
     }
-  | { readonly kind: 'model'; readonly name: string; readonly field: (typeof modelFields)[number] }
   | { readonly kind: 'budget'; readonly name: BudgetName; readonly field: BudgetField };
 
 const pick = <T extends string>(list: readonly T[], value: string | undefined) =>
@@ -140,10 +143,10 @@ function keyPath(key: string): Path {
       const field = pick(providerFields, last);
       if (field) return { kind: 'provider', name, field };
     }
-    if ((section === 'model' || section === 'models') && CONFIG_NAME.test(name)) {
-      const field = pick(modelFields, last);
-      if (field) return { kind: 'model', name, field };
-    }
+    if (section === 'model' || section === 'models')
+      throw new Error(
+        'Model configurations were removed; set agent.provider, agent.model and agent.effort, or the same fields of a stage',
+      );
     if (section === 'budget' || section === 'budgets') {
       const budget = pick(BUDGETS, name);
       const field = pick(budgetFields, last);
@@ -186,10 +189,6 @@ function check(path: Path, value: unknown): asserts value is string {
       break;
     case 'provider':
       if (!CONFIG_NAME.test(value)) throw new Error('Invalid provider name');
-      break;
-    case 'model':
-      if (path.kind !== 'model' && !CONFIG_NAME.test(value))
-        throw new Error(`${key} names a model configuration`);
       break;
     case 'effort':
       if (!EFFORTS.some((e) => e === value)) throw new Error('effort must be low, medium or high');
@@ -242,28 +241,25 @@ function setPath(config: UserConfig, path: Path, value: unknown) {
       config.prefill = value as Prefill;
       return;
     case 'agent':
-      if (path.field === 'client') config.agent.client = value as AgentClientName;
-      else config.agent.model = value;
+      setAgent(config.agent, path.field, value);
       return;
-    case 'stage': {
-      const stage = (config.stages[path.stage] ??= {});
-      if (path.field === 'client') stage.client = value as AgentClientName;
-      else stage.model = value;
+    case 'stage':
+      setAgent((config.stages[path.stage] ??= {}), path.field, value);
       return;
-    }
     case 'provider': {
       const provider = (config.providers[path.name] ??= {});
       if (path.field === 'apiKeyEnv') provider.apiKey = { env: value };
       else if (path.field === 'protocol') provider.protocol = value as Protocol;
       else provider[path.field] = value;
-      return;
-    }
-    case 'model': {
-      const model = (config.models[path.name] ??= {});
-      if (path.field === 'effort') model.effort = value as EffortLevel;
-      else model[path.field] = value;
     }
   }
+}
+
+/** `value` passed `check` for this field. */
+function setAgent(setting: AgentSetting, field: (typeof agentFields)[number], value: string) {
+  if (field === 'client') setting.client = value as AgentClientName;
+  else if (field === 'effort') setting.effort = value as EffortLevel;
+  else setting[field] = value;
 }
 
 function unsetPath(config: UserConfig, path: Path): boolean {
@@ -296,12 +292,6 @@ function unsetPath(config: UserConfig, path: Path): boolean {
       if (!Object.keys(provider).length) delete config.providers[path.name];
       return true;
     }
-    case 'model': {
-      const model = config.models[path.name];
-      if (!model || !drop(model, path.field)) return false;
-      if (!Object.keys(model).length) delete config.models[path.name];
-      return true;
-    }
     case 'budget': {
       const budget = config.budgets[path.name];
       if (!budget || !drop(budget, path.field)) return false;
@@ -315,18 +305,12 @@ function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** A model configuration name not taken yet. */
-function freeName(config: UserConfig, base: string) {
-  let name = base;
-  for (let n = 2; Object.hasOwn(config.models, name); n++) name = `${base}-${n}`;
-  return name;
-}
-
-/** Converts the single-service format: each service becomes a provider and a model. */
+/** Converts the single-service format: each service becomes a provider. */
 function migrate(config: UserConfig, legacy: Record<string, unknown>, path: string) {
   const invalid = () => new Error('Invalid legacy setting in ' + path);
   const services = legacy.services ?? {};
   if (!object(services)) throw invalid();
+  const serviceModels = new Map<string, string>();
   for (const [name, endpoint] of Object.entries(services)) {
     if (!CONFIG_NAME.test(name) || !object(endpoint)) throw invalid();
     const at = (field: (typeof providerFields)[number]): Path => ({
@@ -340,9 +324,8 @@ function migrate(config: UserConfig, legacy: Record<string, unknown>, path: stri
       else if (field === 'apiKey' && object(value) && Object.keys(value).length === 1)
         setPath(config, at('apiKeyEnv'), value.env);
       else if (field === 'apiKey') setPath(config, at('apiKey'), value);
-      else if (field === 'model') setPath(config, { kind: 'model', name, field: 'provider' }, name);
+      else if (field === 'model' && typeof value === 'string') serviceModels.set(name, value);
       else throw invalid();
-      if (field === 'model') setPath(config, { kind: 'model', name, field: 'model' }, value);
     }
     config.providers[name] ??= {};
   }
@@ -354,14 +337,67 @@ function migrate(config: UserConfig, legacy: Record<string, unknown>, path: stri
   const client = string('labeler');
   if (client) setPath(config, { kind: 'agent', field: 'client' }, client);
   const service = string('label_service') ?? string('service');
-  const model = string('label_model');
   if (service && !Object.hasOwn(config.providers, service)) throw invalid();
-  let selected = service && config.models[service]?.model ? service : undefined;
-  if (model && (!selected || config.models[selected]!.model !== model)) {
-    selected = freeName(config, 'label');
-    config.models[selected] = { ...(service ? { provider: service } : {}), model };
+  const model = string('label_model') ?? (service ? serviceModels.get(service) : undefined);
+  if (!model || config.agent.model || config.agent.provider) return;
+  if (service) setPath(config, { kind: 'agent', field: 'provider' }, service);
+  setPath(config, { kind: 'agent', field: 'model' }, model);
+}
+
+type LegacyModel = Partial<Record<(typeof legacyModelFields)[number], string>>;
+
+/** Reads the removed `models` section, to resolve the agents that name one of its entries. */
+function legacyModels(value: unknown, fail: (what: string) => Error) {
+  if (!object(value)) throw fail('models');
+  const models = new Map<string, LegacyModel>();
+  for (const [name, entry] of Object.entries(value)) {
+    if (!CONFIG_NAME.test(name) || !object(entry)) throw fail('model ' + name);
+    const model: LegacyModel = {};
+    for (const [field, v] of Object.entries(entry)) {
+      const known = legacyModelFields.find((f) => f === field);
+      if (!known || typeof v !== 'string') throw fail(`field ${field} of model ${name}`);
+      model[known] = v;
+    }
+    models.set(name, model);
   }
-  if (selected && !config.agent.model) config.agent.model = selected;
+  return models;
+}
+
+/**
+ * The removed `models` section of a file that still has one, to convert choices recorded
+ * elsewhere that name its entries.
+ */
+export async function readLegacyModels(
+  path = defaultConfigPath(),
+): Promise<Map<string, LegacyModel> | undefined> {
+  const data: unknown = await readFile(path, 'utf8').then(
+    (text) => JSON.parse(text) as unknown,
+    () => undefined,
+  );
+  if (!object(data) || data.models === undefined) return undefined;
+  return legacyModels(data.models, (what) => new Error(`Invalid ${what} in ${path}`));
+}
+
+/**
+ * An agent that named a model configuration takes over its provider, model and effort.
+ * Returns whether it did.
+ */
+export function inlineModel(
+  setting: AgentSetting,
+  models: Map<string, LegacyModel>,
+  key = 'agent',
+): boolean {
+  const saved = setting.model === undefined ? undefined : models.get(setting.model);
+  if (!saved) return false;
+  delete setting.model;
+  for (const field of legacyModelFields) {
+    const value = saved[field];
+    if (value === undefined) continue;
+    const path = keyPath(`${key}.${field}`);
+    check(path, value);
+    setAgent(setting, field, value);
+  }
+  return true;
 }
 
 function readAgent(value: unknown, at: (field: string) => Path): AgentSetting {
@@ -371,8 +407,7 @@ function readAgent(value: unknown, at: (field: string) => Path): AgentSetting {
     const path = at(field);
     check(path, v);
     if (path.kind !== 'agent' && path.kind !== 'stage') throw new Error('Unknown agent field');
-    if (path.field === 'client') result.client = v as AgentClientName;
-    else result.model = v;
+    setAgent(result, path.field, v);
   }
   return result;
 }
@@ -396,6 +431,7 @@ export async function readConfig(path = defaultConfigPath()): Promise<UserConfig
   if (!object(data)) throw new Error('Expected a configuration object in ' + path);
   const legacy: Record<string, unknown> = {};
   const fail = (what: string) => new Error(`Invalid ${what} in ${path}`);
+  let models: Map<string, LegacyModel> | undefined;
   try {
     for (const [k, v] of Object.entries(data)) {
       if (retiredKeys.includes(k)) continue;
@@ -421,22 +457,23 @@ export async function readConfig(path = defaultConfigPath()): Promise<UserConfig
           }
           break;
         case 'providers':
-        case 'models':
           if (!object(v)) throw fail(k);
           for (const [name, entry] of Object.entries(v)) {
-            if (!CONFIG_NAME.test(name) || !object(entry)) throw fail(k.slice(0, -1) + ' ' + name);
-            const prefix = (k === 'providers' ? 'provider.' : 'model.') + name + '.';
+            if (!CONFIG_NAME.test(name) || !object(entry)) throw fail('provider ' + name);
+            const prefix = 'provider.' + name + '.';
             for (const [field, value] of Object.entries(entry)) {
-              if (k === 'providers' && field === 'apiKey' && object(value)) {
+              if (field === 'apiKey' && object(value)) {
                 if (Object.keys(value).length !== 1 || !Object.hasOwn(value, 'env'))
                   throw fail('apiKey of ' + name);
                 setPath(config, keyPath(prefix + 'apiKeyEnv'), value.env);
               } else if (field === 'apiKeyEnv') throw fail('field apiKeyEnv');
               else setPath(config, keyPath(prefix + field), value);
             }
-            if (k === 'providers') config.providers[name] ??= {};
-            else config.models[name] ??= {};
+            config.providers[name] ??= {};
           }
+          break;
+        case 'models':
+          models = legacyModels(v, fail);
           break;
         case 'budgets':
           if (!object(v)) throw fail('budgets');
@@ -448,6 +485,13 @@ export async function readConfig(path = defaultConfigPath()): Promise<UserConfig
           break;
         default:
           throw new Error('Unknown top-level key in ' + path);
+      }
+    }
+    if (models) {
+      inlineModel(config.agent, models, 'agent');
+      for (const stage of STAGES) {
+        const setting = config.stages[stage];
+        if (setting) inlineModel(setting, models, 'stage.' + stage);
       }
     }
     if (Object.keys(legacy).length) migrate(config, legacy, path);
@@ -469,7 +513,6 @@ export function serializeConfig(config: UserConfig): Record<string, unknown> {
   const stages = STAGES.filter((s) => config.stages[s] && Object.keys(config.stages[s]).length);
   if (stages.length) out.stages = Object.fromEntries(stages.map((s) => [s, config.stages[s]]));
   if (Object.keys(config.providers).length) out.providers = { ...config.providers };
-  if (Object.keys(config.models).length) out.models = { ...config.models };
   const budgets = BUDGETS.filter((b) => Object.keys(config.budgets[b] ?? {}).length);
   if (budgets.length) out.budgets = Object.fromEntries(budgets.map((b) => [b, config.budgets[b]]));
   return out;
@@ -494,9 +537,6 @@ function entries(config: UserConfig) {
       if (typeof value === 'string') result.set(prefix + field, value);
       else result.set(prefix + 'apiKeyEnv', (value as { env: string }).env);
     }
-  for (const [name, model] of Object.entries(config.models))
-    for (const [field, value] of Object.entries(model))
-      result.set('model.' + name + '.' + field, value as string);
   for (const name of BUDGETS)
     for (const [field, value] of Object.entries(config.budgets[name] ?? {}))
       result.set(`budget.${name}.${field}`, String(value));

@@ -777,10 +777,15 @@ export const sessionsPage: Page = (container, ctx) => {
     let picker: ReturnType<typeof agentPicker> | undefined;
     const agents = h('div', { class: 'agents-choice' }, h('p', { class: 'muted' }, 'Loading…'));
     const note = h('span', { class: 'muted small' });
+    const checked = () => {
+      const problem = picker?.problem();
+      start.disabled = !picker || !!problem;
+      start.title = problem ?? '';
+    };
     const show = (view: ConfigView) => {
       if (!picker) {
         const { choices, from } = prefilled(view);
-        picker = agentPicker(choices);
+        picker = agentPicker(choices, checked);
         note.textContent =
           from === 'last'
             ? 'Prefilled with the choices of your last analysis.'
@@ -788,7 +793,7 @@ export const sessionsPage: Page = (container, ctx) => {
         agents.replaceChildren(picker.element);
       }
       picker.show(view);
-      start.disabled = false;
+      checked();
     };
     const load = () =>
       api.get<ConfigView>('/api/config').then(show, (error: unknown) => {
@@ -854,7 +859,7 @@ export const sessionsPage: Page = (container, ctx) => {
                 rel: 'opener',
                 title: 'Opens Settings in a new tab; saved changes show up here',
               },
-              'Manage providers and models',
+              'Manage providers',
             ),
           ),
           note,
@@ -884,7 +889,7 @@ export const sessionsPage: Page = (container, ctx) => {
           started.length === 1 ? `#/analysis/${encodeURIComponent(started[0]!.id)}` : '#/analyses',
         );
       } catch (error) {
-        start.disabled = false;
+        checked();
         toast((error as Error).message, 'error');
       }
     });

@@ -108,15 +108,16 @@ Decisions made while porting [MIGRATION_ZOOM.md](MIGRATION_ZOOM.md):
   actions gain reads and the run has 69 document snapshots instead of 63.
 - Thinking effort reaches only Claude (SDK `effort` and CLI `--effort`) and the
   Codex command (`model_reasoning_effort`). Codex, Pi and Cursor through AnyAgent
-  ignore it; a model configuration's effort has the same limit.
+  ignore it; a configured effort has the same limit.
 - Tests pin the earlier 8–14 batches with `--batch_min` / `--batch_max` so the
   multi-batch fixtures keep their shape; the default is 22–34.
 - Goal runs and analyses with an older manifest version cannot be resumed; start
   a new output directory.
-- Providers and models are configured separately. A provider is protocol, address
-  and API key; a model configuration is provider (optional), model name and
-  thinking effort (optional). Stages choose an agent and a model configuration.
-  A model configuration without a provider uses the agent's own login.
+- Only providers are named. A provider is protocol, address and API key; the
+  default and each stage choose an agent, a provider (optional), a model name and
+  a thinking effort (optional). A model without a provider uses the agent's own
+  login. Named model configurations were removed: a file's `models` section is
+  still read, and agents that named one take over its fields.
 - The four configurable stages are `label`, `organize`, `name` and `present`.
   Extracting actions from the log is mechanical and has no agent. User-turn
   decisions belong to `label`. Presentation is a stage, so `analyze` configures
@@ -125,12 +126,15 @@ Decisions made while porting [MIGRATION_ZOOM.md](MIGRATION_ZOOM.md):
   the Settings page and `tracemetis config` edit the same file. Old fields
   (`labeler`, `label_model`, `service`, `label_service`, `services`) are migrated
   on read, and the next write saves the new form.
-- A model flag that names no model configuration is a raw model name for the
-  agent's own login, so `--model claude-opus-5.5` keeps working. Saved stage
-  settings must name a configuration. `--services <file>` and `--service` were
-  removed; providers come only from the configuration file.
-- A model configuration's effort replaces every effort the pipeline would send
-  for that stage; without it the pipeline's per-request efforts apply.
+- A provider and its model are taken together from the first layer that sets
+  either (stage flag, shared flag, saved stage, saved default), so
+  `--model claude-opus-5.5` alone runs on the agent's own login. The agent and
+  the effort are each layered on their own. `--services <file>` and `--service`
+  were removed; providers come only from the configuration file.
+- Resume compares each stage's agent, model, provider, effort and endpoint, not
+  service names, so analyses started with model configurations still resume.
+- A configured effort replaces every effort the pipeline would send for that
+  stage; without it the pipeline's per-request efforts apply.
 - Model names are free text. **Discover models** lists `GET /v1/models` (Anthropic
   or bearer authentication) only as a suggestion.
 - Live trees mark only what the last batch changed: new boxes green, updated ones

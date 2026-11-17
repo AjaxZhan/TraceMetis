@@ -36,7 +36,14 @@ import {
   type PresentationState,
 } from './analysis-files.js';
 import { resolveAgents } from './agents.js';
-import { STAGES, readConfig, type UserConfig } from './config.js';
+import {
+  STAGES,
+  inlineModel,
+  readConfig,
+  readLegacyModels,
+  type AgentSetting as SavedAgent,
+  type UserConfig,
+} from './config.js';
 import { configView, discoverModels, saveConfigView } from './config-editor.js';
 import { RunReader } from './frames.js';
 import { writeJson } from './goal-run.js';
@@ -88,14 +95,18 @@ function agentArgs(config: UserConfig, choices: AgentChoices | undefined): strin
   const add = (prefix: string, setting: AgentSetting | undefined, where: string) => {
     if (setting === undefined) return;
     if (!setting || typeof setting !== 'object') throw new HostError(`Invalid choice for ${where}`);
-    const { client, model } = setting;
-    if (client !== undefined && typeof client !== 'string')
-      throw new HostError(`Invalid agent for ${where}`);
-    // A flag may also name a raw model; the dialog offers only model configurations.
-    if (model !== undefined && (typeof model !== 'string' || !Object.hasOwn(config.models, model)))
-      throw new HostError(`${where}: model configuration “${String(model)}” is not defined`);
+    for (const field of ['client', 'provider', 'model', 'effort'] as const) {
+      const value = setting[field];
+      if (value !== undefined && (typeof value !== 'string' || /[\r\n\0]/u.test(value)))
+        throw new HostError(`Invalid ${field} for ${where}`);
+    }
+    const { client, provider, model, effort } = setting;
+    if (provider && !Object.hasOwn(config.providers, provider))
+      throw new HostError(`${where}: provider “${provider}” is not defined`);
     if (client) args.push(`--${prefix}agent`, client);
+    if (provider) args.push(`--${prefix}provider`, provider);
     if (model) args.push(`--${prefix}model`, model);
+    if (effort) args.push(`--${prefix}effort`, effort);
   };
   add('', choices.agent, 'the default');
   for (const [stage, setting] of Object.entries(choices.stages)) {
@@ -104,7 +115,9 @@ function agentArgs(config: UserConfig, choices: AgentChoices | undefined): strin
   }
   const pick = (setting: AgentSetting | undefined) => ({
     ...(setting?.client ? { client: setting.client } : {}),
+    ...(setting?.provider ? { provider: setting.provider } : {}),
     ...(setting?.model ? { model: setting.model } : {}),
+    ...(setting?.effort ? { effort: setting.effort } : {}),
   });
   try {
     resolveAgents(config, {
@@ -294,7 +307,16 @@ export class Workbench implements WebHost {
       (text) => JSON.parse(text) as AgentChoices,
       () => undefined,
     );
-    return last ? { ...view, lastUsed: last } : view;
+    if (!last) return view;
+    // Choices from before model configurations were removed name one; settle them while the
+    // configuration file still describes it.
+    const models = await readLegacyModels(this.options.configPath).catch(() => undefined);
+    if (models) {
+      const settings = [last.agent, ...Object.values(last.stages ?? {})] as SavedAgent[];
+      const changed = settings.map((s) => !!s && inlineModel(s, models)).some(Boolean);
+      if (changed) await writeJson(this.lastUsedPath, last);
+    }
+    return { ...view, lastUsed: last };
   }
 
   async saveConfig(input: ConfigInput): Promise<ConfigView> {
@@ -640,9 +662,10 @@ export class Workbench implements WebHost {
       if (choice === null && stage === 'organize') extra.push('--no_reorg');
       if (!choice) continue;
       extra.push(`--${stage}_agent`, choice.client);
-      // A model configuration brings its provider; the resume check catches edits to it.
-      const model = choice.config ?? choice.model;
-      if (model !== undefined) extra.push(`--${stage}_model`, model);
+      // The resume check catches edits to the provider's address since.
+      if (choice.provider) extra.push(`--${stage}_provider`, choice.provider);
+      if (choice.model !== undefined) extra.push(`--${stage}_model`, choice.model);
+      if (choice.effort) extra.push(`--${stage}_effort`, choice.effort);
     }
     const names = Object.keys(manifest?.inputHashes ?? {});
     if (names.some((n) => n.startsWith('inputs/standards/')))

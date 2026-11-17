@@ -23,6 +23,9 @@ const CALL_TIMEOUT_MS = 240_000;
 /** Already labeled actions shown before each batch. */
 const CONTEXT = 6;
 
+/** A stage's choice as manifests record it; older ones name a model configuration. */
+type RecordedAgent = AgentChoice & { readonly config?: string };
+
 function serviceHash(bindings: unknown) {
   return createHash('sha256').update(JSON.stringify(bindings)).digest('hex');
 }
@@ -30,21 +33,45 @@ function serviceHash(bindings: unknown) {
 /** Flags shared by the analysis commands; values left unset fall back to the saved settings. */
 export const agentFlags = {
   agent: { type: 'string' },
+  provider: { type: 'string' },
   model: { type: 'string' },
-  label_agent: { type: 'string' },
-  label_model: { type: 'string' },
-  organize_agent: { type: 'string' },
-  organize_model: { type: 'string' },
-  name_agent: { type: 'string' },
-  name_model: { type: 'string' },
+  effort: { type: 'string' },
+  ...stageFlags('label'),
+  ...stageFlags('organize'),
+  ...stageFlags('name'),
 } as const;
 
-export function agentOverrides(flags: Partial<Record<keyof typeof agentFlags, string>>) {
+/** `--<stage>_agent`, `_provider`, `_model` and `_effort`. */
+export function stageFlags<S extends string>(stage: S) {
+  const flag = { type: 'string' } as const;
   return {
-    default: { client: flags.agent, model: flags.model },
-    label: { client: flags.label_agent, model: flags.label_model },
-    organize: { client: flags.organize_agent, model: flags.organize_model },
-    name: { client: flags.name_agent, model: flags.name_model },
+    [`${stage}_agent`]: flag,
+    [`${stage}_provider`]: flag,
+    [`${stage}_model`]: flag,
+    [`${stage}_effort`]: flag,
+  } as Record<`${S}_${'agent' | 'provider' | 'model' | 'effort'}`, typeof flag>;
+}
+
+/** One stage's flags, or the defaults' with an empty prefix. */
+export function agentOverride(flags: Readonly<Record<string, unknown>>, prefix = '') {
+  const get = (name: string) => {
+    const value = flags[prefix + name];
+    return typeof value === 'string' ? value : undefined;
+  };
+  return {
+    client: get('agent'),
+    provider: get('provider'),
+    model: get('model'),
+    effort: get('effort'),
+  };
+}
+
+export function agentOverrides(flags: Readonly<Record<string, unknown>>) {
+  return {
+    default: agentOverride(flags),
+    label: agentOverride(flags, 'label_'),
+    organize: agentOverride(flags, 'organize_'),
+    name: agentOverride(flags, 'name_'),
   };
 }
 
@@ -125,7 +152,7 @@ export async function runGoalAnalysis(
       batch.max < batch.min
     ) {
       output.stderr(
-        `Usage: tracemetis analyze-goals <${FORMAT_USAGE}> <trace.jsonl> --out <session.goals.json> [--standards_dir <repo>] [--engine cli|anyagent] [--agent claude|codex|pi|cursor] [--model <model>] [--label_agent <agent>] [--label_model <model>] [--organize_agent <agent>] [--organize_model <model>] [--name_agent <agent>] [--name_model <model>] [--watch | --finish] [--material <reference.md>] [--rounds 3] [--no_names] [--no_reorg] [--compact_window 36] [--batch_min 22] [--batch_max 34] [--run_dir <directory>] [--state_dir <directory>] [--resume]\n`,
+        `Usage: tracemetis analyze-goals <${FORMAT_USAGE}> <trace.jsonl> --out <session.goals.json> [--standards_dir <repo>] [--engine cli|anyagent] [--agent claude|codex|pi|cursor] [--provider <name>] [--model <model>] [--effort low|medium|high] [--<label|organize|name>_{agent,provider,model,effort} <value>] [--watch | --finish] [--material <reference.md>] [--rounds 3] [--no_names] [--no_reorg] [--compact_window 36] [--batch_min 22] [--batch_max 34] [--run_dir <directory>] [--state_dir <directory>] [--resume]\n`,
       );
       return 2;
     }
@@ -282,7 +309,39 @@ export async function runGoalAnalysis(
       namesHash: digest(names),
     };
     if (flags.resume) {
-      if (!isDeepStrictEqual(await savedJson(join(runDirectory, 'manifest.json')), manifest))
+      const saved = (await savedJson(join(runDirectory, 'manifest.json'))) as
+        | (Omit<typeof manifest, 'agents'> & { agents?: Record<string, RecordedAgent | null> })
+        | undefined;
+      // Older runs named each service after a model configuration; hash under the saved names.
+      const savedService = (stage: string) => saved?.agents?.[stage]?.service;
+      const hash = serviceHash(
+        serviceBindings(
+          Object.fromEntries(
+            Object.entries(used).flatMap(([stage, c]) =>
+              c?.service ? [[savedService(stage) ?? c.service, services[c.service]!]] : [],
+            ),
+          ),
+        ),
+      );
+      const names = (agents: Record<string, RecordedAgent | null> | undefined) =>
+        Object.fromEntries(
+          Object.entries(agents ?? {}).map(([stage, c]) => {
+            if (!c) return [stage, null];
+            return [
+              stage,
+              Object.fromEntries(
+                Object.entries(c).filter(([key]) => key !== 'service' && key !== 'config'),
+              ),
+            ];
+          }),
+        );
+      if (
+        !saved ||
+        !isDeepStrictEqual(
+          { ...saved, agents: names(saved.agents) },
+          { ...manifest, agents: names(manifest.agents), serviceHash: hash },
+        )
+      )
         throw new Error('Resumed source, materials, standards or models do not match manifest');
       for (const name of await readdir(runDirectory))
         if (name.startsWith('batch-'))

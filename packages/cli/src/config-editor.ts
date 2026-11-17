@@ -110,28 +110,15 @@ const hint = (key: string) => (key.length > 12 ? `…${key.slice(-4)}` : 'hidden
 
 function issues(config: UserConfig): ConfigIssue[] {
   const result: ConfigIssue[] = [];
-  const used = new Set<string>();
+  const providers = new Set<string>();
   const reference = (field: string, name: string | undefined) => {
     if (!name) return;
-    used.add(name);
-    if (!Object.hasOwn(config.models, name))
-      result.push({ field, message: `“${name}” is selected but not defined.` });
+    if (!Object.hasOwn(config.providers, name))
+      result.push({ field, message: `Provider “${name}” is selected but not defined.` });
+    else providers.add(name);
   };
-  reference('agent.model', config.agent.model);
-  for (const stage of STAGES) reference(`stages.${stage}.model`, config.stages[stage]?.model);
-  const providers = new Set<string>();
-  for (const [name, model] of Object.entries(config.models)) {
-    if (!model.model)
-      result.push({ field: `models.${name}.model`, message: `“${name}” needs a model name.` });
-    if (model.provider) {
-      if (!Object.hasOwn(config.providers, model.provider))
-        result.push({
-          field: `models.${name}.provider`,
-          message: `Provider “${model.provider}” is not defined.`,
-        });
-      else if (used.has(name)) providers.add(model.provider);
-    }
-  }
+  reference('agent.provider', config.agent.provider);
+  for (const stage of STAGES) reference(`stages.${stage}.provider`, config.stages[stage]?.provider);
   for (const [name, provider] of Object.entries(config.providers)) {
     const missing = [!provider.baseURL && 'address', !provider.apiKey && 'API key'].filter(Boolean);
     if (missing.length && providers.has(name))
@@ -177,7 +164,6 @@ export async function configView(path: string): Promise<ConfigView> {
             ? { kind: 'stored' as const, hint: hint(p.apiKey) }
             : { kind: 'env' as const, name: p.apiKey.env, present: !!process.env[p.apiKey.env] },
     })),
-    models: Object.entries(config.models).map(([name, m]) => ({ name, ...m })),
     budgets: Object.fromEntries(
       BUDGETS.flatMap((b) => (config.budgets[b] ? [[b, { ...config.budgets[b] }]] : [])),
     ),
@@ -206,13 +192,8 @@ const unique = (kind: string, names: Set<string>, name: unknown): string => {
 
 /** Replaces the whole file from the editor's form, keeping stored keys it was asked to keep. */
 export async function saveConfigView(path: string, input: ConfigInput): Promise<ConfigView> {
-  if (
-    !input ||
-    typeof input !== 'object' ||
-    !Array.isArray(input.providers) ||
-    !Array.isArray(input.models)
-  )
-    throw new HostError('Expected a configuration with providers and models lists');
+  if (!input || typeof input !== 'object' || !Array.isArray(input.providers))
+    throw new HostError('Expected a configuration with a providers list');
   await writeConfig(path, (old) => {
     const config = emptyConfig();
     if (input.budgets === undefined) config.budgets = old.budgets;
@@ -252,26 +233,11 @@ export async function saveConfigView(path: string, input: ConfigInput): Promise<
       }
       config.providers[name] ??= {};
     }
-    const models = new Set<string>();
-    for (const model of input.models) {
-      const name = unique('Model', models, model?.name);
-      const prefix = `model.${name}.`;
-      if (model.provider) {
-        if (!providers.has(model.provider))
-          throw new HostError(`${prefix}provider: “${model.provider}” is not one of the providers`);
-        apply(config, prefix + 'provider', model.provider);
-      }
-      if (model.model) apply(config, prefix + 'model', model.model);
-      if (model.effort) apply(config, prefix + 'effort', model.effort);
-      config.models[name] ??= {};
-    }
     const agent = (prefix: string, setting: ConfigInput['agent'] | undefined) => {
-      if (setting?.client) apply(config, prefix + 'client', setting.client);
-      if (setting?.model) {
-        if (!models.has(setting.model))
-          throw new HostError(`${prefix}model: “${setting.model}” is not one of the models`);
-        apply(config, prefix + 'model', setting.model);
-      }
+      if (setting?.provider && !providers.has(setting.provider))
+        throw new HostError(`${prefix}provider: “${setting.provider}” is not one of the providers`);
+      for (const field of ['client', 'provider', 'model', 'effort'] as const)
+        if (setting?.[field]) apply(config, prefix + field, setting[field]);
     };
     agent('agent.', input.agent);
     for (const stage of STAGES) agent(`stage.${stage}.`, input.stages?.[stage]);

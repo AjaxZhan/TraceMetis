@@ -5,17 +5,22 @@ import {
   type Services,
 } from '@tracemetis/model-anyagent';
 import type { Effort } from '@tracemetis/runtime';
-import { AGENT_CLIENTS, STAGES, type AgentSetting, type Stage, type UserConfig } from './config.js';
+import {
+  AGENT_CLIENTS,
+  EFFORTS,
+  STAGES,
+  type AgentSetting,
+  type Stage,
+  type UserConfig,
+} from './config.js';
 
 /** What one stage runs on. Names only; credentials stay in `services`. */
 export type AgentChoice = {
   readonly client: AgentClient;
   /** Sent to the agent; without it the agent uses its own default. */
   readonly model?: string;
-  /** Model configuration the model came from. */
-  readonly config?: string;
   readonly provider?: string;
-  /** AnyAgent service that carries the provider; named after the model configuration. */
+  /** AnyAgent service that carries the provider and model; named after the provider. */
   readonly service?: string;
   /** Replaces the effort the pipeline asks for on each call. */
   readonly effort?: Effort;
@@ -28,10 +33,12 @@ export interface ResolvedAgents {
   readonly services: Services;
 }
 
-/** `model` is a model configuration name, or a model name for the agent's own login. */
+/** Command-line choices; a model without a provider is served by the agent's own login. */
 export type AgentOverride = {
   readonly client?: string | undefined;
+  readonly provider?: string | undefined;
   readonly model?: string | undefined;
+  readonly effort?: string | undefined;
 };
 export type AgentOverrides = Partial<Record<Stage | 'default', AgentOverride>>;
 
@@ -44,7 +51,9 @@ export const STAGE_LABELS: Readonly<Record<Stage, string>> = {
 
 /**
  * Picks each stage's agent: command-line flags for the stage, then for every stage, then the
- * stage's saved setting, then the saved default. Missing clients default to Claude.
+ * stage's saved setting, then the saved default. Missing clients default to Claude. A provider
+ * and model are taken together from the first layer that sets either, so a stage that names a
+ * model alone runs it on the agent's own login; the effort is chosen on its own.
  */
 export function resolveAgents(
   config: UserConfig,
@@ -52,6 +61,8 @@ export function resolveAgents(
   engine: 'anyagent' | 'cli' = 'anyagent',
 ): ResolvedAgents {
   const services: Services = Object.create(null);
+  /** Service names by provider and model, so stages that share both share a service. */
+  const named = new Map<string, string>();
   const layers = (stage: Stage): (AgentOverride | AgentSetting | undefined)[] => [
     overrides[stage],
     overrides.default,
@@ -64,38 +75,40 @@ export function resolveAgents(
     if (!AGENT_CLIENTS.some((c) => c === client)) throw new Error('Unsupported agent ' + client);
     if (engine === 'cli' && client !== 'claude' && client !== 'codex')
       throw new Error('The agent command engine supports only claude and codex');
-    const index = all.findIndex((l) => l?.model !== undefined);
-    const reference = all[index]?.model;
-    if (reference === undefined) return { client: client as AgentClient };
-    if (!reference.trim()) throw new Error('Model names must not be empty');
-    const saved = Object.hasOwn(config.models, reference) ? config.models[reference] : undefined;
-    // Flags may name a model directly; saved settings must name a model configuration.
-    if (!saved) {
-      if (index >= 2) throw new Error('Unknown model configuration ' + reference);
-      return { client: client as AgentClient, model: reference };
-    }
-    if (!saved.model) throw new Error(`Model configuration ${reference} has no model name`);
+    const effort = all.find((l) => l?.effort)?.effort;
+    if (effort !== undefined && !EFFORTS.some((e) => e === effort))
+      throw new Error('effort must be ' + EFFORTS.join(', '));
+    const binding = all.find((l) => l?.model !== undefined || l?.provider !== undefined);
+    const model = binding?.model;
+    if (model !== undefined && (!model.trim() || /[\r\n\0]/u.test(model)))
+      throw new Error('Model names must be one non-empty line');
     const choice = {
       client: client as AgentClient,
-      model: saved.model,
-      config: reference,
-      ...(saved.effort ? { effort: saved.effort } : {}),
+      ...(model !== undefined ? { model } : {}),
+      ...(effort ? { effort: effort as Effort } : {}),
     };
-    if (!saved.provider) return choice;
+    const name = binding?.provider;
+    if (!name) return choice;
+    if (model === undefined) throw new Error(`Provider ${name} needs a model name`);
     if (engine === 'cli') throw new Error('Model providers require the anyagent engine');
-    const provider = Object.hasOwn(config.providers, saved.provider)
-      ? config.providers[saved.provider]!
-      : undefined;
-    if (!provider) throw new Error('Unknown model provider ' + saved.provider);
+    const provider = Object.hasOwn(config.providers, name) ? config.providers[name]! : undefined;
+    if (!provider) throw new Error('Unknown model provider ' + name);
     if (!provider.baseURL || !provider.apiKey)
-      throw new Error(`Provider ${saved.provider} needs an address and an API key`);
-    services[reference] = {
-      baseURL: provider.baseURL,
-      model: saved.model,
-      apiKey: provider.apiKey,
-      ...(provider.protocol ? { type: provider.protocol } : {}),
-    };
-    return { ...choice, provider: saved.provider, service: reference };
+      throw new Error(`Provider ${name} needs an address and an API key`);
+    const key = name + '\0' + model;
+    let service = named.get(key);
+    if (!service) {
+      service = name;
+      for (let n = 2; Object.hasOwn(services, service); n++) service = `${name}-${n}`;
+      named.set(key, service);
+      services[service] = {
+        baseURL: provider.baseURL,
+        model,
+        apiKey: provider.apiKey,
+        ...(provider.protocol ? { type: provider.protocol } : {}),
+      };
+    }
+    return { ...choice, provider: name, service };
   };
   const stages = Object.fromEntries(STAGES.map((s) => [s, choose(s)])) as Record<
     Stage,
@@ -107,6 +120,38 @@ export function resolveAgents(
     STAGES.map((s) => stages[s]),
   );
   return { stages, services };
+}
+
+type RecordedChoice = {
+  readonly client: string;
+  readonly model?: string;
+  readonly provider?: string;
+  readonly effort?: string;
+  readonly service?: string;
+};
+
+/**
+ * What a resume must match of each stage: agent, model, provider, effort and the endpoint its
+ * service binds. Service names, and the model configuration older analyses recorded, may differ.
+ */
+export function agentIdentity(
+  agents: Readonly<Record<string, RecordedChoice | null | undefined>> | undefined,
+  bindings: Readonly<Record<string, unknown>> | undefined,
+) {
+  return Object.fromEntries(
+    Object.entries(agents ?? {}).map(([stage, c]) => [
+      stage,
+      c
+        ? {
+            client: c.client,
+            model: c.model ?? null,
+            provider: c.provider ?? null,
+            effort: c.effort ?? null,
+            endpoint: c.service ? (bindings?.[c.service] ?? null) : null,
+          }
+        : null,
+    ]),
+  );
 }
 
 /** Service bindings without credentials, for manifests. */

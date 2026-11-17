@@ -263,8 +263,8 @@ test('the configuration editor never returns stored keys and keeps them across e
   // The form leaves budgets alone.
   await writeFile(path, '{"budgets":{"presentation":{"maxInputTokens":9000000}}}');
   let view = await saveConfigView(path, {
-    agent: { client: 'claude', model: 'sonnet' },
-    stages: { name: { model: 'fast' } },
+    agent: { client: 'claude', provider: 'team', model: 'claude-x', effort: 'high' },
+    stages: { name: { model: 'haiku' } },
     providers: [
       {
         name: 'team',
@@ -274,10 +274,6 @@ test('the configuration editor never returns stored keys and keeps them across e
       },
       { name: 'other', apiKey: { kind: 'env', name: 'TRACEMETIS_TEST_UNSET_KEY' } },
     ],
-    models: [
-      { name: 'sonnet', provider: 'team', model: 'claude-x', effort: 'high' },
-      { name: 'fast', model: 'haiku' },
-    ],
   });
   assert.ok(!JSON.stringify(view).includes(secret));
   assert.deepEqual(view.providers[0]!.apiKey, { kind: 'stored', hint: '…6789' });
@@ -286,15 +282,20 @@ test('the configuration editor never returns stored keys and keeps them across e
     name: 'TRACEMETIS_TEST_UNSET_KEY',
     present: false,
   });
-  assert.deepEqual(view.stages, { name: { model: 'fast' } });
+  assert.deepEqual(view.stages, { name: { model: 'haiku' } });
   assert.ok(view.issues.some((i) => i.field === 'providers.other.apiKey'));
   const file = JSON.parse(await readFile(path, 'utf8'));
   assert.equal(file.providers.team.apiKey, secret);
-  assert.deepEqual(file.models.sonnet, { provider: 'team', model: 'claude-x', effort: 'high' });
+  assert.deepEqual(file.agent, {
+    client: 'claude',
+    provider: 'team',
+    model: 'claude-x',
+    effort: 'high',
+  });
 
   // Renaming keeps the stored key; Codex on an Anthropic provider is flagged.
   view = await saveConfigView(path, {
-    agent: { client: 'codex', model: 'sonnet' },
+    agent: { client: 'codex', provider: 'renamed', model: 'claude-x' },
     stages: {},
     providers: [
       {
@@ -305,7 +306,6 @@ test('the configuration editor never returns stored keys and keeps them across e
         apiKey: { kind: 'keep' },
       },
     ],
-    models: [{ name: 'sonnet', provider: 'renamed', model: 'claude-x' }],
   });
   const saved = JSON.parse(await readFile(path, 'utf8'));
   assert.equal(saved.providers.renamed.apiKey, secret);
@@ -323,22 +323,20 @@ test('the configuration editor never returns stored keys and keeps them across e
       agent: {},
       stages: {},
       providers: [{ name: 'bad', baseURL: 'ftp://x', apiKey: { kind: 'none' } }],
-      models: [],
     }),
     /baseURL/,
   );
   await assert.rejects(
-    saveConfigView(path, { agent: { model: 'ghost' }, stages: {}, providers: [], models: [] }),
-    /not one of the models/,
-  );
-  await assert.rejects(
     saveConfigView(path, {
       agent: {},
-      stages: {},
+      stages: { name: { provider: 'ghost', model: 'x' } },
       providers: [],
-      models: [{ name: 'm', provider: 'ghost', model: 'x' }],
     }),
     /not one of the providers/,
+  );
+  await assert.rejects(
+    saveConfigView(path, { agent: { effort: 'extreme' }, stages: {}, providers: [] }),
+    /effort/,
   );
   assert.equal(await readFile(path, 'utf8'), before, 'a rejected edit leaves the file unchanged');
 });
@@ -346,7 +344,7 @@ test('the configuration editor never returns stored keys and keeps them across e
 test('the configuration editor shows, replaces and clears budgets', async (t) => {
   const path = join(await temporary(t), 'config.json');
   await writeFile(path, '{"budgets":{"presentation":{"maxInputTokens":9000000}}}');
-  const form = { agent: {}, stages: {}, providers: [], models: [] };
+  const form = { agent: {}, stages: {}, providers: [] };
   let view = await configView(path);
   assert.deepEqual(view.budgets, { presentation: { maxInputTokens: 9_000_000 } });
   assert.equal(view.options.budgets.goals?.maxRepairRounds, undefined);
@@ -376,7 +374,7 @@ test('the configuration editor shows, replaces and clears budgets', async (t) =>
   assert.equal(JSON.parse(await readFile(path, 'utf8')).budgets, undefined);
 });
 
-test('old single-service files are migrated into providers, models and the default agent', async (t) => {
+test('old single-service files are migrated into providers and the default agent', async (t) => {
   const root = await temporary(t);
   const path = join(root, 'config.json');
   await writeFile(
@@ -402,10 +400,34 @@ test('old single-service files are migrated into providers, models and the defau
     baseURL: 'https://gw.example',
     apiKey: { env: 'K' },
   });
-  assert.deepEqual(config.models.team, { provider: 'team', model: 'default-x' });
-  assert.deepEqual(config.models.label, { provider: 'team', model: 'gpt-x' });
-  assert.deepEqual(config.agent, { client: 'codex', model: 'label' });
+  assert.deepEqual(config.agent, { client: 'codex', provider: 'team', model: 'gpt-x' });
   assert.deepEqual(serializeConfig(config).services, undefined);
+});
+
+test('agents that named a model configuration take over its provider, model and effort', async (t) => {
+  const path = join(await temporary(t), 'config.json');
+  await writeFile(
+    path,
+    JSON.stringify({
+      agent: { client: 'claude', model: 'deep' },
+      stages: { name: { model: 'fast' }, present: { model: 'not-a-configuration' } },
+      providers: { gw: { protocol: 'litellm', baseURL: 'https://gw.example', apiKey: 'k' } },
+      models: {
+        deep: { provider: 'gw', model: 'opus-x', effort: 'high' },
+        fast: { model: 'haiku' },
+      },
+    }),
+  );
+  const config = await readConfig(path);
+  assert.deepEqual(config.agent, {
+    client: 'claude',
+    provider: 'gw',
+    model: 'opus-x',
+    effort: 'high',
+  });
+  assert.deepEqual(config.stages.name, { model: 'haiku' });
+  assert.deepEqual(config.stages.present, { model: 'not-a-configuration' });
+  assert.equal(serializeConfig(config).models, undefined);
 });
 
 test('model discovery asks the provider with its protocol and never echoes the key', async (t) => {
@@ -449,7 +471,6 @@ test('model discovery asks the provider with its protocol and never echoes the k
         apiKey: { kind: 'value', value: secret },
       },
     ],
-    models: [],
   });
   const anthropic = await discoverModels(path, {
     provider: {
@@ -482,7 +503,7 @@ test('start dialog choices become analysis flags, are validated and are remember
     JSON.stringify({
       prefill: 'settings',
       agent: { client: 'claude' },
-      models: { fast: { model: 'haiku' }, deep: { model: 'opus' } },
+      providers: { gw: { protocol: 'litellm', baseURL: 'https://gw.example', apiKey: 'k' } },
     }),
   );
   const file = join(root, 'log.jsonl');
@@ -507,9 +528,16 @@ test('start dialog choices become analysis flags, are validated and are remember
   await assert.rejects(
     workbench.startAnalyses({
       sessions: [entry.id],
-      agents: { agent: { model: 'missing' }, stages: {} },
+      agents: { agent: { provider: 'missing', model: 'x' }, stages: {} },
     }),
     /“missing” is not defined/,
+  );
+  await assert.rejects(
+    workbench.startAnalyses({
+      sessions: [entry.id],
+      agents: { agent: {}, stages: { name: { provider: 'gw' } } },
+    }),
+    /needs a model name/,
   );
   await assert.rejects(
     workbench.startAnalyses({
@@ -521,8 +549,11 @@ test('start dialog choices become analysis flags, are validated and are remember
   assert.equal(calls.length, 0);
 
   const agents = {
-    agent: { client: 'codex', model: 'deep' },
-    stages: { name: { model: 'fast' }, present: { client: 'claude' } },
+    agent: { client: 'codex', model: 'opus' },
+    stages: {
+      name: { provider: 'gw', model: 'fast-x', effort: 'low' },
+      present: { client: 'claude' },
+    },
   };
   const [started] = await workbench.startAnalyses({ sessions: [entry.id], agents });
   const deadline = Date.now() + 10_000;
@@ -530,8 +561,11 @@ test('start dialog choices become analysis flags, are validated and are remember
   const args = calls[0]!;
   const flag = (name: string) => args[args.indexOf(name) + 1];
   assert.equal(flag('--agent'), 'codex');
-  assert.equal(flag('--model'), 'deep');
-  assert.equal(flag('--name_model'), 'fast');
+  assert.equal(flag('--model'), 'opus');
+  assert.ok(!args.includes('--provider'));
+  assert.equal(flag('--name_provider'), 'gw');
+  assert.equal(flag('--name_model'), 'fast-x');
+  assert.equal(flag('--name_effort'), 'low');
   assert.equal(flag('--present_agent'), 'claude');
   assert.ok(!args.includes('--label_agent'), 'stages without a choice follow the default');
   assert.deepEqual((await workbench.config()).lastUsed, agents);
@@ -545,4 +579,14 @@ test('start dialog choices become analysis flags, are validated and are remember
   await workbench.control(started!.id, 'resume');
   while (calls.length < 2 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(calls[1], args);
+
+  // Choices remembered from before model configurations were removed are settled once.
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  config.models = { deep: { provider: 'gw', model: 'opus-x', effort: 'high' } };
+  await writeFile(configPath, JSON.stringify(config));
+  const lastPath = join(root, 'work', 'analyses', 'last-agents.json');
+  await writeFile(lastPath, JSON.stringify({ agent: { model: 'deep' }, stages: {} }));
+  const settled = { agent: { provider: 'gw', model: 'opus-x', effort: 'high' }, stages: {} };
+  assert.deepEqual((await workbench.config()).lastUsed, settled);
+  assert.deepEqual(JSON.parse(await readFile(lastPath, 'utf8')), settled);
 });

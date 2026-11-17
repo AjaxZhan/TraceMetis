@@ -1,10 +1,15 @@
 {
   "engine": "anyagent",
-  "agent": { "client": "claude", "model": "opus" },
+  "agent": {
+    "client": "claude",
+    "provider": "claude-gateway",
+    "model": "claude-opus-5.5",
+    "effort": "high"
+  },
   "stages": {
-    "organize": { "model": "opus-fast" },
-    "name": { "client": "codex", "model": "gpt" },
-    "present": { "model": "opus-fast" }
+    "organize": { "effort": "low" },
+    "name": { "client": "codex", "provider": "openai-gateway", "model": "gpt-6.1-sol" },
+    "present": { "effort": "low" }
   },
   "providers": {
     "claude-gateway": {
@@ -17,12 +22,6 @@
       "baseURL": "https://your-codex-endpoint.example/v1",
       "apiKey": { "env": "CODEX_API_KEY" }
     }
-  },
-  "models": {
-    "opus": { "provider": "claude-gateway", "model": "claude-opus-5.5", "effort": "high" },
-    "opus-fast": { "provider": "claude-gateway", "model": "claude-opus-5.5", "effort": "low" },
-    "gpt": { "provider": "openai-gateway", "model": "gpt-6.1-sol" },
-    "native-sonnet": { "model": "claude-sonnet-5" }
   },
   "budgets": {
     "presentation": { "maxInputTokens": 12000000 }

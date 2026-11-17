@@ -1480,7 +1480,7 @@ pre.log {
 }
 
 .modal.wide {
-  width: min(920px, calc(100vw - 32px));
+  width: min(1000px, calc(100vw - 32px));
 }
 
 .modal::backdrop {
@@ -2958,6 +2958,48 @@ body.static .page.page-analysis {
 
 .stage-row select {
   width: 100%;
+}
+
+.agent-table .stage-row {
+  grid-template-columns:
+    minmax(140px, 1.1fr) minmax(96px, 0.7fr) minmax(120px, 0.8fr) minmax(210px, 1.7fr)
+    minmax(116px, 0.75fr);
+  align-items: start;
+}
+
+.agent-table .stage-row.head-row {
+  align-items: center;
+}
+
+.agent-table .stage-row.default-row {
+  background: var(--surface-2);
+}
+
+.agent-table .model-cell .inline {
+  flex-wrap: nowrap;
+}
+
+.agent-table .model-cell .combo {
+  max-width: none;
+}
+
+.agent-table .model-cell .button {
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  .agent-table .stage-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .agent-table .stage-row .stage-name,
+  .agent-table .stage-row .model-cell {
+    grid-column: 1 / -1;
+  }
+
+  .agent-table .stage-row.head-row {
+    display: none;
+  }
 }
 
 .budget-table {

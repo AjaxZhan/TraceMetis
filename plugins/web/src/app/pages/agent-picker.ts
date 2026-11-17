@@ -1,18 +1,20 @@
-import type {
-  AgentChoices,
-  AgentSetting,
-  AnalysisStage,
-  ConfigView,
-} from '../../shared/protocol.js';
+import type { AgentChoices, AnalysisStage, ConfigView } from '../../shared/protocol.js';
+import {
+  BUILT_IN,
+  STAGES,
+  agentTable,
+  discoveries,
+  isEmpty,
+  resolveRow,
+  rowOf,
+  rowsOf,
+  savedProviderInput,
+  settingOf,
+  tableProblems,
+  type Fallback,
+  type Field,
+} from '../agent-table.js';
 import { h, replace } from '../dom.js';
-
-const STAGES: readonly AnalysisStage[] = ['label', 'organize', 'name', 'present'];
-
-type Field = 'client' | 'model';
-interface Choice {
-  client: string;
-  model: string;
-}
 
 /** The start dialog's choices, prefilled as the settings ask: the last start, or the settings. */
 export function prefilled(view: ConfigView): { choices: AgentChoices; from: 'last' | 'settings' } {
@@ -23,114 +25,68 @@ export function prefilled(view: ConfigView): { choices: AgentChoices; from: 'las
 }
 
 /**
- * Agent and model selects for the default and each stage. An empty choice keeps what the
- * settings say, and its label names that.
+ * Agent, provider, model and effort for the default and each stage. An empty choice keeps
+ * what the settings say, and its label names that. `changed` runs after every edit.
  */
-export function agentPicker(initial: AgentChoices) {
+export function agentPicker(initial: AgentChoices, changed: () => void = () => {}) {
   let view: ConfigView | undefined;
-  const choice = (s: AgentSetting | undefined): Choice => ({
-    client: s?.client ?? '',
-    model: s?.model ?? '',
-  });
-  const state = {
-    agent: choice(initial.agent),
-    stages: Object.fromEntries(STAGES.map((s) => [s, choice(initial.stages[s])])) as Record<
-      AnalysisStage,
-      Choice
-    >,
-  };
+  const state = rowsOf(initial.agent, initial.stages);
   const element = h('div', { class: 'agent-picker' });
+  const found = discoveries((name) => {
+    const p = view?.providers.find((x) => x.name === name);
+    return p && savedProviderInput(p);
+  });
+  const providers = () => view?.providers.map((p) => p.name) ?? [];
 
-  const agentLabel = (id: string) => view?.options.agents.find((a) => a.id === id)?.label ?? id;
-  const shown = (field: Field, value: string | undefined) =>
-    field === 'client' ? agentLabel(value || 'claude') : value || 'the agent’s default model';
-  /** What an empty select falls back to. */
-  const fallback = (stage: AnalysisStage | undefined, field: Field) => {
-    if (!stage) return `As in Settings (${shown(field, view!.agent[field])})`;
-    if (state.agent[field]) return `Same as default (${shown(field, state.agent[field])})`;
-    const saved = view!.stages[stage]?.[field] ?? view!.agent[field];
-    return `As in Settings (${shown(field, saved)})`;
+  const savedDefault = () => resolveRow(rowOf(view!.agent), BUILT_IN);
+  const fallback = (stage: AnalysisStage | undefined): Fallback => {
+    if (!stage) return { base: savedDefault(), from: () => 'As in Settings' };
+    const saved = resolveRow(rowOf(view!.stages[stage]), savedDefault());
+    const d = state.agent;
+    const own = (field: Field) =>
+      field === 'provider' || field === 'model' ? !!(d.provider || d.model.trim()) : !!d[field];
+    return {
+      base: resolveRow(d, saved),
+      from: (field) => (own(field) ? 'Same as default' : 'As in Settings'),
+    };
   };
 
-  const select = (stage: AnalysisStage | undefined, field: Field) => {
-    const target = stage ? state.stages[stage] : state.agent;
-    const names =
-      field === 'client' ? view!.options.agents.map((a) => a.id) : view!.models.map((m) => m.name);
-    // A model configuration deleted since the last start is not offered.
-    if (!names.includes(target[field])) target[field] = '';
-    const control = h(
-      'select',
-      {
-        'aria-label': `${field === 'client' ? 'Agent' : 'Model'} for ${stage ?? 'every stage'}`,
-        onchange: (e: Event) => {
-          target[field] = (e.target as HTMLSelectElement).value;
-          // Stage labels name the default.
-          if (!stage) render();
-        },
-      },
-      h('option', { value: '' }, fallback(stage, field)),
-      names.map((n) => h('option', { value: n }, field === 'client' ? agentLabel(n) : n)),
-    );
-    control.value = target[field];
-    return control;
-  };
-
+  let table: ReturnType<typeof agentTable> | undefined;
   function render() {
     if (!view) return;
-    const v = view;
-    const row = (name: string, note: string, stage: AnalysisStage | undefined) =>
-      h(
-        'div',
-        { class: `stage-row${stage ? '' : ' default-row'}` },
-        h(
-          'div',
-          { class: 'stage-name' },
-          h('b', null, name),
-          h('span', { class: 'muted small' }, note),
-        ),
-        select(stage, 'client'),
-        select(stage, 'model'),
-      );
-    replace(
-      element,
-      h(
-        'div',
-        { class: 'stage-table' },
-        h(
-          'div',
-          { class: 'stage-row head-row' },
-          h('span', null, 'Stage'),
-          h('span', null, 'Agent'),
-          h('span', null, 'Model'),
-        ),
-        row('Default', 'Every stage without its own choice', undefined),
-        STAGES.map((s) => {
-          const option = v.options.stages.find((o) => o.id === s);
-          return row(option?.label ?? s, option?.description ?? '', s);
-        }),
-      ),
-    );
+    table = agentTable({
+      view,
+      rows: state,
+      providers,
+      discoveries: found,
+      fallback,
+      changed: (rebuild) => {
+        if (rebuild) render();
+        else table?.refresh();
+        changed();
+      },
+    });
+    replace(element, table.element);
   }
 
   return {
     element,
-    /** New settings keep the choices that still exist. */
+    /** New settings keep the choices; a provider deleted since shows as a problem. */
     show(next: ConfigView) {
       view = next;
       render();
     },
+    /** The first problem of the choices, if any. */
+    problem(): string | undefined {
+      return [...tableProblems(state, providers()).values()][0];
+    },
     value(): AgentChoices {
-      const setting = (c: Choice): AgentSetting => ({
-        ...(c.client ? { client: c.client } : {}),
-        ...(c.model ? { model: c.model } : {}),
-      });
       return {
-        agent: setting(state.agent),
+        agent: settingOf(state.agent),
         stages: Object.fromEntries(
-          STAGES.flatMap((s) => {
-            const value = setting(state.stages[s]);
-            return Object.keys(value).length ? [[s, value]] : [];
-          }),
+          STAGES.flatMap((s) =>
+            isEmpty(state.stages[s]) ? [] : [[s, settingOf(state.stages[s])]],
+          ),
         ),
       };
     },

@@ -12,8 +12,14 @@ import {
 import { parseConfig as presentationConfig } from '@tracemetis/presentation';
 import { originFile } from '@tracemetis/trajectory';
 import { readConfig, type UserConfig } from './config.js';
-import { agentFlags, agentOverrides, runGoalAnalysis } from './analyze.js';
-import { resolveAgents, serviceBindings } from './agents.js';
+import {
+  agentFlags,
+  agentOverride,
+  agentOverrides,
+  runGoalAnalysis,
+  stageFlags,
+} from './analyze.js';
+import { agentIdentity, resolveAgents, serviceBindings } from './agents.js';
 import { runPresentation } from './presentation.js';
 import { readStandards } from './standards.js';
 import { writeJson, writeText } from './goal-run.js';
@@ -22,11 +28,10 @@ import type { CliOutput } from './index.js';
 import { FORMAT_USAGE, isFormat } from './trajectory.js';
 
 const usage = `Usage: tracemetis analyze <${FORMAT_USAGE}> <trace.jsonl> --out <directory>
-  [--agent claude|codex|pi|cursor] [--model <model>]
-  [--label_agent <agent>] [--label_model <model>]
-  [--organize_agent <agent>] [--organize_model <model>]
-  [--name_agent <agent>] [--name_model <model>]
-  [--present_agent <agent>] [--present_model <model>]
+  [--agent claude|codex|pi|cursor] [--provider <name>] [--model <model>]
+  [--effort low|medium|high]
+  [--<stage>_agent <agent>] [--<stage>_provider <name>] [--<stage>_model <model>]
+  [--<stage>_effort <effort>]   with <stage> label, organize, name or present
   [--material <file>] [--standards_dir <directory>] [--rounds 3]
   [--no_reorg] [--compact_window 36] [--batch_min 22] [--batch_max 34]
   [--concurrency 3] [--state_dir <directory>] [--resume] [--retry_output_tokens <limit>]
@@ -47,10 +52,10 @@ Run --resume --finish once the agent has ended to complete the tree and its deta
 While it runs, the tree is shown in the browser: a running "tracemetis serve" lists it, or a
 temporary viewer starts and prints its address. --no_serve turns this off.
 Each stage (label: group actions into goals, organize, name, present: detail cards) runs on
-the agent and model chosen for it with --<stage>_agent / --<stage>_model, else --agent /
---model, else the stage's saved setting, else the saved default agent (see "tracemetis
-config"). A model is the name of a saved model configuration, which brings its provider and
-thinking effort, or a model name for the agent's own login.
+the agent, provider, model and thinking effort chosen for it with the --<stage>_ flags, else
+the flags without a stage, else the stage's saved setting, else the saved default (see
+"tracemetis config"). A provider and its model are chosen together: a model given without a
+provider runs on the agent's own login. A provider is one saved in the settings.
 Use --resume with the same input and model settings to continue an interrupted run.
 `;
 
@@ -177,8 +182,7 @@ export async function runAnalysis(
           resume: { type: 'boolean' },
           help: { type: 'boolean', short: 'h' },
           ...agentFlags,
-          present_agent: { type: 'string' },
-          present_model: { type: 'string' },
+          ...stageFlags('present'),
           material: { type: 'string', multiple: true },
           standards_dir: { type: 'string' },
           rounds: { type: 'string', default: '3' },
@@ -232,7 +236,7 @@ export async function runAnalysis(
     const config = host.configuration ?? (await readConfig());
     const agents = resolveAgents(config, {
       ...agentOverrides(v),
-      present: { client: v.present_agent, model: v.present_model },
+      present: agentOverride(v, 'present_'),
     });
     const { stages, services } = agents;
     const used = {
@@ -328,7 +332,15 @@ export async function runAnalysis(
       // Older analyses recorded a hash of the copy; it is checked against the original instead.
       const savedHashes = { ...saved.inputHashes };
       delete savedHashes[SNAPSHOT];
-      if (identity({ ...saved, inputHashes: savedHashes }) !== identity(manifest))
+      const comparable = (m: typeof manifest) => ({
+        ...m,
+        agents: agentIdentity(m.agents, m.serviceBindings),
+        serviceBindings: undefined,
+      });
+      if (
+        identity(comparable({ ...saved, inputHashes: savedHashes })) !==
+        identity(comparable(manifest))
+      )
         throw new Error(
           'Resume input, materials, standards or models differ from the saved analysis; use a new output directory',
         );

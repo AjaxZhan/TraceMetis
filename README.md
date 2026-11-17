@@ -138,9 +138,9 @@ timeline replay and embedded raw events. Default goal rules ship with the CLI;
 User Agent configuration and authentication apply by default. No TraceMetis
 config file or model flag is required, so the command can be as short as `tracemetis analyze codex <rollout.jsonl> --out <directory>`.
 All model stages use AnyAgent. Each [stage](#stages-agents-and-models) can run on its own
-agent and model (`--label_agent`, `--present_model`, …; `--agent` and `--model` set every
-stage). Authentication follows the current user’s Agent configuration unless the chosen
-model configuration names a provider. The command validates every stage's agent, model and
+agent, provider, model and effort (`--label_agent`, `--present_model`, …; `--agent`,
+`--provider`, `--model` and `--effort` set every stage). Authentication follows the current
+user’s Agent configuration unless a provider is chosen. The command validates every stage's agent, model and
 provider before starting model calls.
 
 The output directory must be new. To continue an interrupted run, repeat the
@@ -215,7 +215,7 @@ unless explicitly configured. Analysis instructions, tool restrictions and
 output budgets remain controlled by the pipeline.
 
 [config.example.json](config.example.json) demonstrates all supported top-level
-configuration fields, providers and model configurations. It is documentation, not an
+configuration fields and providers. It is documentation, not an
 active configuration: TraceMetis never loads this example automatically.
 The example values are illustrative overrides, not application defaults.
 
@@ -245,44 +245,46 @@ Turning a log into actions is mechanical. The model work has four stages:
 | `present`  | Write the detail cards (`analyze` and `generate-presentation`) |
 
 Each stage uses an agent (`claude`, `codex`, `pi` or `cursor`) and, optionally, a
-model configuration. A model configuration names a model and, optionally, a provider
-and a thinking effort. A provider is an endpoint: protocol, address and API key. A
-model configuration without a provider uses the agent's own login with that model name.
+provider, a model name and a thinking effort. A provider is an endpoint: protocol, address
+and API key. A model without a provider runs on the agent's own login.
 
 | Field                       | Meaning                                                           |
 | --------------------------- | ----------------------------------------------------------------- |
 | `engine`                    | `anyagent` or `cli`; the complete `analyze` command uses AnyAgent |
 | `agent.client`              | Default agent for every stage (default: Claude)                   |
-| `agent.model`               | Default model configuration for every stage                       |
-| `stages.<stage>.client`     | Agent for one stage                                               |
-| `stages.<stage>.model`      | Model configuration for one stage                                 |
+| `agent.provider`            | Default provider; omit to use the agent's own login               |
+| `agent.model`               | Default model name sent to the agent; any name is accepted        |
+| `agent.effort`              | `low`, `medium` or `high`; replaces the pipeline's efforts        |
+| `stages.<stage>.*`          | The same four fields for one stage                                |
 | `providers.<name>.protocol` | `anthropic-compatible`, `openai-compatible`, or `litellm`         |
 | `providers.<name>.baseURL`  | Endpoint address                                                  |
 | `providers.<name>.apiKey`   | API key string, or `{ "env": "VARIABLE" }`                        |
-| `models.<name>.provider`    | Provider name; omit to use the agent's own login                  |
-| `models.<name>.model`       | Model name sent to the agent; any name is accepted                |
-| `models.<name>.effort`      | `low`, `medium`, `high` or `max`; replaces the pipeline's efforts |
 
-Each stage takes its agent and model from, in order: the stage's flag (`--label_agent`,
-`--label_model`, `--organize_*`, `--name_*`, `--present_*`), the shared flag (`--agent`,
-`--model`), the saved `stages.<stage>`, then the saved `agent`. A model flag that names a
-model configuration uses it; any other value is a model name for the agent's own login.
-Saved settings must name a model configuration. Without any model, the agent chooses its
-user-configured model; TraceMetis does not send a replacement.
+Each stage takes its settings from, in order: the stage's flags (`--label_agent`,
+`--label_provider`, `--label_model`, `--label_effort`, and the same for `organize`, `name`
+and `present`), the shared flags (`--agent`, `--provider`, `--model`, `--effort`), the saved
+`stages.<stage>`, then the saved `agent`. The agent and the effort are each taken from the
+first place that sets them. A provider and its model go together: they come from the first
+place that sets either, so a stage that names only a model runs it on the agent's own login
+even when the default has a provider, and a provider needs a model name. Without any model,
+the agent chooses its user-configured model; TraceMetis does not send a replacement.
 
 Without a model effort, the pipeline picks one per request (high for labeling and
 consolidation, low for user turns and naming, medium for naming fixes). Only Claude and
 the Codex CLI honor efforts. Claude requires Anthropic Messages providers; Codex requires
 Responses. An incomplete or incompatible provider fails before any model call; it does
 not fall back to native login. Old files with `labeler`, `label_model`, `service`,
-`label_service` and `services` are read as providers, models and the default agent, and
-the next write saves the new form. The retired `reviewer`, `review_model` and
+`label_service` and `services` are read as providers and the default agent. The removed
+`models` section of named model configurations is still read: an agent or stage that named
+one takes over its provider, model and effort. The next write saves the new form. The retired `reviewer`, `review_model` and
 `review_service` keys are ignored. JSON comments are not supported.
 
-The Settings page of `tracemetis serve` edits the same file. Adding a model there offers
-**Discover models**, which lists the provider's models (`GET /v1/models`, with
-Anthropic or bearer authentication) when the provider supports it. A model name that is
-not listed can still be typed. Stored API keys are never sent back to the page.
+The Settings page of `tracemetis serve` edits the same file. Each row of its agents table,
+the default and every stage, has an agent, a provider, a model name and a thinking effort.
+With a provider chosen, **Discover models** lists the provider's models (`GET /v1/models`,
+with Anthropic or bearer authentication) when the provider supports it, and the model field
+then offers them as well as taking typed text. A model name that is not listed can still be
+typed. Stored API keys are never sent back to the page.
 
 ### Command-line configuration
 
@@ -331,8 +333,8 @@ npm start -- analyze claude-code examples/g5c/raw/session.jsonl \
 ```
 
 If Claude reports `Not logged in`, check the launching user's Claude login and
-settings, or the chosen provider. A model flag that is not a model configuration
-selects a model without changing authentication. Changing a failed run's agents,
+settings, or the chosen provider. A model flag without a provider selects a model without
+changing authentication. Changing a failed run's agents,
 models or provider addresses requires a new output directory; rotating an API key
 alone permits `--resume`.
 
@@ -487,7 +489,7 @@ isolation behavior is unchanged for other applications. Selecting an explicit
 provider disables Claude user settings for that call and uses the provider's
 credentials. Child environment overrides never mutate the host's `process.env`.
 
-Providers come from the saved model configurations. Claude uses Anthropic
+Providers come from the saved configuration. Claude uses Anthropic
 Messages, Codex uses Responses, and Pi supports Chat Completions and Anthropic
 Messages. Cursor does not support custom endpoints.
 
