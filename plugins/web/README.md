@@ -27,6 +27,11 @@ Select one or more sessions and choose **Analyze** (a completed log) or **Watch 
 time. A watched analysis can be finished from its page once the agent has ended, which runs
 the final batch and the detail cards.
 
+Settings shows each provider and model configuration as a tab (`+` adds one). A tab's
+**Save** and **Delete** write only that item and leave other unsaved edits pending; the bottom
+bar saves everything. **Restore defaults** clears the default agent and model, each stage's
+choices and the engine, and keeps providers and models.
+
 A session analyzed before shows **View** (its latest analysis) and **Re-analyze**, which
 starts another, separate analysis after a warning; earlier ones are kept. A session with an
 analysis running or queued links to it instead and cannot be started again, by the page or the

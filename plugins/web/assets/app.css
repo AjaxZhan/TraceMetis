@@ -1084,6 +1084,88 @@ pre.log {
   grid-template-columns: 150px minmax(0, 1fr);
 }
 
+.tabbed {
+  margin: 14px 0;
+}
+
+.item-tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border);
+}
+
+.item-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: -1px;
+  padding: 7px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px 8px 0 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.item-tab:hover {
+  color: var(--text);
+  background: var(--surface-3);
+}
+
+.item-tab.on {
+  border-color: var(--border);
+  border-bottom-color: var(--surface-2);
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 650;
+}
+
+.item-tab .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.item-tab.dirty .dot {
+  background: var(--run);
+}
+
+.item-tab.invalid .dot {
+  background: var(--bad);
+}
+
+.item-tab.add {
+  padding: 4px 12px;
+  font-family: inherit;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.item-panel .service-card {
+  border-top: 0;
+  border-radius: 0 0 12px 12px;
+}
+
+.item-empty {
+  padding: 14px 4px;
+}
+
+.item-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
 .inline {
   display: flex;
   flex-wrap: wrap;

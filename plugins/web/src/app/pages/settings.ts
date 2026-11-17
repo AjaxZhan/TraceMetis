@@ -9,7 +9,7 @@ import type {
 } from '../../shared/protocol.js';
 import { api } from '../api.js';
 import type { Page } from '../app.js';
-import { h, replace, toast, type Child } from '../dom.js';
+import { h, modal, replace, toast, type Child } from '../dom.js';
 
 interface DraftProvider {
   name: string;
@@ -28,6 +28,7 @@ interface DraftProvider {
 
 interface DraftModel {
   name: string;
+  previousName?: string;
   provider: string;
   model: string;
   effort: string;
@@ -82,6 +83,7 @@ function draftOf(view: ConfigView): Draft {
     })),
     models: view.models.map((m) => ({
       name: m.name,
+      previousName: m.name,
       provider: m.provider ?? '',
       model: m.model ?? '',
       effort: m.effort ?? '',
@@ -220,13 +222,57 @@ function preview(draft: Draft): string {
   return JSON.stringify(out, null, 2);
 }
 
+type Kind = 'provider' | 'model';
+type Item = DraftProvider | DraftModel;
+const itemsOf = (d: Draft, kind: Kind): Item[] => (kind === 'provider' ? d.providers : d.models);
+
+/**
+ * The saved configuration with one item of the draft saved or deleted, in the draft's order.
+ * Unsaved edits to other items are left out; references follow a rename or a deletion.
+ */
+function savingOne(saved: Draft, draft: Draft, kind: Kind, item: Item, remove: boolean): Draft {
+  const base = structuredClone(saved);
+  const old = itemsOf(base, kind);
+  const byName = new Map(old.map((s) => [s.name, s]));
+  const used = new Set<Item>();
+  const list: Item[] = [];
+  for (const current of itemsOf(draft, kind)) {
+    const previous = current.previousName ? byName.get(current.previousName) : undefined;
+    if (previous) used.add(previous);
+    if (current === item) {
+      if (!remove) list.push(structuredClone(item));
+    } else if (previous) list.push(previous);
+  }
+  list.push(...old.filter((s) => !used.has(s)));
+  const from = item.previousName;
+  const to = remove ? '' : item.name.trim();
+  if (kind === 'provider') {
+    base.providers = list as DraftProvider[];
+    if (from) for (const m of base.models) if (m.provider === from) m.provider = to;
+  } else {
+    base.models = list as DraftModel[];
+    if (from)
+      for (const a of [base.agent, ...STAGES.map((s) => base.stages[s])])
+        if (a.model === from) a.model = to;
+  }
+  return base;
+}
+
+const isDefault = (d: Draft) =>
+  !d.engine && [d.agent, ...STAGES.map((s) => d.stages[s])].every((a) => !a.client && !a.model);
+
 export const settingsPage: Page = (container, ctx) => {
   let view: ConfigView | undefined;
   let draft: Draft | undefined;
+  /** The draft of the file as last loaded or saved. */
+  let savedDraft: Draft | undefined;
   let saved = '';
   let saving = false;
   let discoveries = new WeakMap<DraftModel, Discovery>();
   const selected = new WeakMap<HTMLSelectElement, () => string>();
+  /** The open tab of each list, kept across renders and renames. */
+  const open: Record<Kind, Item | undefined> = { provider: undefined, model: undefined };
+  const tabItems = new WeakMap<HTMLElement, { kind: Kind; item: Item }>();
   const body = h('div', { class: 'settings' }, h('p', { class: 'muted' }, 'Loading…'));
   const status = h('span', { class: 'save-status' });
   const save = h('button', { class: 'button primary', onclick: () => void submit() }, 'Save');
@@ -240,6 +286,22 @@ export const settingsPage: Page = (container, ctx) => {
       },
     },
     'Discard changes',
+  );
+  const restore = h(
+    'button',
+    {
+      class: 'button quiet',
+      title:
+        'Clear the default agent and model, each stage’s choices and the engine. Providers and models stay. Save to apply.',
+      onclick: () => {
+        if (!draft) return;
+        draft.engine = '';
+        draft.agent = { client: '', model: '' };
+        for (const s of STAGES) draft.stages[s] = { client: '', model: '' };
+        render();
+      },
+    },
+    'Restore defaults',
   );
   container.append(
     h(
@@ -255,6 +317,7 @@ export const settingsPage: Page = (container, ctx) => {
       { class: 'save-bar' },
       h('span', { class: 'muted small path-note' }),
       h('span', { class: 'grow' }),
+      restore,
       discard,
       save,
     ),
@@ -265,8 +328,112 @@ export const settingsPage: Page = (container, ctx) => {
   function loaded(next: ConfigView) {
     view = next;
     draft = draftOf(next);
+    savedDraft = draftOf(next);
     saved = JSON.stringify(draft);
     discoveries = new WeakMap();
+  }
+
+  const savedItem = (kind: Kind, item: Item) =>
+    item.previousName
+      ? itemsOf(savedDraft!, kind).find((s) => s.name === item.previousName)
+      : undefined;
+  const itemDirty = (kind: Kind, item: Item) => {
+    const old = savedItem(kind, item);
+    return !old || JSON.stringify(old) !== JSON.stringify(item);
+  };
+  const itemErrors = (kind: Kind, item: Item, errors: Map<string, string>) => {
+    const prefix = `${kind}.${itemsOf(draft!, kind).indexOf(item)}.`;
+    return [...errors.keys()].some((k) => k.startsWith(prefix));
+  };
+
+  /** Writes one item, or its deletion, and keeps the other unsaved edits in the draft. */
+  async function commitItem(kind: Kind, item: Item, remove: boolean) {
+    if (!draft || !savedDraft || saving) return;
+    saving = true;
+    update();
+    try {
+      const base = savingOne(savedDraft, draft, kind, item, remove);
+      const next = await api.put<ConfigView>('/api/config', inputOf(base));
+      view = next;
+      savedDraft = draftOf(next);
+      saved = JSON.stringify(savedDraft);
+      const list = itemsOf(draft, kind);
+      const at = list.indexOf(item);
+      if (remove) {
+        list.splice(at, 1);
+        if (kind === 'provider') {
+          for (const m of draft.models) if (m.provider === item.name) m.provider = '';
+        } else
+          for (const a of [draft.agent, ...STAGES.map((s) => draft!.stages[s])])
+            if (a.model === item.name) a.model = '';
+        open[kind] = list[Math.min(at, list.length - 1)];
+        toast(`Deleted ${kind} “${item.name}”`);
+      } else {
+        const fresh = itemsOf(savedDraft, kind).find((s) => s.name === item.name.trim());
+        if (fresh) {
+          list[at] = structuredClone(fresh);
+          open[kind] = list[at];
+        }
+        toast(`Saved ${kind} “${item.name.trim()}”`);
+      }
+    } catch (error) {
+      toast((error as Error).message, 'error');
+    } finally {
+      saving = false;
+      render();
+    }
+  }
+
+  function confirmDelete(kind: Kind, item: Item) {
+    const list = itemsOf(draft!, kind);
+    if (!savedItem(kind, item)) {
+      const at = list.indexOf(item);
+      list.splice(at, 1);
+      open[kind] = list[Math.min(at, list.length - 1)];
+      render();
+      return;
+    }
+    const s = savedDraft!;
+    const users =
+      kind === 'provider'
+        ? s.models.filter((m) => m.provider === item.previousName).map((m) => `“${m.name}”`)
+        : [];
+    const chosen =
+      kind === 'model' &&
+      [s.agent, ...STAGES.map((stage) => s.stages[stage])].some(
+        (a) => a.model === item.previousName,
+      );
+    const remove = h('button', { class: 'button danger' }, 'Delete');
+    const dialog = modal(
+      h(
+        'div',
+        { class: 'confirm' },
+        h(
+          'p',
+          null,
+          `This removes “${item.previousName}” from the configuration file now. Other unsaved changes stay unsaved.`,
+        ),
+        (users.length > 0 || chosen) &&
+          h(
+            'p',
+            { class: 'warn-note' },
+            users.length
+              ? `${users.join(', ')} will use the agent’s own login instead.`
+              : 'The default or the stages that chose it fall back to the default model.',
+          ),
+        h(
+          'div',
+          { class: 'modal-actions' },
+          h('button', { class: 'button quiet', onclick: () => dialog.close() }, 'Cancel'),
+          remove,
+        ),
+      ),
+      { title: `Delete ${kind} “${item.previousName}”?` },
+    );
+    remove.addEventListener('click', () => {
+      dialog.close();
+      void commitItem(kind, item, true);
+    });
   }
 
   async function load() {
@@ -313,6 +480,23 @@ export const settingsPage: Page = (container, ctx) => {
     const errors = problems(draft);
     save.disabled = saving || !dirty() || errors.size > 0;
     discard.disabled = saving || !dirty();
+    restore.disabled = saving || isDefault(draft);
+    for (const element of body.querySelectorAll<HTMLElement>('[data-tab], [data-item-save]')) {
+      const entry = tabItems.get(element);
+      if (!entry) continue;
+      const { kind, item } = entry;
+      const changed = itemDirty(kind, item);
+      const broken = itemErrors(kind, item, errors);
+      if (element.dataset.tab !== undefined) {
+        element.querySelector('.tab-name')!.textContent = item.name.trim() || 'unnamed';
+        element.classList.toggle('dirty', changed);
+        element.classList.toggle('invalid', broken);
+        element.title = broken ? 'Has errors' : changed ? 'Unsaved changes' : 'Saved';
+      } else {
+        (element as HTMLButtonElement).disabled = saving || !changed || broken;
+        element.textContent = savedItem(kind, item) ? 'Save' : `Save new ${kind}`;
+      }
+    }
     status.textContent = saving
       ? 'Saving…'
       : dirty()
@@ -566,20 +750,6 @@ export const settingsPage: Page = (container, ctx) => {
           placeholder: 'name',
           'aria-label': 'Provider name',
         }),
-        h('span', { class: 'grow' }),
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'button small quiet danger',
-            onclick: () => {
-              draft!.providers.splice(i, 1);
-              for (const m of draft!.models) if (m.provider === p.name) m.provider = '';
-              render();
-            },
-          },
-          'Remove',
-        ),
       ),
       error(`provider.${i}.name`),
       field('Protocol', help ?? 'The API the endpoint speaks.', protocol),
@@ -597,6 +767,41 @@ export const settingsPage: Page = (container, ctx) => {
         h('div', null, h('div', { class: 'seg small' }, keyTabs), keyControl),
       ),
       issueList(issuesFor(`providers.${p.previousName ?? p.name}`)),
+      itemActions('provider', p),
+    );
+  }
+
+  function itemActions(kind: Kind, item: Item): HTMLElement {
+    const store = h(
+      'button',
+      {
+        type: 'button',
+        class: 'button small primary',
+        'data-item-save': '',
+        onclick: () => void commitItem(kind, item, false),
+      },
+      'Save',
+    );
+    tabItems.set(store, { kind, item });
+    return h(
+      'div',
+      { class: 'item-actions' },
+      h(
+        'span',
+        { class: 'muted small' },
+        'Saves only this ' + kind + '; other unsaved changes stay unsaved.',
+      ),
+      h('span', { class: 'grow' }),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'button small quiet danger',
+          onclick: () => confirmDelete(kind, item),
+        },
+        'Delete',
+      ),
+      store,
     );
   }
 
@@ -670,22 +875,6 @@ export const settingsPage: Page = (container, ctx) => {
           placeholder: 'name',
           'aria-label': 'Model configuration name',
         }),
-        h('span', { class: 'grow' }),
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'button small quiet danger',
-            onclick: () => {
-              const d = draft!;
-              d.models.splice(i, 1);
-              for (const a of [d.agent, ...STAGES.map((s) => d.stages[s])])
-                if (a.model === m.name) a.model = '';
-              render();
-            },
-          },
-          'Remove',
-        ),
       ),
       error(`model.${i}.name`),
       field(
@@ -744,6 +933,77 @@ export const settingsPage: Page = (container, ctx) => {
         effort,
       ),
       issueList(issuesFor(`models.${m.name}`)),
+      itemActions('model', m),
+    );
+  }
+
+  /** One tab per item, `+` at the far right, and the open item's form below. */
+  function tabbed(
+    kind: Kind,
+    list: Item[],
+    panel: (item: Item, i: number) => HTMLElement,
+    create: () => Item,
+  ): HTMLElement {
+    const current = open[kind];
+    const shown =
+      (current && list.includes(current) ? current : list.find((x) => x.name === current?.name)) ??
+      list[0];
+    open[kind] = shown;
+    const bar = h(
+      'div',
+      { class: 'item-tabs', role: 'tablist' },
+      list.map((item) => {
+        const tab = h(
+          'button',
+          {
+            type: 'button',
+            role: 'tab',
+            class: `item-tab${item === shown ? ' on' : ''}`,
+            'aria-selected': String(item === shown),
+            'data-tab': '',
+            onclick: () => {
+              open[kind] = item;
+              render();
+            },
+          },
+          h('span', { class: 'dot' }),
+          h('span', { class: 'tab-name' }),
+        );
+        tabItems.set(tab, { kind, item });
+        return tab;
+      }),
+      h('span', { class: 'grow' }),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'item-tab add',
+          title: `New ${kind}`,
+          'aria-label': `New ${kind}`,
+          onclick: () => {
+            const item = create();
+            list.push(item);
+            open[kind] = item;
+            render();
+            body.querySelector<HTMLInputElement>('.item-panel .service-name')?.select();
+          },
+        },
+        '+',
+      ),
+    );
+    return h(
+      'div',
+      { class: 'tabbed' },
+      bar,
+      shown
+        ? h('div', { class: 'item-panel', role: 'tabpanel' }, panel(shown, list.indexOf(shown)))
+        : h(
+            'p',
+            { class: 'muted item-empty' },
+            kind === 'provider'
+              ? 'No providers. Choose + to add one.'
+              : 'No model configurations. Choose + to add one.',
+          ),
     );
   }
 
@@ -861,25 +1121,20 @@ export const settingsPage: Page = (container, ctx) => {
           { class: 'muted' },
           'A model configuration names a model, the provider that serves it and its thinking effort. Agents pick one by name.',
         ),
-        h('div', { class: 'services' }, d.models.map(modelCard)),
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'button',
-            onclick: () => {
-              let n = d.models.length + 1;
-              while (d.models.some((m) => m.name === `model${n}`)) n++;
-              d.models.push({
-                name: `model${n}`,
-                provider: d.providers.length === 1 ? d.providers[0]!.name : '',
-                model: '',
-                effort: '',
-              });
-              render();
-            },
+        tabbed(
+          'model',
+          d.models,
+          (m, i) => modelCard(m as DraftModel, i),
+          () => {
+            let n = d.models.length + 1;
+            while (d.models.some((m) => m.name === `model${n}`)) n++;
+            return {
+              name: `model${n}`,
+              provider: d.providers.length === 1 ? d.providers[0]!.name : '',
+              model: '',
+              effort: '',
+            };
           },
-          '+ Add a model',
         ),
       ),
       h(
@@ -891,27 +1146,22 @@ export const settingsPage: Page = (container, ctx) => {
           { class: 'muted' },
           'Optional. By default the agent uses its own login. A provider sends requests through an API gateway or another compatible endpoint. Claude needs an Anthropic Messages endpoint; Codex needs a Responses endpoint.',
         ),
-        h('div', { class: 'services' }, d.providers.map(providerCard)),
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'button',
-            onclick: () => {
-              let n = d.providers.length + 1;
-              while (d.providers.some((p) => p.name === `provider${n}`)) n++;
-              d.providers.push({
-                name: `provider${n}`,
-                protocol: '',
-                baseURL: '',
-                key: 'env',
-                env: '',
-                value: '',
-              });
-              render();
-            },
+        tabbed(
+          'provider',
+          d.providers,
+          (p, i) => providerCard(p as DraftProvider, i),
+          () => {
+            let n = d.providers.length + 1;
+            while (d.providers.some((p) => p.name === `provider${n}`)) n++;
+            return {
+              name: `provider${n}`,
+              protocol: '',
+              baseURL: '',
+              key: 'env',
+              env: '',
+              value: '',
+            };
           },
-          '+ Add a provider',
         ),
       ),
       h(
