@@ -145,6 +145,7 @@ async function fixture(t: TestContext) {
       input: file,
       format,
       context,
+      batch: { min: 8, max: 14 },
       models: (_directory, actions, events) => ({
         labeler: {
           provider: model,
@@ -377,16 +378,24 @@ test('CLI watch publishes each batch with names, stops without finalizing, and r
     process.cwd(),
     '--engine',
     'cli',
-    '--label_model',
+    '--model',
     'fixture',
+    '--batch_min',
+    '8',
+    '--batch_max',
+    '14',
   ];
-  const states: { revision: number; finished: boolean }[] = [];
+  const states: { revision: number; finished: boolean; current?: { stage: string } }[] = [];
   let appending: Promise<void> | undefined;
   const code = await runGoalAnalysis(
     [...args, '--watch', '--poll_ms', '5'],
     {
       stdout(text) {
-        const state = JSON.parse(text) as { revision: number; finished: boolean };
+        const state = JSON.parse(text) as {
+          revision: number;
+          finished: boolean;
+          current?: { stage: string };
+        };
         states.push(state);
         if (state.revision === 1 && !appending)
           appending = appendFile(
@@ -401,9 +410,10 @@ test('CLI watch publishes each batch with names, stops without finalizing, and r
   );
   await appending;
   assert.equal(code, 130);
-  assert.deepEqual(
-    states.filter((s) => s.revision).map((s) => s.revision),
-    [1, 2],
+  assert.deepEqual([...new Set(states.filter((s) => s.revision).map((s) => s.revision))], [1, 2]);
+  assert.ok(
+    states.some((s) => s.current?.stage === 'label'),
+    'progress is published mid-batch',
   );
   assert.ok(states.every((s) => !s.finished));
   let errors = '';
@@ -554,9 +564,9 @@ process.stdout.write(JSON.stringify({is_error:false,subtype:'success',result:val
     f.file,
     '--engine',
     'cli',
-    '--labeler',
+    '--agent',
     'claude',
-    '--label_model',
+    '--model',
     'label',
     '--standards_dir',
     process.cwd(),
@@ -564,6 +574,10 @@ process.stdout.write(JSON.stringify({is_error:false,subtype:'success',result:val
     join(f.root, 'cli'),
     '--out',
     out,
+    '--batch_min',
+    '8',
+    '--batch_max',
+    '14',
   ];
   await writeFile(f.file, jsonl([message(1)]));
   await execute(process.execPath, [...args, '--finish'], { env });

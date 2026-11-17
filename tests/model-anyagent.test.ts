@@ -106,11 +106,58 @@ test('Claude loads user settings and preserves native auth, with only explicit m
       assert.equal((options.settings as { disableAllHooks: boolean }).disableAllHooks, true);
       assert.equal(options.strictMcpConfig, true);
       assert.notEqual(options.cwd, process.cwd());
+      assert.equal(options.effort, undefined, 'effort stays the user setting');
     } finally {
       await provider.close();
     }
   }
   assert.deepEqual({ ...process.env }, before);
+});
+
+test('each Claude turn applies the effort its request asks for', async (t) => {
+  type Sdk = Pick<typeof ClaudeSdkModule, 'query'>;
+  const efforts: unknown[] = [];
+  const sdk: Sdk = {
+    query(args) {
+      efforts.push(args.options?.effort);
+      return (async function* () {
+        yield {
+          type: 'result',
+          subtype: 'success',
+          is_error: false,
+          session_id: 'native-claude',
+          result: '{}',
+          modelUsage: { m: {} },
+          usage: { input_tokens: 1, output_tokens: 1 },
+        };
+      })() as ReturnType<Sdk['query']>;
+    },
+  };
+  const provider = new AnyAgentModelProvider({
+    client: 'claude',
+    role: 'namer',
+    stateDirectory: await storage(t),
+    adapter: (effort) => claudeAdapter(true, async () => sdk, effort),
+  });
+  const conversation = await provider.openConversation(ctx);
+  try {
+    await conversation.generate({ ...request, effort: 'low' }, ctx);
+    await conversation.generate(
+      {
+        ...request,
+        effort: 'medium',
+        messages: [
+          ...request.messages,
+          { role: 'assistant', content: '{}' },
+          { role: 'user', content: 'fix it' },
+        ],
+      },
+      ctx,
+    );
+  } finally {
+    await conversation.close();
+  }
+  assert.deepEqual(efforts, ['low', 'medium']);
 });
 
 test('unspecified models remain absent, survive resume, and are never invented in call metadata', async (t) => {

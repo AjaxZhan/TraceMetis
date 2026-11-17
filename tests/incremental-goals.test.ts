@@ -113,17 +113,51 @@ test('natural batches cut before announcements and plans, force a max and permit
     description: i === 8 ? 'Plan: confirm' : 'run',
   }));
   examples[23] = { ...examples[23]!, kind: 'assistant' };
-  assert.deepEqual(goalBatches(examples), [
+  assert.deepEqual(goalBatches(examples, 8, 14), [
     { from: 1, to: 8 },
     { from: 9, to: 22 },
     { from: 23, to: 31 },
   ]);
-  assert.deepEqual(goalBatches(examples.slice(0, 9)), [
+  assert.deepEqual(goalBatches(examples.slice(0, 9), 8, 14), [
     { from: 1, to: 8 },
     { from: 9, to: 9 },
   ]);
   assert.deepEqual(goalBatches([]), []);
   assert.throws(() => goalBatches(examples, 0, 2));
+});
+
+test('batches default to 22–34 actions and count quiet probes as a quarter', () => {
+  const run = { ...actions[1]!, description: 'Bash: run' };
+  const wait = { ...actions[1]!, description: 'wait_agent: {"timeout_ms":30000}' };
+  const failedWait = { ...wait, description: wait.description + ' [1 failed]' };
+  assert.deepEqual(goalBatches(Array.from({ length: 70 }, () => run)), [
+    { from: 1, to: 34 },
+    { from: 35, to: 68 },
+    { from: 69, to: 70 },
+  ]);
+  // 10 commands and 30 waits weigh 17.5, so the batch runs past the 34th action; failed waits
+  // count fully and the 34th action closes the batch.
+  const mixed = (w: typeof wait) => [
+    ...Array.from({ length: 10 }, () => run),
+    ...Array.from({ length: 30 }, () => w),
+    { ...actions[3]! },
+    ...Array.from({ length: 10 }, () => run),
+  ];
+  assert.deepEqual(goalBatches(mixed(wait)), [{ from: 1, to: 51 }]);
+  assert.deepEqual(goalBatches(mixed(failedWait)), [
+    { from: 1, to: 34 },
+    { from: 35, to: 51 },
+  ]);
+  // Quiet actions alone are capped at twice the maximum.
+  assert.deepEqual(
+    goalBatches(
+      Array.from({ length: 70 }, () => wait),
+      22,
+      34,
+      false,
+    ),
+    [{ from: 1, to: 68 }],
+  );
 });
 
 test('live batching retains short tails and the still-extensible final action', () => {

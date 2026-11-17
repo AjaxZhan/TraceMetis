@@ -6,23 +6,27 @@ export interface CliOutput {
 const HELP = `TraceMetis — make sense of every agent run.
 
 Usage: tracemetis [--help | --version]
+       tracemetis serve [--port 8765] [--open]
+         Start the local web app: find sessions, run analyses, watch trees grow, edit settings.
+       tracemetis sessions list | scan | import <file.jsonl> [--format claude-code|codex]
        tracemetis config [--global] <key> [<value>]
        tracemetis config --help
        tracemetis trajectory <claude-code|codex> <file.jsonl> [--work_dir <directory>]
        tracemetis analyze <claude-code|codex> <trace.jsonl> --out <directory>
-         [--label_model <model>] [--material <file>] [--resume]
+         [--agent <agent>] [--model <model>] [--<stage>_agent <agent>] [--<stage>_model <model>]
+         [--material <file>] [--resume] [--watch | --finish] [--no_serve]
          Run the complete AnyAgent pipeline; see analyze --help for all options.
+       tracemetis export <analysis-directory> [--out <page.html>] [--title <title>]
+         Write an offline page with the tree, its details and timeline replay.
 
        tracemetis analyze-goals <claude-code|codex> <trace.jsonl> --out <session.goals.json>
-         [--standards_dir <repo>] [--label_model <model>] [--engine cli|anyagent] [--rounds 3] [--watch | --finish] [--material <path>]
-         [--labeler claude|codex|pi|cursor] [--no_names] [--run_dir <directory>] [--resume]
-         [--service <name>] [--services <file>] [--label_service <name>]
+         [--standards_dir <repo>] [--engine cli|anyagent] [--rounds 3] [--watch | --finish] [--material <path>]
+         [--agent claude|codex|pi|cursor] [--model <model>] [--<stage>_agent <agent>] [--<stage>_model <model>]
+         [--no_names] [--run_dir <directory>] [--resume]
        tracemetis goals <actions.jsonl> --candidate <snapshot.json> --out <session.goals.json>
-       tracemetis export-html <session.goals.json> --actions <session.actions.jsonl> --out <session.html>
-         [--events <events.jsonl>] [--presentation <presentation.json>] [--title <title>]
        tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl>
-         --out <presentation.json> --html <session.html> --run_dir <directory>
-         [--model <model>] [--client claude|codex|pi|cursor] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--resume]
+         --out <presentation.json> --run_dir <directory> [--html <session.html>]
+         [--model <model>] [--agent claude|codex|pi|cursor] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--resume]
 
 Analyze trajectories in incremental batches. Use --finish when the run has ended,
 --watch for continuous reads, and --resume --run_dir <directory> to continue.
@@ -37,16 +41,29 @@ export function runCli(
   output: CliOutput,
 ): number | Promise<number> {
   if (args[0] === 'analyze') {
-    return import('./analysis.js').then(({ runAnalysis }) => runAnalysis(args.slice(1), output));
+    return Promise.all([
+      import('./analysis.js'),
+      import('./service.js'),
+      import('./trajectory.js'),
+    ]).then(([{ runAnalysis }, { announceAnalysis }, { defaultWorkDirectory }]) =>
+      runAnalysis(args.slice(1), output, {
+        announce: (start) =>
+          announceAnalysis(start, output, { workDirectory: defaultWorkDirectory(), version }),
+      }),
+    );
+  }
+  if (args[0] === 'serve') {
+    return import('./service.js').then(({ runServe }) => runServe(args.slice(1), output, version));
+  }
+  if (args[0] === 'sessions') {
+    return import('./commands.js').then(({ runSessions }) => runSessions(args.slice(1), output));
+  }
+  if (args[0] === 'export') {
+    return import('./commands.js').then(({ runExport }) => runExport(args.slice(1), output));
   }
   if (args[0] === 'generate-presentation') {
     return import('./presentation.js').then(({ runPresentation }) =>
       runPresentation(args.slice(1), output),
-    );
-  }
-  if (args[0] === 'export-html') {
-    return import('./export-html.js').then(({ runExportHtml }) =>
-      runExportHtml(args.slice(1), output),
     );
   }
   if (args[0] === 'config') {

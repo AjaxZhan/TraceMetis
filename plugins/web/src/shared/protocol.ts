@@ -1,0 +1,304 @@
+import type { Action, Presentation, TimelineFrame, TraceEvent } from '@tracemetis/core';
+import type { FrameDelta } from './timeline.js';
+
+/** Wire types shared by the local service, the browser app and exported pages. */
+
+export type AgentFormat = 'claude-code' | 'codex';
+
+export const AGENT_NAMES: Readonly<Record<AgentFormat, string>> = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+};
+
+export interface ConversionSummary {
+  readonly revision: number;
+  /** Native sessions in the file; only single-session files can be analyzed. */
+  readonly sessions: number;
+  readonly events: number;
+  readonly actions: number;
+  readonly userMessages: number;
+  /** Text characters in the converted events, for the cost estimate. */
+  readonly characters: number;
+  /** File size when it was converted; a larger file has grown since. */
+  readonly sizeBytes: number;
+  readonly convertedAt: string;
+}
+
+/** One agent session in the local library. */
+export interface SessionEntry {
+  readonly id: string;
+  readonly format: AgentFormat;
+  readonly path: string;
+  readonly title?: string;
+  readonly directory?: string;
+  readonly startedAt?: string;
+  readonly updatedAt?: string;
+  readonly sizeBytes?: number;
+  readonly parentSession?: string;
+  readonly origin: 'scan' | 'import';
+  readonly conversion?: ConversionSummary;
+  readonly error?: string;
+  /** Analyses of this session, newest first. */
+  readonly analyses: readonly string[];
+}
+
+export interface ConsentState {
+  /** The user answered the scan question. */
+  readonly decided: boolean;
+  readonly granted: boolean;
+  readonly decidedAt?: string;
+}
+
+export interface ScanProgress {
+  readonly state: 'idle' | 'discovering' | 'converting' | 'done' | 'failed' | 'cancelled';
+  readonly found: number;
+  readonly converted: number;
+  readonly failed: number;
+  /** Sessions that need conversion in this scan. */
+  readonly pending: number;
+  readonly current?: string;
+  readonly startedAt?: string;
+  readonly finishedAt?: string;
+  readonly error?: string;
+}
+
+export interface ServiceState {
+  readonly version: string;
+  /** `viewer` serves only the analyses a command started; the library is unavailable. */
+  readonly mode: 'service' | 'viewer';
+  readonly workDirectory: string;
+  readonly consent: ConsentState;
+  readonly scan: ScanProgress;
+  /** Directories a scan reads for each agent; empty in viewer mode. */
+  readonly scanRoots: Readonly<Partial<Record<AgentFormat, readonly string[]>>>;
+  /** Viewer mode opens this analysis. */
+  readonly focus?: string;
+}
+
+export type AnalysisMode = 'complete' | 'live';
+
+/** Model-driven stages of tree building, in pipeline order. */
+export type AnalysisStage = 'label' | 'organize' | 'name' | 'present';
+
+export const STAGE_NAMES: Readonly<Record<AnalysisStage, string>> = {
+  label: 'Group actions into goals',
+  organize: 'Organize goals',
+  name: 'Name goals',
+  present: 'Write details',
+};
+
+/** The agent and model one stage of an analysis runs on. */
+export interface AgentUsage {
+  readonly stage: AnalysisStage;
+  readonly client: string;
+  /** Requested model; absent means the agent's default. */
+  readonly model?: string;
+  /** Saved model configuration it came from. */
+  readonly config?: string;
+  readonly provider?: string;
+  readonly effort?: string;
+  /** Model the backend reported for its calls, when it differs from or fills in `model`. */
+  readonly reportedModel?: string;
+}
+
+export type AnalysisState =
+  'queued' | 'running' | 'watching' | 'stopped' | 'complete' | 'failed' | 'cancelled';
+
+export interface AnalysisSummary {
+  readonly id: string;
+  readonly directory: string;
+  readonly mode: AnalysisMode;
+  readonly state: AnalysisState;
+  /** Current or last pipeline phase, such as `goals` or `presentation`. */
+  readonly phase?: string;
+  readonly format?: AgentFormat;
+  readonly source?: string;
+  readonly title?: string;
+  /** Library entry the analysis was started from. */
+  readonly session?: string;
+  readonly createdAt?: string;
+  readonly updatedAt?: string;
+  readonly batches: number;
+  readonly goals: number;
+  /** Actions committed to the tree. */
+  readonly analyzedActions: number;
+  /** Actions read from the log so far. */
+  readonly observedActions: number;
+  /** Actions of the batch the model is working on, and which stage of the batch it is in. */
+  readonly analyzing?: {
+    readonly from: number;
+    readonly to: number;
+    readonly stage?: 'label' | 'organize' | 'name';
+  };
+  /** Agents and models of the stages this analysis runs. */
+  readonly agents?: readonly AgentUsage[];
+  /** This service process runs it and can stop it. */
+  readonly managed: boolean;
+  readonly error?: string;
+  /** Exported page of a complete analysis. */
+  readonly page?: string;
+}
+
+/** Everything the viewer needs for one analysis; static pages embed it. */
+export interface AnalysisData {
+  readonly summary: AnalysisSummary;
+  readonly actions: readonly Action[];
+  /** Encoded relative to the previous frame; see `decodeFrames`. */
+  readonly frames: readonly FrameDelta[];
+  readonly presentation?: Presentation;
+  /** Static pages embed events; the service returns them per action. */
+  readonly events?: readonly TraceEvent[];
+}
+
+/** Decoded form held by hosts and the browser. */
+export interface AnalysisSnapshot {
+  readonly summary: AnalysisSummary;
+  readonly actions: readonly Action[];
+  readonly frames: readonly TimelineFrame[];
+  readonly presentation?: Presentation;
+}
+
+export interface ActionDetail {
+  readonly index: number;
+  readonly action: Action;
+  readonly events: readonly TraceEvent[];
+}
+
+export interface StartAnalysesRequest {
+  readonly sessions: readonly string[];
+  /** Follow growing logs instead of analyzing a fixed copy. */
+  readonly live?: boolean;
+}
+
+export type AnalysisControl = 'cancel' | 'resume' | 'finish';
+
+/** Messages on `/api/events`. */
+export type ServiceEvent =
+  | { readonly type: 'state'; readonly state: ServiceState }
+  | { readonly type: 'sessions' }
+  | { readonly type: 'scan'; readonly scan: ScanProgress }
+  | { readonly type: 'analyses'; readonly analyses: readonly AnalysisSummary[] }
+  | { readonly type: 'config' };
+
+/** Messages on `/api/analyses/:id/stream`. */
+export type AnalysisEvent =
+  | { readonly type: 'init'; readonly data: AnalysisData }
+  /** Keep the first `from` frames, then append. A replaced final batch resends from its index. */
+  | { readonly type: 'frames'; readonly from: number; readonly frames: readonly FrameDelta[] }
+  | { readonly type: 'actions'; readonly from: number; readonly actions: readonly Action[] }
+  | { readonly type: 'summary'; readonly summary: AnalysisSummary }
+  | { readonly type: 'presentation'; readonly presentation: Presentation };
+
+/* Configuration editor. API keys never leave the host; the browser sees only how they are set. */
+
+export type ApiKeyView =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'env'; readonly name: string; readonly present: boolean }
+  | { readonly kind: 'stored'; readonly hint: string };
+
+export type ApiKeyInput =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'env'; readonly name: string }
+  /** Leave the stored key unchanged. */
+  | { readonly kind: 'keep' }
+  | { readonly kind: 'value'; readonly value: string };
+
+export interface ProviderView {
+  readonly name: string;
+  readonly protocol?: string;
+  readonly baseURL?: string;
+  readonly apiKey: ApiKeyView;
+}
+
+export interface ModelView {
+  readonly name: string;
+  /** Without a provider, the agent's own login serves the model. */
+  readonly provider?: string;
+  readonly model?: string;
+  readonly effort?: string;
+}
+
+/** `model` names a model configuration. */
+export interface AgentSetting {
+  readonly client?: string;
+  readonly model?: string;
+}
+
+export interface ConfigOption {
+  readonly id: string;
+  readonly label: string;
+  readonly description: string;
+}
+
+export interface ConfigIssue {
+  /** `engine`, `agent.<field>`, `stages.<stage>.<field>`, `providers.<name>[.<field>]` or `models.<name>[.<field>]`. */
+  readonly field: string;
+  readonly message: string;
+}
+
+export interface ConfigView {
+  readonly path: string;
+  readonly exists: boolean;
+  readonly engine?: string;
+  /** Default for every stage. */
+  readonly agent: AgentSetting;
+  readonly stages: Readonly<Partial<Record<AnalysisStage, AgentSetting>>>;
+  readonly providers: readonly ProviderView[];
+  readonly models: readonly ModelView[];
+  readonly issues: readonly ConfigIssue[];
+  readonly options: {
+    readonly engines: readonly ConfigOption[];
+    readonly agents: readonly ConfigOption[];
+    readonly protocols: readonly ConfigOption[];
+    readonly efforts: readonly ConfigOption[];
+    /** Ids are `AnalysisStage` values. */
+    readonly stages: readonly ConfigOption[];
+  };
+}
+
+export interface ProviderInput {
+  readonly name: string;
+  /** Name before an edit, so a renamed provider keeps its stored key. */
+  readonly previousName?: string;
+  readonly protocol?: string;
+  readonly baseURL?: string;
+  readonly apiKey: ApiKeyInput;
+}
+
+export interface ModelInput {
+  readonly name: string;
+  readonly provider?: string;
+  readonly model?: string;
+  readonly effort?: string;
+}
+
+export interface ConfigInput {
+  readonly engine?: string;
+  readonly agent: AgentSetting;
+  readonly stages: Readonly<Partial<Record<AnalysisStage, AgentSetting>>>;
+  readonly providers: readonly ProviderInput[];
+  readonly models: readonly ModelInput[];
+}
+
+/** Lists the models a provider serves, from the form as it is, before it is saved. */
+export interface DiscoverModelsRequest {
+  readonly provider: ProviderInput;
+}
+
+export interface DiscoverModelsResult {
+  readonly models: readonly string[];
+}
+
+/** Rough model usage of one analysis, for the confirmation dialog only. */
+export function estimateTokens(conversion: ConversionSummary | undefined): {
+  readonly input: number;
+  readonly output: number;
+} {
+  if (!conversion) return { input: 0, output: 0 };
+  const batches = Math.max(1, Math.ceil(conversion.actions / 11));
+  // Each batch re-reads the working tree and recent actions, then names and checks it.
+  const text = conversion.characters / 3;
+  const input = Math.round(text * 1.6 + batches * 9000 + conversion.actions * 120);
+  const output = Math.round(batches * 2200 + conversion.actions * 60);
+  return { input, output };
+}

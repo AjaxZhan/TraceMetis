@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -7,9 +7,30 @@ import { ClaudeAdapter, type AdapterContext } from '@chao-peng/anyagent';
 import { runCli } from 'tracemetis';
 import { runAnalysis } from '../packages/cli/dist/analysis.js';
 import { standardFiles, readStandards } from '../packages/cli/dist/standards.js';
-import type { UserConfig } from '../packages/cli/dist/config.js';
-import { parseGoalSnapshot } from '@tracemetis/runtime';
-import { parseActions, parseEvents, parsePresentation, buildPage } from '@tracemetis/html-export';
+import { emptyConfig, type UserConfig } from '../packages/cli/dist/config.js';
+import { Workbench, type AnalysisRunner } from '../packages/cli/dist/workbench.js';
+import { announceAnalysis } from '../packages/cli/dist/service.js';
+import { RunReader } from '../packages/cli/dist/frames.js';
+import {
+  parseActions,
+  parseEvents,
+  parseGoalSnapshot,
+  parsePresentation,
+  validateSessionView,
+} from '@tracemetis/runtime';
+import {
+  decodeFrames,
+  type AnalysisData,
+  type AnalysisSummary,
+  type HostEvent,
+} from '@tracemetis/web';
+
+/** The data a static page embeds for its viewer. */
+function embedded(html: string): { analyses: AnalysisData[] } {
+  const match = /<script id="tracemetis-page" type="application\/json">(.*?)<\/script>/s.exec(html);
+  assert.ok(match, 'the page embeds its data');
+  return JSON.parse(match[1]!);
+}
 
 type Call = {
   phase: string;
@@ -138,6 +159,8 @@ const message = (i: number) => ({
 });
 const jsonl = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
 const json = async (path: string) => JSON.parse(await readFile(path, 'utf8'));
+/** The short fixture logs keep several batches with the earlier 8–14 limits. */
+const smallBatches = ['--batch_min', '8', '--batch_max', '14'];
 async function fixture(t: TestContext, format = 'claude-code', count = 17) {
   const root = await mkdtemp(join(tmpdir(), 'tracemetis-analysis-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -161,21 +184,22 @@ async function fixture(t: TestContext, format = 'claude-code', count = 17) {
   await writeFile(input, jsonl(rows));
   const model = backend(t),
     configuration: UserConfig = {
-      services: {},
-      labeler: 'claude',
-      label_model: 'fixture-label',
+      ...emptyConfig(),
+      agent: { client: 'claude', model: 'fixture-label' },
     };
+  configuration.models['fixture-label'] = { model: 'fixture-label' };
   const args = [
     format,
     input,
     '--out',
     out,
-    '--presentation_model',
+    '--present_model',
     'fixture-present',
     '--state_dir',
     join(root, 'private-agents'),
     '--concurrency',
     '1',
+    ...smallBatches,
   ];
   let stderr = '',
     stdout = '';
@@ -246,15 +270,26 @@ for (const format of ['claude-code', 'codex'])
         .split('\n')
         .map((s) => JSON.parse(s)),
     );
-    const page = buildPage({
-      sessions: [{ sessionId: snapshot.sessionId, snapshot, presentation, actions, events }],
-    });
+    validateSessionView({ sessionId: snapshot.sessionId, snapshot, presentation, actions, events });
     assert.equal(actions.length, 17);
     assert.equal(snapshot.revision, 3);
-    assert.equal(page.sessions[0]!.actions.length, 17);
     const html = await readFile(join(f.out, 'session.html'), 'utf8');
     assert.ok(html.includes('任务结果'));
     assert.ok(html.includes('assistant-message'));
+    // The page replays the three committed batches and ends at the final tree.
+    const [analysis] = embedded(html).analyses;
+    assert.equal(analysis!.actions.length, 17);
+    const frames = decodeFrames(analysis!.frames);
+    assert.deepEqual(
+      frames.map((frame) => [frame.revision, frame.actions.from, frame.actions.to]),
+      [
+        [1, 1, 8],
+        [2, 9, 16],
+        [3, 17, 17],
+      ],
+    );
+    assert.deepEqual(frames.at(-1)!.snapshot, snapshot);
+    assert.equal(frames.at(-1)!.labels[snapshot.goals[0]!.id]!.title, '完成任务');
     assert.equal((await json(join(f.out, 'analysis.state.json'))).status, 'complete');
     const report = JSON.parse(f.result());
     assert.equal(report.cards, 1);
@@ -352,7 +387,7 @@ test('resume rejects changed sources, archived evidence and model settings befor
   await writeFile(f.input, raw.replace('动作', '改动'));
   assert.equal(await f.run(['--resume']), 1);
   await writeFile(f.input, raw);
-  assert.equal(await f.run(['--resume', '--presentation_model', 'different']), 1);
+  assert.equal(await f.run(['--resume', '--present_model', 'different']), 1);
   assert.equal((await json(join(f.out, 'analysis.state.json'))).status, 'complete');
   await writeFile(join(f.out, 'inputs/session.jsonl'), raw + '\n');
   assert.equal(await f.run(['--resume']), 1);
@@ -360,20 +395,21 @@ test('resume rejects changed sources, archived evidence and model settings befor
 });
 test('system defaults flow through all stages and resume without injecting model overrides', async (t) => {
   const f = await fixture(t);
-  delete f.configuration.label_model;
-  const modelFlag = f.args.indexOf('--presentation_model');
+  delete f.configuration.agent.model;
+  const modelFlag = f.args.indexOf('--present_model');
   f.args.splice(modelFlag, 2);
-  // An endpoint definition is inert until explicitly selected.
-  f.configuration.services.unused = { model: 'must-not-be-selected' };
+  // A model configuration is inert until explicitly selected.
+  f.configuration.models.unused = { model: 'must-not-be-selected' };
   f.model.intercept(async (c) => {
     assert.equal(c.model, undefined);
     assert.equal(c.llm, undefined);
   });
   assert.equal(await f.run(), 0, f.errors());
   const manifest = JSON.parse(await readFile(join(f.out, 'analysis.manifest.json'), 'utf8'));
-  for (const role of ['labeler', 'presenter']) {
-    assert.equal(manifest[role].model, undefined);
-    assert.equal(manifest[role].service, undefined);
+  for (const stage of ['label', 'organize', 'name', 'present']) {
+    assert.equal(manifest.agents[stage].client, 'claude');
+    assert.equal(manifest.agents[stage].model, undefined);
+    assert.equal(manifest.agents[stage].service, undefined);
   }
   assert.deepEqual(
     new Set(f.model.calls.map((c) => c.phase)),
@@ -382,25 +418,29 @@ test('system defaults flow through all stages and resume without injecting model
   const before = f.model.calls.length;
   assert.equal(await f.run(['--resume']), 0, f.errors());
   assert.equal(f.model.calls.length, before);
-  f.configuration.label_model = 'new-override';
+  f.configuration.models['new-override'] = { model: 'new-override' };
+  f.configuration.stages.name = { model: 'new-override' };
   assert.equal(await f.run(['--resume']), 1);
   assert.equal(f.model.calls.length, before);
 });
 
 test('preflight rejects incomplete presentation configuration and existing output directories', async (t) => {
   const f = await fixture(t);
-  assert.equal(await f.run(['--presentation_service', 'missing']), 1);
+  f.configuration.stages.organize = { model: 'missing' };
+  assert.equal(await f.run(), 1);
+  assert.match(f.errors(), /Unknown model configuration missing/);
+  delete f.configuration.stages.organize;
   assert.equal(f.model.calls.length, 0);
   await assert.rejects(readdir(f.out), /ENOENT/);
   assert.equal(await f.run(['--concurrency', '0']), 1);
   assert.equal(f.model.calls.length, 0);
-  f.configuration.services.incompatible = {
-    type: 'anthropic-compatible',
+  f.configuration.providers.incompatible = {
+    protocol: 'anthropic-compatible',
     baseURL: 'https://fixture.invalid',
-    model: 'fixture',
     apiKey: 'test-key',
   };
-  assert.equal(await f.run(['--labeler', 'codex', '--label_service', 'incompatible']), 1);
+  f.configuration.models.incompatible = { provider: 'incompatible', model: 'fixture' };
+  assert.equal(await f.run(['--label_agent', 'codex', '--label_model', 'incompatible']), 1);
   assert.equal(f.model.calls.length, 0);
   assert.match(f.errors(), /not compatible with codex/);
   assert.equal(await f.run(), 0, f.errors());
@@ -424,22 +464,30 @@ test('the complete command is registered and bundles original goal standards', a
   for (const name of standardFiles)
     assert.equal(bundled[name], await readFile(resolve(name), 'utf8'));
 });
-test('saved model services are applied consistently without recording credentials in shared artifacts', async (t) => {
+test('saved providers and models are applied per stage without recording credentials in shared artifacts', async (t) => {
   const f = await fixture(t, 'claude-code', 1),
     secret = 'fixture-service-key-only';
-  f.configuration.service = 'team';
-  f.configuration.services.team = {
-    type: 'anthropic-compatible',
+  f.configuration.providers.team = {
+    protocol: 'anthropic-compatible',
     baseURL: 'https://fixture.invalid',
-    model: 'service-default',
     apiKey: secret,
   };
-  delete f.configuration.label_model;
+  f.configuration.models.team = { provider: 'team', model: 'service-default', effort: 'medium' };
+  f.configuration.agent.model = 'team';
   assert.equal(await f.run(), 0, f.errors());
   const manifest = await json(join(f.out, 'analysis.manifest.json'));
-  assert.equal(manifest.labeler.model, 'service-default');
-  assert.equal(manifest.presenter.model, 'fixture-present');
-  assert.equal(manifest.presenter.service, 'team');
+  assert.deepEqual(manifest.agents.label, {
+    client: 'claude',
+    model: 'service-default',
+    config: 'team',
+    effort: 'medium',
+    provider: 'team',
+    service: 'team',
+  });
+  // A flag naming no model configuration is a model of the agent's own login.
+  assert.deepEqual(manifest.agents.present, { client: 'claude', model: 'fixture-present' });
+  const summary = await json(join(f.out, 'session.goals.state.json'));
+  assert.equal(summary.agents.label.provider, 'team');
   const scan = async (dir: string): Promise<void> => {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);
@@ -449,7 +497,7 @@ test('saved model services are applied consistently without recording credential
   };
   await scan(f.out);
   const before = f.model.calls.length;
-  f.configuration.services.team.baseURL = 'https://changed.invalid';
+  f.configuration.providers.team.baseURL = 'https://changed.invalid';
   assert.equal(await f.run(['--resume']), 1);
   assert.equal(f.model.calls.length, before);
 });
@@ -518,4 +566,197 @@ test('G5-C replays all 128 raw actions in 14 batches through the complete pipeli
   assert.ok(users > 0);
   assert.equal(count('turn'), users, 'every user message gets one turn decision');
   assert.equal(f.model.calls.length, 14 + count('name') + count('turn') + 3);
+});
+
+async function until<T>(
+  probe: () => Promise<T | undefined | false>,
+  what: string,
+  context: () => Promise<string> = async () => '',
+  ms = 30_000,
+) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = await probe();
+    if (value) return value;
+    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}\n${await context()}`);
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
+/** A service over a temporary work directory; agent state stays inside the fixture. */
+async function service(t: TestContext, f: Awaited<ReturnType<typeof fixture>>) {
+  const configPath = join(f.root, 'config.json');
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      agent: { client: 'claude', model: 'fixture-label' },
+      models: { 'fixture-label': { model: 'fixture-label' } },
+    }),
+  );
+  const runner: AnalysisRunner = (args, output, host) =>
+    runAnalysis(
+      [
+        ...args,
+        '--present_model',
+        'fixture-present',
+        '--state_dir',
+        join(f.root, 'private-agents'),
+        ...smallBatches,
+        ...(args.includes('--watch') ? ['--poll_ms', '30'] : []),
+      ],
+      output,
+      host,
+    );
+  const workbench = await Workbench.open({
+    workDirectory: join(f.root, 'work'),
+    configPath,
+    version: 'test',
+    mode: 'service',
+    pollMs: 30,
+    runAnalysis: runner,
+  });
+  t.after(() => workbench.close());
+  const events: HostEvent[] = [];
+  workbench.subscribe((event) => events.push(event));
+  await workbench.setConsent(true);
+  const summary = async (id: string) => (await workbench.analyses()).find((a) => a.id === id)!;
+  return { workbench, events, summary };
+}
+
+test('the service analyzes a selected session and commits its tree batch by batch', async (t) => {
+  const f = await fixture(t);
+  // Slow batches down so the service sees each commit before the next one.
+  f.model.intercept(async (_c, phase) => {
+    if (phase === 'label') await new Promise((r) => setTimeout(r, 120));
+  });
+  const { workbench, events, summary } = await service(t, f);
+  const entry = await workbench.importSession(f.input);
+  const [started] = await workbench.startAnalyses({ sessions: [entry.id] });
+  assert.equal(started!.mode, 'complete');
+  const seen: number[] = [];
+  workbench.subscribe((event) => {
+    if (event.type === 'analysis' && event.id === started!.id)
+      void workbench.analysis(started!.id).then((s) => seen.push(s.frames.length));
+  });
+  const done = await until(async () => {
+    const s = await summary(started!.id);
+    return ['complete', 'failed'].includes(s.state) && s;
+  }, 'the analysis to complete');
+  assert.equal(done.state, 'complete', (await workbench.log(started!.id)).join('\n'));
+  assert.equal(done.batches, 3);
+  assert.equal(done.analyzedActions, 17);
+  assert.ok(done.page?.endsWith('session.html'));
+  assert.ok(
+    seen.some((n) => n > 0 && n < 3),
+    'a partial tree was visible: ' + seen,
+  );
+  await until(async () => events.some((e) => e.type === 'analyses'), 'the list update');
+
+  const snapshot = await workbench.analysis(started!.id);
+  assert.equal(snapshot.frames.length, 3);
+  assert.equal(snapshot.actions.length, 17);
+  assert.ok(snapshot.presentation, 'detail cards are served once written');
+  const detail = await workbench.actionDetail(started!.id, 1);
+  assert.deepEqual(
+    detail.events.map((e) => e.id),
+    detail.action.eventIds,
+  );
+  const page = await workbench.exportPage(started!.id);
+  assert.match(page.html, /id="tracemetis-page"/);
+  assert.ok((await workbench.log(started!.id))[0]!.startsWith('$ tracemetis analyze'));
+  assert.deepEqual((await workbench.sessions())[0]!.analyses, [started!.id]);
+  await assert.rejects(workbench.control(started!.id, 'resume'), /complete/);
+
+  // A batch directory without a commit yet is the batch in flight.
+  const reader = new RunReader(join(done.directory, 'goals'));
+  assert.equal(await reader.analyzing(), undefined);
+  const pending = join(done.directory, 'goals', 'batch-04-0000');
+  await mkdir(pending);
+  assert.equal(await reader.analyzing(), null, 'its input is not written yet');
+  await writeFile(
+    join(pending, 'input.json'),
+    JSON.stringify({
+      events: [],
+      actions: Array.from({ length: 20 }, (_, i) => ({ id: 'x' + i })),
+    }),
+  );
+  assert.deepEqual(await reader.analyzing(), { from: 18, to: 20 });
+});
+
+test('a live session grows its tree as the log is written and finishes on request', async (t) => {
+  const f = await fixture(t, 'claude-code', 9);
+  const { workbench, summary } = await service(t, f);
+  const entry = await workbench.importSession(f.input);
+  const [started] = await workbench.startAnalyses({ sessions: [entry.id], live: true });
+  const id = started!.id;
+  const log = async () => (await workbench.log(id)).join('\n');
+  const first = await until(
+    async () => {
+      const s = await summary(id);
+      return s.state === 'watching' && s.batches >= 1 && s;
+    },
+    'the first batch while watching',
+    log,
+  );
+  assert.equal(first.mode, 'live');
+  assert.ok(first.analyzedActions < 17);
+  await assert.rejects(workbench.control(id, 'resume'), /already running/);
+
+  await appendFile(f.input, jsonl(Array.from({ length: 8 }, (_, i) => message(9 + i))));
+  await until(async () => (await summary(id)).observedActions === 17, 'the appended actions', log);
+  await workbench.control(id, 'finish');
+  const done = await until(
+    async () => {
+      const s = await summary(id);
+      return ['complete', 'failed'].includes(s.state) && !s.managed && s;
+    },
+    'the finished analysis',
+    log,
+  );
+  assert.equal(done.state, 'complete', (await workbench.log(id)).join('\n'));
+  assert.equal(done.analyzedActions, 17);
+  const { frames } = await workbench.analysis(id);
+  assert.equal(frames.at(-1)!.actions.to, 17);
+  const manifest = await json(join(done.directory, 'analysis.manifest.json'));
+  assert.equal(manifest.mode, 'live');
+  assert.equal(manifest.inputHashes['inputs/session.jsonl'], undefined, 'live logs are not frozen');
+});
+
+test('a command-line analysis shows its tree in a temporary viewer that closes with the run', async (t) => {
+  const f = await fixture(t, 'claude-code', 9);
+  const work = join(f.root, 'work');
+  let origin = '';
+  let checked: AnalysisSummary | undefined;
+  let failure: unknown;
+  // Assertions inside the scripted model would surface as SDK failures; report them here.
+  f.model.intercept(async (_c, phase) => {
+    if (phase !== 'questions' || checked || failure) return;
+    try {
+      const url = new URL(/Watch the tree being built: (\S+)/.exec(f.errors())![1]!);
+      origin = url.origin;
+      const headers = { authorization: 'Bearer ' + url.searchParams.get('token') };
+      const id = url.hash.replace('#/analysis/', '');
+      const state = await (await fetch(origin + '/api/state', { headers })).json();
+      assert.equal(state.mode, 'viewer');
+      assert.equal(state.focus, id);
+      const response = await fetch(`${origin}/api/analyses/${id}`, { headers });
+      const data = (await response.json()) as AnalysisData;
+      assert.equal(response.status, 200, JSON.stringify(data));
+      assert.equal(decodeFrames(data.frames).length, data.summary.batches);
+      checked = data.summary;
+    } catch (error) {
+      failure = error;
+    }
+  });
+  const code = await runAnalysis(f.args, f.output, {
+    configuration: f.configuration,
+    announce: (start) =>
+      announceAnalysis(start, f.output, { workDirectory: work, version: 'test' }),
+  });
+  if (failure) throw failure;
+  assert.equal(code, 0, f.errors());
+  assert.ok(checked && checked.batches >= 1, 'the viewer served the tree during the run');
+  await assert.rejects(fetch(origin + '/api/state'), 'the viewer closed with the run');
+  const registered = await readdir(join(work, 'analyses', 'registry'));
+  assert.deepEqual(registered, [checked.id + '.json'], 'a later service lists the analysis');
 });

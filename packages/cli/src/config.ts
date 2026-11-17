@@ -1,63 +1,135 @@
 import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { Services } from '@tracemetis/model-anyagent';
 import type { CliOutput } from './index.js';
 
-const globalKeys = ['engine', 'service', 'labeler', 'label_service', 'label_model'] as const;
-/** Settings of the removed semantic reviewer; old files keep loading. */
-const retiredKeys = ['reviewer', 'review_service', 'review_model'];
-type GlobalKey = (typeof globalKeys)[number];
-type Endpoint = Partial<Services[string]>;
-export type UserConfig = Partial<Record<GlobalKey, string>> & {
-  services: Record<string, Endpoint>;
+export const AGENT_CLIENTS = ['claude', 'codex', 'pi', 'cursor'] as const;
+/**
+ * Model-driven stages of tree building. Turning the log into actions is mechanical and has no
+ * agent: `label` groups actions into goal blocks, `organize` consolidates blocks, `name`
+ * renames them and `present` writes the detail cards.
+ */
+export const STAGES = ['label', 'organize', 'name', 'present'] as const;
+export const PROTOCOLS = ['anthropic-compatible', 'openai-compatible', 'litellm'] as const;
+export const EFFORTS = ['low', 'medium', 'high'] as const;
+export type AgentClientName = (typeof AGENT_CLIENTS)[number];
+export type Stage = (typeof STAGES)[number];
+export type Protocol = (typeof PROTOCOLS)[number];
+export type EffortLevel = (typeof EFFORTS)[number];
+
+export type ApiKeySetting = string | { env: string };
+/** An endpoint and how to authenticate to it. */
+export type ProviderConfig = { protocol?: Protocol; baseURL?: string; apiKey?: ApiKeySetting };
+/** A named model: without a provider, the agent's own login serves it. */
+export type ModelConfig = { provider?: string; model?: string; effort?: EffortLevel };
+/** `model` names a model configuration. */
+export type AgentSetting = { client?: AgentClientName; model?: string };
+export type UserConfig = {
+  engine?: 'anyagent' | 'cli';
+  agent: AgentSetting;
+  stages: Partial<Record<Stage, AgentSetting>>;
+  providers: Record<string, ProviderConfig>;
+  models: Record<string, ModelConfig>;
 };
 
-const fields = ['type', 'baseURL', 'model', 'apiKey', 'apiKeyEnv'] as const;
-const serviceName = /^[a-zA-Z][\w-]{0,63}$/;
-const types = ['litellm', 'openai-compatible', 'anthropic-compatible'] as const;
+export const emptyConfig = (): UserConfig => ({
+  agent: {},
+  stages: Object.create(null) as UserConfig['stages'],
+  providers: Object.create(null) as UserConfig['providers'],
+  models: Object.create(null) as UserConfig['models'],
+});
+
+export const CONFIG_NAME = /^[a-zA-Z][\w-]{0,63}$/;
+const providerFields = ['protocol', 'baseURL', 'apiKey', 'apiKeyEnv'] as const;
+const modelFields = ['provider', 'model', 'effort'] as const;
+const agentFields = ['client', 'model'] as const;
+/** Keys of the single-service format; they are migrated when a file is read. */
+const legacyKeys = ['service', 'labeler', 'label_service', 'label_model', 'services'];
+/** Settings of the removed semantic reviewer; old files keep loading. */
+const retiredKeys = ['reviewer', 'review_service', 'review_model'];
 const usage = `Usage: tracemetis config [--global] <key> [<value>]
        tracemetis config [--global] get <key> | set [--stdin] <key> [<value>] | unset <key> | list
-Keys: ${globalKeys.join(', ')}
-Endpoints: service.<name>.{${fields.join(',')}}
+Keys: engine
+      agent.{client,model}                  default agent and model configuration
+      stage.<${STAGES.join('|')}>.{client,model}
+      provider.<name>.{${providerFields.join(',')}}
+      model.<name>.{${modelFields.join(',')}}
 File: ~/.tracemetis/config.json
 List masks API keys. An explicit get prints the selected value.
 `;
 
-function keyPath(key: string) {
+type Path =
+  | { readonly kind: 'engine' }
+  | { readonly kind: 'agent'; readonly field: (typeof agentFields)[number] }
+  | { readonly kind: 'stage'; readonly stage: Stage; readonly field: (typeof agentFields)[number] }
+  | {
+      readonly kind: 'provider';
+      readonly name: string;
+      readonly field: (typeof providerFields)[number];
+    }
+  | { readonly kind: 'model'; readonly name: string; readonly field: (typeof modelFields)[number] };
+
+const pick = <T extends string>(list: readonly T[], value: string | undefined) =>
+  list.find((f) => f.toLowerCase() === value?.toLowerCase());
+
+function keyPath(key: string): Path {
   const parts = key.split('.');
-  const global = globalKeys.find((k) => k === key.toLowerCase());
-  if (global) return { global } as const;
-  const [section, name, field] = parts;
-  const property = fields.find((f) => f.toLowerCase() === field?.toLowerCase());
-  if (
-    parts.length === 3 &&
-    ['service', 'services'].includes(section!.toLowerCase()) &&
-    name &&
-    serviceName.test(name) &&
-    property
-  )
-    return { name, property } as const;
+  const section = parts[0]!.toLowerCase();
+  if (parts.length === 1 && section === 'engine') return { kind: 'engine' };
+  if (parts.length === 2 && section === 'agent') {
+    const field = pick(agentFields, parts[1]);
+    if (field) return { kind: 'agent', field };
+  }
+  if (parts.length === 3) {
+    const [, name, last] = parts as [string, string, string];
+    if (section === 'stage' || section === 'stages') {
+      const stage = pick(STAGES, name);
+      const field = pick(agentFields, last);
+      if (stage && field) return { kind: 'stage', stage, field };
+    }
+    if ((section === 'provider' || section === 'providers') && CONFIG_NAME.test(name)) {
+      const field = pick(providerFields, last);
+      if (field) return { kind: 'provider', name, field };
+    }
+    if ((section === 'model' || section === 'models') && CONFIG_NAME.test(name)) {
+      const field = pick(modelFields, last);
+      if (field) return { kind: 'model', name, field };
+    }
+  }
   throw new Error('Unknown configuration key. See tracemetis config --help.');
 }
 
-function validate(
-  key: GlobalKey | (typeof fields)[number],
-  value: unknown,
-): asserts value is string {
+const label = (path: Path) =>
+  path.kind === 'engine'
+    ? 'engine'
+    : path.kind === 'agent'
+      ? `agent.${path.field}`
+      : path.kind === 'stage'
+        ? `stage.${path.stage}.${path.field}`
+        : `${path.kind}.${path.name}.${path.field}`;
+
+function check(path: Path, value: unknown): asserts value is string {
+  const key = label(path);
   if (typeof value !== 'string' || !value.trim() || /[\r\n\0]/u.test(value))
     throw new Error(`Expected a non-empty single-line value for ${key}`);
-  switch (key) {
+  const field = path.kind === 'engine' ? 'engine' : path.field;
+  switch (field) {
     case 'engine':
       if (!['anyagent', 'cli'].includes(value)) throw new Error('engine must be anyagent or cli');
       break;
-    case 'labeler':
-      if (!['claude', 'codex', 'pi', 'cursor'].includes(value))
-        throw new Error(`${key} must be claude, codex, pi or cursor`);
+    case 'client':
+      if (!AGENT_CLIENTS.some((c) => c === value))
+        throw new Error(`${key} must be ${AGENT_CLIENTS.join(', ')}`);
       break;
-    case 'service':
-    case 'label_service':
-      if (!serviceName.test(value)) throw new Error('Invalid service name');
+    case 'provider':
+      if (!CONFIG_NAME.test(value)) throw new Error('Invalid provider name');
+      break;
+    case 'model':
+      if (path.kind !== 'model' && !CONFIG_NAME.test(value))
+        throw new Error(`${key} names a model configuration`);
+      break;
+    case 'effort':
+      if (!EFFORTS.some((e) => e === value)) throw new Error('effort must be low, medium or high');
       break;
     case 'apiKeyEnv':
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(value))
@@ -78,31 +150,77 @@ function validate(
         );
       break;
     }
-    case 'type':
-      if (!types.some((t) => t === value))
-        throw new Error('Service type must be ' + types.join(', '));
+    case 'protocol':
+      if (!PROTOCOLS.some((t) => t === value))
+        throw new Error('protocol must be ' + PROTOCOLS.join(', '));
   }
 }
 
-function set(config: UserConfig, key: string, value: unknown) {
-  const path = keyPath(key);
-  if (path.global) {
-    validate(path.global, value);
-    config[path.global] = value;
-    return;
+function setPath(config: UserConfig, path: Path, value: unknown) {
+  check(path, value);
+  switch (path.kind) {
+    case 'engine':
+      config.engine = value as 'anyagent' | 'cli';
+      return;
+    case 'agent':
+      if (path.field === 'client') config.agent.client = value as AgentClientName;
+      else config.agent.model = value;
+      return;
+    case 'stage': {
+      const stage = (config.stages[path.stage] ??= {});
+      if (path.field === 'client') stage.client = value as AgentClientName;
+      else stage.model = value;
+      return;
+    }
+    case 'provider': {
+      const provider = (config.providers[path.name] ??= {});
+      if (path.field === 'apiKeyEnv') provider.apiKey = { env: value };
+      else if (path.field === 'protocol') provider.protocol = value as Protocol;
+      else provider[path.field] = value;
+      return;
+    }
+    case 'model': {
+      const model = (config.models[path.name] ??= {});
+      if (path.field === 'effort') model.effort = value as EffortLevel;
+      else model[path.field] = value;
+    }
   }
-  const field = path.property;
-  validate(field, value);
-  const endpoint = (config.services[path.name] ??= {});
-  switch (field) {
-    case 'apiKeyEnv':
-      endpoint.apiKey = { env: value };
-      break;
-    case 'type':
-      endpoint.type = value as (typeof types)[number];
-      break;
-    default:
-      endpoint[field] = value;
+}
+
+function unsetPath(config: UserConfig, path: Path): boolean {
+  const drop = <T extends object>(record: T, key: keyof T) => {
+    if (record[key] === undefined) return false;
+    delete record[key];
+    return true;
+  };
+  switch (path.kind) {
+    case 'engine':
+      return drop(config, 'engine');
+    case 'agent':
+      return drop(config.agent, path.field);
+    case 'stage': {
+      const stage = config.stages[path.stage];
+      if (!stage || !drop(stage, path.field)) return false;
+      if (!Object.keys(stage).length) delete config.stages[path.stage];
+      return true;
+    }
+    case 'provider': {
+      const provider = config.providers[path.name];
+      if (!provider) return false;
+      if (path.field === 'apiKey' || path.field === 'apiKeyEnv') {
+        if (provider.apiKey === undefined) return false;
+        if ((typeof provider.apiKey === 'object') !== (path.field === 'apiKeyEnv')) return false;
+        delete provider.apiKey;
+      } else if (!drop(provider, path.field)) return false;
+      if (!Object.keys(provider).length) delete config.providers[path.name];
+      return true;
+    }
+    case 'model': {
+      const model = config.models[path.name];
+      if (!model || !drop(model, path.field)) return false;
+      if (!Object.keys(model).length) delete config.models[path.name];
+      return true;
+    }
   }
 }
 
@@ -110,10 +228,70 @@ function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-export async function readConfig(
-  path = join(homedir(), '.tracemetis', 'config.json'),
-): Promise<UserConfig> {
-  const config: UserConfig = { services: Object.create(null) };
+/** A model configuration name not taken yet. */
+function freeName(config: UserConfig, base: string) {
+  let name = base;
+  for (let n = 2; Object.hasOwn(config.models, name); n++) name = `${base}-${n}`;
+  return name;
+}
+
+/** Converts the single-service format: each service becomes a provider and a model. */
+function migrate(config: UserConfig, legacy: Record<string, unknown>, path: string) {
+  const invalid = () => new Error('Invalid legacy setting in ' + path);
+  const services = legacy.services ?? {};
+  if (!object(services)) throw invalid();
+  for (const [name, endpoint] of Object.entries(services)) {
+    if (!CONFIG_NAME.test(name) || !object(endpoint)) throw invalid();
+    const at = (field: (typeof providerFields)[number]): Path => ({
+      kind: 'provider',
+      name,
+      field,
+    });
+    for (const [field, value] of Object.entries(endpoint)) {
+      if (field === 'type') setPath(config, at('protocol'), value);
+      else if (field === 'baseURL') setPath(config, at('baseURL'), value);
+      else if (field === 'apiKey' && object(value) && Object.keys(value).length === 1)
+        setPath(config, at('apiKeyEnv'), value.env);
+      else if (field === 'apiKey') setPath(config, at('apiKey'), value);
+      else if (field === 'model') setPath(config, { kind: 'model', name, field: 'provider' }, name);
+      else throw invalid();
+      if (field === 'model') setPath(config, { kind: 'model', name, field: 'model' }, value);
+    }
+    config.providers[name] ??= {};
+  }
+  const string = (key: string) => {
+    const value = legacy[key];
+    if (value !== undefined && typeof value !== 'string') throw invalid();
+    return value;
+  };
+  const client = string('labeler');
+  if (client) setPath(config, { kind: 'agent', field: 'client' }, client);
+  const service = string('label_service') ?? string('service');
+  const model = string('label_model');
+  if (service && !Object.hasOwn(config.providers, service)) throw invalid();
+  let selected = service && config.models[service]?.model ? service : undefined;
+  if (model && (!selected || config.models[selected]!.model !== model)) {
+    selected = freeName(config, 'label');
+    config.models[selected] = { ...(service ? { provider: service } : {}), model };
+  }
+  if (selected && !config.agent.model) config.agent.model = selected;
+}
+
+function readAgent(value: unknown, at: (field: string) => Path): AgentSetting {
+  if (!object(value)) throw new Error('Expected an agent object');
+  const result: AgentSetting = {};
+  for (const [field, v] of Object.entries(value)) {
+    const path = at(field);
+    check(path, v);
+    if (path.kind !== 'agent' && path.kind !== 'stage') throw new Error('Unknown agent field');
+    if (path.field === 'client') result.client = v as AgentClientName;
+    else result.model = v;
+  }
+  return result;
+}
+
+export async function readConfig(path = defaultConfigPath()): Promise<UserConfig> {
+  const config = emptyConfig();
   let raw: string;
   try {
     raw = await readFile(path, 'utf8');
@@ -129,47 +307,109 @@ export async function readConfig(
     throw new Error('Invalid JSON in ' + path);
   }
   if (!object(data)) throw new Error('Expected a configuration object in ' + path);
-  for (const [k, v] of Object.entries(data)) {
-    if (retiredKeys.includes(k)) continue;
-    if (k !== 'services') {
-      if (!globalKeys.some((key) => key === k)) throw new Error('Unknown top-level key in ' + path);
-      set(config, k, v);
-      continue;
-    }
-    if (!object(v)) throw new Error('Expected a services object in ' + path);
-    for (const [name, endpoint] of Object.entries(v)) {
-      if (!serviceName.test(name) || !object(endpoint))
-        throw new Error('Invalid service in ' + path);
-      for (const [field, value] of Object.entries(endpoint)) {
-        if (
-          field === 'apiKey' &&
-          object(value) &&
-          Object.keys(value).length === 1 &&
-          Object.hasOwn(value, 'env')
-        )
-          set(config, 'service.' + name + '.apiKeyEnv', value.env);
-        else set(config, 'service.' + name + '.' + field, value);
+  const legacy: Record<string, unknown> = {};
+  const fail = (what: string) => new Error(`Invalid ${what} in ${path}`);
+  try {
+    for (const [k, v] of Object.entries(data)) {
+      if (retiredKeys.includes(k)) continue;
+      if (legacyKeys.includes(k)) {
+        legacy[k] = v;
+        continue;
+      }
+      switch (k) {
+        case 'engine':
+          setPath(config, { kind: 'engine' }, v);
+          break;
+        case 'agent':
+          config.agent = readAgent(v, (field) => keyPath('agent.' + field));
+          break;
+        case 'stages':
+          if (!object(v)) throw fail('stages');
+          for (const [stage, setting] of Object.entries(v)) {
+            const known = STAGES.find((s) => s === stage);
+            if (!known) throw fail('stage ' + stage);
+            const target = readAgent(setting, (field) => keyPath(`stage.${stage}.${field}`));
+            if (Object.keys(target).length) config.stages[known] = target;
+          }
+          break;
+        case 'providers':
+        case 'models':
+          if (!object(v)) throw fail(k);
+          for (const [name, entry] of Object.entries(v)) {
+            if (!CONFIG_NAME.test(name) || !object(entry)) throw fail(k.slice(0, -1) + ' ' + name);
+            const prefix = (k === 'providers' ? 'provider.' : 'model.') + name + '.';
+            for (const [field, value] of Object.entries(entry)) {
+              if (k === 'providers' && field === 'apiKey' && object(value)) {
+                if (Object.keys(value).length !== 1 || !Object.hasOwn(value, 'env'))
+                  throw fail('apiKey of ' + name);
+                setPath(config, keyPath(prefix + 'apiKeyEnv'), value.env);
+              } else if (field === 'apiKeyEnv') throw fail('field apiKeyEnv');
+              else setPath(config, keyPath(prefix + field), value);
+            }
+            if (k === 'providers') config.providers[name] ??= {};
+            else config.models[name] ??= {};
+          }
+          break;
+        default:
+          throw new Error('Unknown top-level key in ' + path);
       }
     }
+    if (Object.keys(legacy).length) migrate(config, legacy, path);
+  } catch (error) {
+    // Validation messages never echo a value, so they cannot leak a key.
+    throw error instanceof Error && error.message.includes(path)
+      ? error
+      : new Error(`${(error as Error).message} (${path})`);
   }
   return config;
 }
 
+/** The file's JSON form: empty sections are left out. */
+export function serializeConfig(config: UserConfig): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (config.engine) out.engine = config.engine;
+  if (Object.keys(config.agent).length) out.agent = { ...config.agent };
+  const stages = STAGES.filter((s) => config.stages[s] && Object.keys(config.stages[s]).length);
+  if (stages.length) out.stages = Object.fromEntries(stages.map((s) => [s, config.stages[s]]));
+  if (Object.keys(config.providers).length) out.providers = { ...config.providers };
+  if (Object.keys(config.models).length) out.models = { ...config.models };
+  return out;
+}
+
 function entries(config: UserConfig) {
   const result = new Map<string, string>();
-  for (const key of globalKeys) if (config[key] !== undefined) result.set(key, config[key]);
-  for (const [name, endpoint] of Object.entries(config.services)) {
-    for (const [field, value] of Object.entries(endpoint)) {
-      const prefix = 'service.' + name + '.';
-      if (typeof value === 'string') result.set(prefix + field, value);
-      else result.set(prefix + 'apiKeyEnv', value.env);
-    }
+  if (config.engine) result.set('engine', config.engine);
+  for (const field of agentFields) {
+    const value = config.agent[field];
+    if (value) result.set('agent.' + field, value);
   }
+  for (const stage of STAGES)
+    for (const field of agentFields) {
+      const value = config.stages[stage]?.[field];
+      if (value) result.set(`stage.${stage}.${field}`, value);
+    }
+  for (const [name, provider] of Object.entries(config.providers))
+    for (const [field, value] of Object.entries(provider)) {
+      const prefix = 'provider.' + name + '.';
+      if (typeof value === 'string') result.set(prefix + field, value);
+      else result.set(prefix + 'apiKeyEnv', (value as { env: string }).env);
+    }
+  for (const [name, model] of Object.entries(config.models))
+    for (const [field, value] of Object.entries(model))
+      result.set('model.' + name + '.' + field, value as string);
   return result;
 }
 
-async function update(key: string, value: string | undefined): Promise<boolean> {
-  const path = join(homedir(), '.tracemetis', 'config.json');
+export const defaultConfigPath = () => join(homedir(), '.tracemetis', 'config.json');
+
+/**
+ * Replace the configuration under its lock. `change` edits the current settings in place and
+ * returns false to leave the file untouched.
+ */
+export async function writeConfig(
+  path: string,
+  change: (config: UserConfig) => boolean | UserConfig,
+): Promise<boolean> {
   const lock = path + '.lock';
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   // Hold the lock from the read through the atomic replacement, as git config does.
@@ -180,28 +420,11 @@ async function update(key: string, value: string | undefined): Promise<boolean> 
   let committed = false;
   try {
     try {
-      const config = await readConfig(path);
-      if (value !== undefined) set(config, key, value);
-      else {
-        const p = keyPath(key);
-        if (p.global) {
-          if (config[p.global] === undefined) return false;
-          delete config[p.global];
-        } else {
-          const field = p.property === 'apiKeyEnv' ? 'apiKey' : p.property;
-          const endpoint = config.services[p.name];
-          if (
-            !endpoint ||
-            endpoint[field] === undefined ||
-            (field === 'apiKey' &&
-              (typeof endpoint.apiKey === 'object') !== (p.property === 'apiKeyEnv'))
-          )
-            return false;
-          delete endpoint[field];
-          if (Object.keys(endpoint).length === 0) delete config.services[p.name];
-        }
-      }
-      await handle.writeFile(JSON.stringify(config, null, 2) + '\n');
+      let config = await readConfig(path);
+      const result = change(config);
+      if (result === false) return false;
+      if (result !== true) config = result;
+      await handle.writeFile(JSON.stringify(serializeConfig(config), null, 2) + '\n');
       await handle.sync();
     } finally {
       await handle.close();
@@ -212,6 +435,20 @@ async function update(key: string, value: string | undefined): Promise<boolean> 
   } finally {
     if (!committed) await unlink(lock);
   }
+}
+
+/** Applies `key=value` with the same validation as `tracemetis config set`. */
+export function setConfigValue(config: UserConfig, key: string, value: unknown): void {
+  setPath(config, keyPath(key), value);
+}
+
+function update(key: string, value: string | undefined): Promise<boolean> {
+  return writeConfig(defaultConfigPath(), (config) => {
+    const path = keyPath(key);
+    if (value === undefined) return unsetPath(config, path);
+    setPath(config, path, value);
+    return true;
+  });
 }
 
 export async function runConfig(input: readonly string[], output: CliOutput): Promise<number> {
@@ -247,9 +484,7 @@ export async function runConfig(input: readonly string[], output: CliOutput): Pr
     const key = args[0]!;
     const path = keyPath(key);
     if (action === 'get') {
-      const value = entries(await readConfig()).get(
-        path.global ?? `service.${path.name}.${path.property}`,
-      );
+      const value = entries(await readConfig()).get(label(path));
       if (value === undefined) return 1;
       output.stdout(value + '\n');
       return 0;

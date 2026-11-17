@@ -1,4 +1,5 @@
-import type { JsonValue } from '@tracemetis/core';
+import type { JsonValue, TraceSource } from '@tracemetis/core';
+import { discoverCodex } from './discover.js';
 import { contentText, object, record, string, type JsonObject } from './json.js';
 import { jsonlSource, recordSourceDirectory, type Decode, type Observation } from './jsonl.js';
 import { sourcePlugin } from './plugin.js';
@@ -196,5 +197,8 @@ const decode: Decode = (row, state, { offset }) => {
   }
 };
 
-export const codexSource = jsonlSource('codex', decode);
+export const codexSource: TraceSource = {
+  ...jsonlSource('codex', decode),
+  discover: discoverCodex,
+};
 export default sourcePlugin('source.codex', 'Read Codex rollout and exec JSONL', codexSource);

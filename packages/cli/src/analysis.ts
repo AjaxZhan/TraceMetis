@@ -2,37 +2,73 @@ import { createHash } from 'node:crypto';
 import { access, mkdir, open, readFile, unlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { parseGoalSnapshot } from '@tracemetis/runtime';
-import { parseActions, parseEvents, parsePresentation } from '@tracemetis/html-export';
-import { parseConfig as presentationConfig } from '@tracemetis/presentation';
 import {
-  parseServices,
-  validateServiceBindings,
-  type Services,
-  type AgentClient,
-} from '@tracemetis/model-anyagent';
+  parseActions,
+  parseEvents,
+  parseGoalSnapshot,
+  parsePresentation,
+} from '@tracemetis/runtime';
+import { parseConfig as presentationConfig } from '@tracemetis/presentation';
 import { readConfig, type UserConfig } from './config.js';
-import { runGoalAnalysis } from './analyze.js';
+import { agentFlags, agentOverrides, runGoalAnalysis } from './analyze.js';
+import { resolveAgents, serviceBindings } from './agents.js';
 import { runPresentation } from './presentation.js';
 import { readStandards } from './standards.js';
 import { writeJson, writeText } from './goal-run.js';
+import { writeAnalysisPage } from './analysis-files.js';
 import type { CliOutput } from './index.js';
 
 const usage = `Usage: tracemetis analyze <claude-code|codex> <trace.jsonl> --out <directory>
-  [--labeler claude|codex|pi|cursor] [--label_model <model>]
-  [--presentation_client <client>] [--presentation_model <model>]
-  [--service <name>] [--services <file>]
-  [--label_service <name>] [--presentation_service <name>]
+  [--agent claude|codex|pi|cursor] [--model <model>]
+  [--label_agent <agent>] [--label_model <model>]
+  [--organize_agent <agent>] [--organize_model <model>]
+  [--name_agent <agent>] [--name_model <model>]
+  [--present_agent <agent>] [--present_model <model>]
   [--material <file>] [--standards_dir <directory>] [--rounds 3]
+  [--no_reorg] [--compact_window 36] [--batch_min 22] [--batch_max 34]
   [--concurrency 3] [--state_dir <directory>] [--resume] [--retry_output_tokens <limit>]
+  [--watch [--poll_ms 1000] | --finish] [--no_serve] [--port <port>]
 
-Analyze one completed log through AnyAgent. Each batch is labeled with one ops call, checked
-by the program and fixed in the same conversation; box names and conclusions are written
-after each batch. The output directory contains session.html, actions/events, the goal tree,
-presentation, input snapshots and all stage records.
-Presentation defaults to the labeler's client/model/service. Saved config settings apply.
+Analyze one completed log through AnyAgent. Each batch of 22–34 actions is labeled with one ops
+call, checked by the program and fixed in the same conversation; the labeler sees recent
+branches in full and quiet ones folded (--compact_window 0 shows the whole tree). Quiet subtrees
+with structural problems are consolidated in one call (--no_reorg turns this off), and box names
+and conclusions are written after each batch. The output directory contains session.html (tree
+and timeline replay), actions/events, the goal tree, presentation, input snapshots and all
+stage records.
+
+The log is copied first and analyzed as it was. --watch instead follows a log that is still
+being written and adds batches as it grows; Ctrl+C stops watching and keeps the progress.
+Run --resume --finish once the agent has ended to complete the tree and its detail cards.
+
+While it runs, the tree is shown in the browser: a running "tracemetis serve" lists it, or a
+temporary viewer starts and prints its address. --no_serve turns this off.
+Each stage (label: group actions into goals, organize, name, present: detail cards) runs on
+the agent and model chosen for it with --<stage>_agent / --<stage>_model, else --agent /
+--model, else the stage's saved setting, else the saved default agent (see "tracemetis
+config"). A model is the name of a saved model configuration, which brings its provider and
+thinking effort, or a model name for the agent's own login.
 Use --resume with the same input and model settings to continue an interrupted run.
 `;
+
+export interface AnalysisStart {
+  readonly directory: string;
+  readonly format: 'claude-code' | 'codex';
+  readonly source: string;
+  readonly mode: 'complete' | 'live';
+  readonly serve: boolean;
+  readonly port?: number;
+}
+
+export interface AnalysisHost {
+  readonly signal?: AbortSignal;
+  readonly configuration?: UserConfig;
+  /**
+   * Called once the run holds its directory; the command line registers the analysis and
+   * shows it in the browser. The returned function runs when the analysis ends.
+   */
+  readonly announce?: (start: AnalysisStart) => Promise<(() => Promise<void>) | undefined>;
+}
 const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
 const identity = (value: unknown) => digest(JSON.stringify(value));
 async function exists(path: string): Promise<boolean> {
@@ -50,17 +86,11 @@ async function lines(path: string): Promise<unknown[]> {
     .filter((s) => s.trim())
     .map((s) => JSON.parse(s) as unknown);
 }
-interface ModelChoice {
-  client: AgentClient;
-  model?: string | undefined;
-  service?: string;
-}
-
 /** Offline composition root. Each existing stage owns its own durable recovery records. */
 export async function runAnalysis(
   args: readonly string[],
   output: CliOutput,
-  host: { signal?: AbortSignal; configuration?: UserConfig } = {},
+  host: AnalysisHost = {},
 ): Promise<number> {
   const controller = new AbortController(),
     stop = () => controller.abort();
@@ -73,7 +103,10 @@ export async function runAnalysis(
     directory: string | undefined,
     phase = 'inputs',
     exitCode = 1,
-    verified = false;
+    verified = false,
+    live = false,
+    watching = false,
+    close: (() => Promise<void>) | undefined;
   try {
     const parsed = parseArgs({
         args: [...args],
@@ -82,20 +115,24 @@ export async function runAnalysis(
           out: { type: 'string' },
           resume: { type: 'boolean' },
           help: { type: 'boolean', short: 'h' },
-          labeler: { type: 'string' },
-          label_model: { type: 'string' },
-          presentation_client: { type: 'string' },
-          presentation_model: { type: 'string' },
-          service: { type: 'string' },
-          services: { type: 'string' },
-          label_service: { type: 'string' },
-          presentation_service: { type: 'string' },
+          ...agentFlags,
+          present_agent: { type: 'string' },
+          present_model: { type: 'string' },
           material: { type: 'string', multiple: true },
           standards_dir: { type: 'string' },
           rounds: { type: 'string', default: '3' },
+          no_reorg: { type: 'boolean' },
+          compact_window: { type: 'string', default: '36' },
+          batch_min: { type: 'string', default: '22' },
+          batch_max: { type: 'string', default: '34' },
           concurrency: { type: 'string', default: '3' },
           state_dir: { type: 'string' },
           retry_output_tokens: { type: 'string' },
+          watch: { type: 'boolean' },
+          finish: { type: 'boolean' },
+          poll_ms: { type: 'string' },
+          no_serve: { type: 'boolean' },
+          port: { type: 'string' },
         },
       }),
       v = parsed.values,
@@ -104,71 +141,73 @@ export async function runAnalysis(
       output.stdout(usage);
       return 0;
     }
+    const port = v.port === undefined ? undefined : Number(v.port);
     if (
       parsed.positionals.length !== 2 ||
       !file ||
       !v.out ||
-      !['claude-code', 'codex'].includes(format!)
+      !['claude-code', 'codex'].includes(format!) ||
+      (v.watch && v.finish) ||
+      (v.poll_ms !== undefined && !v.watch) ||
+      (port !== undefined && (!Number.isSafeInteger(port) || port < 0 || port > 65535))
     ) {
       output.stderr(usage);
       return 2;
     }
+    // Following a growing log, and finishing one, read the original file instead of a copy.
+    live = !!(v.watch || v.finish);
+    watching = !!v.watch;
+    if (v.resume && !live) {
+      const saved = await readFile(join(resolve(v.out), 'analysis.manifest.json'), 'utf8').then(
+        (text) => JSON.parse(text) as { mode?: string },
+        () => undefined,
+      );
+      if (saved?.mode === 'live')
+        throw new Error(
+          'This analysis follows a live log; resume it with --watch, or with --finish once the agent has ended',
+        );
+    }
     signal.throwIfAborted();
     const config = host.configuration ?? (await readConfig());
-    const endpoints = v.services
-      ? parseServices(await readFile(v.services, 'utf8'))
-      : config.services;
-    const services: Services = Object.create(null);
-    const selected = (explicit: string | undefined, saved: string | undefined) =>
-      explicit ?? v.service ?? saved ?? config.service;
-    function choose(
-      client: string,
-      requested: string | undefined,
-      service: string | undefined,
-    ): ModelChoice {
-      if (!['claude', 'codex', 'pi', 'cursor'].includes(client))
-        throw new Error('Unsupported Agent client ' + client);
-      if (service) {
-        if (!Object.hasOwn(endpoints, service)) throw new Error('Unknown model service ' + service);
-        const { baseURL, model, apiKey, type } = endpoints[service]!;
-        if (!baseURL || !model || !apiKey) throw new Error('Incomplete model service ' + service);
-        services[service] = { baseURL, model, apiKey, ...(type ? { type } : {}) };
-      }
-      const model = requested ?? (service ? services[service]!.model : undefined);
-      if (model !== undefined && !model.trim()) throw new Error('Model override must not be empty');
-      return {
-        client: client as AgentClient,
-        ...(model === undefined ? {} : { model }),
-        ...(service ? { service } : {}),
-      };
-    }
-    const labeler = choose(
-      v.labeler ?? config.labeler ?? 'claude',
-      v.label_model ?? config.label_model,
-      selected(v.label_service, config.label_service),
-    );
-    const presenter = choose(
-      v.presentation_client ?? labeler.client,
-      v.presentation_model ?? (v.presentation_service ? undefined : labeler.model),
-      v.presentation_service ?? labeler.service,
-    );
-    validateServiceBindings(services, [labeler, presenter]);
+    const agents = resolveAgents(config, {
+      ...agentOverrides(v),
+      present: { client: v.present_agent, model: v.present_model },
+    });
+    const { stages, services } = agents;
+    const used = {
+      label: stages.label,
+      organize: v.no_reorg ? null : stages.organize,
+      name: stages.name,
+      present: stages.present,
+    };
     const rounds = Number(v.rounds);
     if (!Number.isSafeInteger(rounds) || rounds < 1 || rounds > 10)
       throw new Error('rounds must be 1–10');
+    const compactWindow = Number(v.compact_window);
+    if (!Number.isSafeInteger(compactWindow) || compactWindow < 0)
+      throw new Error('compact_window must be a non-negative integer');
+    const batch = { min: Number(v.batch_min), max: Number(v.batch_max) };
+    if (
+      !Number.isSafeInteger(batch.min) ||
+      !Number.isSafeInteger(batch.max) ||
+      batch.min < 1 ||
+      batch.max < batch.min
+    )
+      throw new Error('batch_min and batch_max must be integers with 1 ≤ batch_min ≤ batch_max');
     presentationConfig({
-      model: presenter.model,
+      model: stages.present.model,
       directory: 'preflight',
       concurrency: Number(v.concurrency),
       ...(v.retry_output_tokens ? { retryOutputTokens: Number(v.retry_output_tokens) } : {}),
     });
 
     // Freeze source bytes and reference documents before the first model call. Downstream
-    // stages read these snapshots even if the originals change during this offline run.
+    // stages read these snapshots even if the originals change during this offline run. A
+    // live run follows the original log and archives only the documents.
     const inputPath = resolve(file),
-      raw = await readFile(inputPath),
       standards = await readStandards(v.standards_dir);
-    const inputs: Record<string, string | Uint8Array> = { 'inputs/session.jsonl': raw };
+    const inputs: Record<string, string | Uint8Array> = {};
+    if (!live) inputs['inputs/session.jsonl'] = await readFile(inputPath);
     for (const [name, text] of Object.entries(standards)) inputs['inputs/standards/' + name] = text;
     const materialNames = new Set<string>();
     for (const path of v.material ?? []) {
@@ -178,23 +217,19 @@ export async function runAnalysis(
       inputs['inputs/materials/' + name] = await readFile(path, 'utf8');
     }
     const manifest = {
-      version: 2,
-      agentConfiguration: 'user-v1',
+      version: 3,
+      agentConfiguration: 'user-v2',
       workflow: 'ops',
       format,
       sourcePath: inputPath,
+      ...(live ? { mode: 'live' } : {}),
       engine: 'anyagent',
-      labeler,
-      presenter,
+      agents: used,
+      goals: { batch, compactWindow, reorg: !v.no_reorg },
       inputHashes: Object.fromEntries(
         Object.entries(inputs).map(([name, bytes]) => [name, digest(bytes)]),
       ),
-      serviceBindings: Object.fromEntries(
-        Object.entries(services).map(([name, s]) => [
-          name,
-          { baseURL: s.baseURL, model: s.model, type: s.type ?? null },
-        ]),
-      ),
+      serviceBindings: serviceBindings(services),
     };
     directory = resolve(v.out);
     // Never hide the native authentication/session store inside publishable run records.
@@ -246,7 +281,6 @@ export async function runAnalysis(
     verified = true;
     const state = async (status: string, extra: Record<string, unknown> = {}) =>
       writeJson(join(directory!, 'analysis.state.json'), { version: 1, phase, status, ...extra });
-    const shared = { signal, configuration: { services } };
     const materialArgs = [...materialNames].flatMap((name) => [
       '--material',
       join(directory!, 'inputs/materials', name),
@@ -260,13 +294,25 @@ export async function runAnalysis(
     const goalsDirectory = join(directory, 'goals'),
       presentationDirectory = join(directory, 'presentation');
     phase = 'goals';
-    await state('running');
+    await state(watching ? 'watching' : 'running');
+    close = await host.announce?.({
+      directory,
+      format: format as AnalysisStart['format'],
+      source: inputPath,
+      mode: live ? 'live' : 'complete',
+      serve: !v.no_serve,
+      ...(port !== undefined ? { port } : {}),
+    });
     signal.throwIfAborted();
-    output.stderr('Extracting actions, labeling goals batch by batch and naming the boxes…\n');
+    output.stderr(
+      watching
+        ? 'Following the log: each batch is labeled and named as the agent works. Ctrl+C stops watching.\n'
+        : 'Extracting actions, labeling goals batch by batch and naming the boxes…\n',
+    );
     exitCode = await runGoalAnalysis(
       [
         format!,
-        join(directory, 'inputs/session.jsonl'),
+        live ? inputPath : join(directory, 'inputs/session.jsonl'),
         '--out',
         goals,
         '--run_dir',
@@ -275,19 +321,22 @@ export async function runAnalysis(
         join(directory, 'inputs/standards'),
         '--engine',
         'anyagent',
-        '--finish',
+        ...(watching ? ['--watch', ...(v.poll_ms ? ['--poll_ms', v.poll_ms] : [])] : ['--finish']),
         '--rounds',
         String(rounds),
-        '--labeler',
-        labeler.client,
-        ...(labeler.model === undefined ? [] : ['--label_model', labeler.model]),
-        ...(labeler.service ? ['--label_service', labeler.service] : []),
+        '--compact_window',
+        String(compactWindow),
+        '--batch_min',
+        String(batch.min),
+        '--batch_max',
+        String(batch.max),
+        ...(v.no_reorg ? ['--no_reorg'] : []),
         ...stateArgs,
         ...materialArgs,
         ...((await exists(join(goalsDirectory, 'manifest.json'))) ? ['--resume'] : []),
       ],
       { stderr: (s) => output.stderr(s), stdout: (s) => output.stderr('Goals: ' + s) },
-      shared,
+      { signal, agents },
     );
     if (exitCode !== 0)
       throw new Error(
@@ -321,34 +370,27 @@ export async function runAnalysis(
         join(directory, 'session.goals.display.json'),
         '--out',
         presentation,
-        '--html',
-        html,
         '--run_dir',
         presentationDirectory,
-        '--client',
-        presenter.client,
-        ...(presenter.model === undefined ? [] : ['--model', presenter.model]),
         '--concurrency',
         v.concurrency!,
-        ...(presenter.service ? ['--service', presenter.service] : []),
         ...stateArgs,
         ...materialArgs,
         ...(v.retry_output_tokens ? ['--retry_output_tokens', v.retry_output_tokens] : []),
         ...((await exists(join(presentationDirectory, 'manifest.json'))) ? ['--resume'] : []),
       ],
       { stderr: (s) => output.stderr(s), stdout: (s) => output.stderr('Presentation: ' + s) },
-      shared,
+      { signal, agent: { choice: stages.present, services } },
     );
     if (exitCode !== 0)
-      throw new Error(
-        'Presentation or HTML export did not complete; see presentation/ and use --resume',
-      );
+      throw new Error('Presentation did not complete; see presentation/ and use --resume');
     exitCode = 1;
     signal.throwIfAborted();
     const final = parsePresentation(
       JSON.parse(await readFile(presentation, 'utf8')) as unknown,
       snapshot,
     );
+    await writeAnalysisPage(directory);
     const hashes: Record<string, string> = {};
     for (const path of [goals, actions, events, presentation, html])
       hashes[basename(path)] = digest(await readFile(path));
@@ -364,7 +406,7 @@ export async function runAnalysis(
       constraints: snapshot.constraints.length,
       cards: final.nodes.length,
       detailRounds: 3,
-      models: { labeler, presenter },
+      agents: used,
       hashes,
       records: {
         goals: 'goals/',
@@ -380,16 +422,19 @@ export async function runAnalysis(
     return 0;
   } catch (error) {
     const code = signal.aborted ? 130 : exitCode;
+    const message = error instanceof Error ? error.message : String(error);
     if (verified && directory)
       await writeJson(join(directory, 'analysis.state.json'), {
         version: 1,
         phase,
-        status: code === 130 ? 'cancelled' : 'failed',
+        status: code !== 130 ? 'failed' : live ? 'stopped' : 'cancelled',
         exitCode: code,
+        ...(code !== 130 ? { error: message } : {}),
       }).catch(() => {});
-    if (!signal.aborted)
+    if (!signal.aborted) output.stderr('TraceMetis: ' + message + '\n');
+    else if (verified && watching)
       output.stderr(
-        'TraceMetis: ' + (error instanceof Error ? error.message : String(error)) + '\n',
+        'Stopped watching; the tree so far is saved. Continue with --resume --watch, or complete it with --resume --finish.\n',
       );
     return code;
   } finally {
@@ -397,5 +442,6 @@ export async function runAnalysis(
     process.removeListener('SIGINT', stop);
     process.removeListener('SIGTERM', stop);
     if (lock) await unlink(lock);
+    await close?.().catch(() => {});
   }
 }

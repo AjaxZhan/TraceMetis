@@ -7,6 +7,7 @@
     "types": ["node"]
   },
   "include": ["src/**/*.ts"],
+  "exclude": ["src/app/**"],
   "references": [
     {
       "path": "../../packages/core"

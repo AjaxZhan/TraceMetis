@@ -19,8 +19,8 @@ import {
   type Inputs,
   type DisplayStage,
 } from '@tracemetis/presentation';
-import { PluginRegistry } from '@tracemetis/runtime';
-import { renderGoalHtml, parsePresentation } from '@tracemetis/html-export';
+import { PluginRegistry, parsePresentation } from '@tracemetis/runtime';
+import { renderExport } from '@tracemetis/web';
 import { runCli } from 'tracemetis';
 
 function fixture() {
@@ -176,7 +176,7 @@ test('stage plugins use isolated three-turn conversations, preserve every fact a
     evidence: [{ source: { uri: 'trace', locator: 'line:1' }, eventId: 'e' }],
   });
   parsePresentation(p, inputs['analysis.snapshot']);
-  const html = await renderGoalHtml({
+  const html = await renderExport({
     sessions: [
       {
         sessionId: 's',

@@ -13,6 +13,7 @@ import {
   type LlmServiceConfig,
 } from '@chao-peng/anyagent';
 import type {
+  Effort,
   ModelConversation,
   ModelProvider,
   ModelRequest,
@@ -127,7 +128,7 @@ export interface ProviderOptions {
   /** Continue a saved labeler with the same backend, model, service and instructions. */
   resumeSessionId?: string;
   client: AgentClient;
-  role: 'labeler' | 'namer';
+  role: 'labeler' | 'namer' | 'reorganizer';
   services?: Services;
   service?: string;
   /**
@@ -135,7 +136,10 @@ export interface ProviderOptions {
    * replace the SDK system prompt, so this defaults to on for Claude without a selected service.
    */
   inlineInstructions?: boolean;
-  adapter?: AgentAdapter;
+  /** Replaces the effort of every request. */
+  effort?: Effort;
+  /** A factory receives the effort of the call in progress. */
+  adapter?: AgentAdapter | ((effort: () => Effort | undefined) => AgentAdapter);
   onStart?: (request: ModelRequest, prompt: string) => Promise<void>;
   onResult?: (call: AgentCall, output: string, request: ModelRequest) => Promise<void>;
 }
@@ -149,6 +153,8 @@ export class AnyAgentModelProvider implements ModelProvider {
   private labeler?: Session;
   private busy = false;
   private readonly conversations = new Set<ModelConversation>();
+  /** Effort of the call in progress; only the Claude backend applies it. */
+  private effort: Effort | undefined;
 
   private resumeId: string | undefined;
 
@@ -171,14 +177,15 @@ export class AnyAgentModelProvider implements ModelProvider {
     const root = this.directory();
     const workspaces = join(root, 'workspaces');
     await mkdir(workspaces, { recursive: true, mode: 0o700 });
+    const effort = () => this.effort;
     const adapters = {
-      claude: () => claudeAdapter(!service),
+      claude: () => claudeAdapter(!service, undefined, effort),
       codex: () => new CodexAdapter(),
       pi: () => new PiAdapter(),
       cursor: () => new CursorAdapter(),
     };
     const runtime = new AnyAgent({
-      adapters: [adapter ?? adapters[client]()],
+      adapters: [typeof adapter === 'function' ? adapter(effort) : (adapter ?? adapters[client]())],
       store: new FileSessionStore(join(root, 'sessions')),
       ...(services ? { services } : {}),
     });
@@ -299,6 +306,7 @@ export class AnyAgentModelProvider implements ModelProvider {
       await this.options.onStart?.(request, prompt);
       current = this.labeler ?? (await this.open(model, system));
       signal.throwIfAborted();
+      this.effort = this.options.effort ?? request.effort;
       const started = Date.now();
       const run = current.agent.start(prompt, { maxOutputTokens: request.maxOutputTokens });
       const cancel = () => {

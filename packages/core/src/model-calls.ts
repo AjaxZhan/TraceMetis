@@ -1,4 +1,10 @@
-import type { ModelConversation, ModelProvider, ModelRequest, ModelResponse } from './ports.js';
+import type {
+  Effort,
+  ModelConversation,
+  ModelProvider,
+  ModelRequest,
+  ModelResponse,
+} from './ports.js';
 import type { RunContext, SessionStageContext } from './context.js';
 
 export interface ModelCaller {
@@ -8,7 +14,7 @@ export interface ModelCaller {
   conversation(request: ModelRequest): Promise<{
     readonly answer: string;
     /** Undefined when the follow-up failed; the caller keeps the previous result. */
-    follow(text: string): Promise<string | undefined>;
+    follow(text: string, effort?: Effort): Promise<string | undefined>;
     close(): Promise<void>;
   }>;
   readonly errors: readonly string[];
@@ -29,12 +35,16 @@ function sleep(ms: number, signal: AbortSignal) {
   });
 }
 
-/** Calls within one stage share the context budget: calls, input and output tokens. */
+/**
+ * Calls within one stage share the context budget: calls, input and output tokens. A call that
+ * takes longer than `timeoutMs` fails like any other failed call.
+ */
 export function modelCaller(
   provider: ModelProvider,
   context: SessionStageContext,
   attempts = 3,
   retryDelayMs = 10_000,
+  timeoutMs?: number,
 ): ModelCaller {
   let calls = 0,
     inputTokens = 0,
@@ -58,7 +68,20 @@ export function modelCaller(
       throw new Error('Goal analysis model budget exhausted');
     calls++;
     const limit = Math.min(request.maxOutputTokens, budget.maxOutputTokens - outputTokens);
-    const response = await conversation.generate({ ...request, maxOutputTokens: limit }, context);
+    const run =
+      timeoutMs === undefined
+        ? context
+        : { ...context, signal: AbortSignal.any([context.signal, AbortSignal.timeout(timeoutMs)]) };
+    let response: ModelResponse;
+    try {
+      response = await conversation.generate({ ...request, maxOutputTokens: limit }, run);
+    } catch (error) {
+      if (run.signal.aborted && !context.signal.aborted)
+        throw new Error(`The model call timed out after ${Math.round(timeoutMs! / 1000)}s`, {
+          cause: error,
+        });
+      throw error;
+    }
     if (
       !Number.isSafeInteger(response.inputTokens) ||
       !Number.isSafeInteger(response.outputTokens) ||
@@ -101,10 +124,14 @@ export function modelCaller(
       ];
       return {
         answer: response.content,
-        async follow(text) {
+        async follow(text, effort) {
           messages.push({ role: 'user', content: text });
           try {
-            const next = await generate(conversation, { ...request, messages: [...messages] });
+            const next = await generate(conversation, {
+              ...request,
+              ...(effort ? { effort } : {}),
+              messages: [...messages],
+            });
             messages.push({ role: 'assistant', content: next.content });
             return next.content;
           } catch (error) {

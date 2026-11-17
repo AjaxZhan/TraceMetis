@@ -177,7 +177,7 @@ test('G5-C published snapshot covers all 128 actions and passes structural check
     .split('\n')
     .map((s) => JSON.parse(s) as Action);
   assert.equal(input.length, 128);
-  const batches = goalBatches(input);
+  const batches = goalBatches(input, 8, 14);
   assert.equal(batches.length, 14);
   assert.ok(snapshot.goals.length > 1);
   assert.equal(snapshot.assignments.length, 128);

@@ -48,5 +48,11 @@ export function sourcePlugin(id: string, description: string, source: TraceSourc
         cursor,
       );
     },
+    ...(source.discover
+      ? {
+          discover: (request, context) =>
+            source.discover!(request, { signal: AbortSignal.any([lifetime, context.signal]) }),
+        }
+      : {}),
   }));
 }

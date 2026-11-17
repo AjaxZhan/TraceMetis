@@ -35,6 +35,63 @@ function actionsView(sessions: readonly TrajectorySession[]): string {
   return lines.join('\n');
 }
 
+export const defaultWorkDirectory = () =>
+  resolve(process.env.TRACEMETIS_WORK_DIR || join(homedir(), '.tracemetis'));
+
+export interface Conversion {
+  readonly runId: string;
+  readonly revision: number;
+  readonly eventsRead: number;
+  readonly sessions: readonly TrajectorySession[];
+  readonly actionsView: string;
+}
+
+/** Converts a log into events and actions under the work directory; reruns read only appends. */
+export async function convertTrajectory(
+  format: 'claude-code' | 'codex',
+  file: string,
+  workDirectory: string,
+  signal: AbortSignal = new AbortController().signal,
+): Promise<Conversion> {
+  const store = new LocalArtifactStore(workDirectory);
+  try {
+    const path = resolve(file);
+    const runId = 'trajectory/' + format + '/' + pathToFileURL(path).href;
+    const update = await updateTrajectory(
+      format,
+      path,
+      {
+        runId,
+        signal,
+        budget: { maxModelCalls: 0, maxInputTokens: 0, maxOutputTokens: 0, maxRepairRounds: 0 },
+      },
+      store,
+    );
+    const revision = update.checkpoint!.revision;
+    const project = await publishProjectFiles({
+      workDirectory,
+      sourceDirectory: update.sourceDirectory ?? dirname(path),
+      stem: basename(path, extname(path)),
+      runId,
+      revision,
+      files: {
+        'events.jsonl': () => jsonLines(update.sessions, 'events'),
+        'actions.jsonl': () => jsonLines(update.sessions, 'actions'),
+        'actions_view.md': () => actionsView(update.sessions),
+      },
+    });
+    return {
+      runId,
+      revision,
+      eventsRead: update.eventsRead,
+      sessions: update.sessions,
+      actionsView: join(project.projectDirectory, project.stem + '.actions_view.md'),
+    };
+  } finally {
+    store.close();
+  }
+}
+
 export async function runTrajectory(args: readonly string[], output: CliOutput): Promise<number> {
   const usage =
     'Usage: tracemetis trajectory <claude-code|codex> <file.jsonl> [--work_dir <directory>]\n';
@@ -62,51 +119,25 @@ export async function runTrajectory(args: readonly string[], output: CliOutput):
     output.stderr(usage);
     return 2;
   }
-  const workDirectory = resolve(
-    explicit ?? (process.env.TRACEMETIS_WORK_DIR || join(homedir(), '.tracemetis')),
-  );
-  const store = new LocalArtifactStore(workDirectory);
   try {
-    const path = resolve(file);
-    const runId = 'trajectory/' + format + '/' + pathToFileURL(path).href;
-    const update = await updateTrajectory(
+    const result = await convertTrajectory(
       format,
-      path,
-      {
-        runId,
-        signal: new AbortController().signal,
-        budget: { maxModelCalls: 0, maxInputTokens: 0, maxOutputTokens: 0, maxRepairRounds: 0 },
-      },
-      store,
+      file,
+      explicit ? resolve(explicit) : defaultWorkDirectory(),
     );
-    const revision = update.checkpoint!.revision;
-    const project = await publishProjectFiles({
-      workDirectory,
-      sourceDirectory: update.sourceDirectory ?? dirname(path),
-      stem: basename(path, extname(path)),
-      runId,
-      revision,
-      files: {
-        'events.jsonl': () => jsonLines(update.sessions, 'events'),
-        'actions.jsonl': () => jsonLines(update.sessions, 'actions'),
-        'actions_view.md': () => actionsView(update.sessions),
-      },
-    });
     output.stdout(
       JSON.stringify({
-        runId,
-        revision,
-        eventsRead: update.eventsRead,
-        events: update.sessions.reduce((n, s) => n + s.events.length, 0),
-        actions: update.sessions.reduce((n, s) => n + s.actions.length, 0),
-        actionsView: join(project.projectDirectory, project.stem + '.actions_view.md'),
+        runId: result.runId,
+        revision: result.revision,
+        eventsRead: result.eventsRead,
+        events: result.sessions.reduce((n, s) => n + s.events.length, 0),
+        actions: result.sessions.reduce((n, s) => n + s.actions.length, 0),
+        actionsView: result.actionsView,
       }) + '\n',
     );
     return 0;
   } catch (error) {
     output.stderr('TraceMetis: ' + (error instanceof Error ? error.message : String(error)) + '\n');
     return 1;
-  } finally {
-    store.close();
   }
 }

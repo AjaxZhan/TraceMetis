@@ -2,7 +2,13 @@ import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { ModelProvider, ModelRequest, ModelResponse, RunContext } from '@tracemetis/core';
+import type {
+  Effort,
+  ModelProvider,
+  ModelRequest,
+  ModelResponse,
+  RunContext,
+} from '@tracemetis/core';
 
 export interface CliModelCall {
   readonly client: 'claude' | 'codex';
@@ -19,6 +25,8 @@ export interface CliModelOptions {
   readonly executable?: string;
   readonly timeoutMs?: number;
   readonly maxResponseBytes?: number;
+  /** Replaces the effort of every request. */
+  readonly effort?: Effort;
   /** Called only after a successful process and response decode. Must not save credentials. */
   /** Persist stdout before decoding or enforcing limits, including rejected responses. */
   readonly onRawOutput?: (raw: string, request: ModelRequest) => Promise<void>;
@@ -115,6 +123,7 @@ export class CliModelProvider implements ModelProvider {
     const directory = await mkdtemp(join(workspaces, 'call-'));
     const started = Date.now();
     const { client } = this.options;
+    const effort = this.options.effort ?? request.effort;
     const system = request.messages
       .filter((m) => m.role === 'system')
       .map((m) => m.content)
@@ -130,6 +139,7 @@ export class CliModelProvider implements ModelProvider {
             '--output-format',
             'json',
             ...(request.model === undefined ? [] : ['--model', request.model]),
+            ...(effort ? ['--effort', effort] : []),
             '--tools',
             '',
             '--strict-mcp-config',
@@ -154,6 +164,7 @@ export class CliModelProvider implements ModelProvider {
             'web_search="disabled"',
             '-c',
             'project_doc_max_bytes=0',
+            ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []),
             ...(request.model === undefined ? [] : ['--model', request.model]),
             '--json',
             '-',

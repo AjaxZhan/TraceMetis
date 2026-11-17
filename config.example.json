@@ -1,24 +1,27 @@
 {
   "engine": "anyagent",
-  "service": "claude",
-  "labeler": "claude",
-  "reviewer": "codex",
-  "label_model": "claude-opus-5.5",
-  "review_model": "gpt-6.1-sol",
-  "label_service": "claude",
-  "review_service": "codex",
-  "services": {
-    "claude": {
-      "type": "anthropic-compatible",
+  "agent": { "client": "claude", "model": "opus" },
+  "stages": {
+    "organize": { "model": "opus-fast" },
+    "name": { "client": "codex", "model": "gpt" },
+    "present": { "model": "opus-fast" }
+  },
+  "providers": {
+    "claude-gateway": {
+      "protocol": "anthropic-compatible",
       "baseURL": "https://your-claude-endpoint.example",
-      "model": "claude-opus-5.5",
       "apiKey": "REPLACE_WITH_CLAUDE_API_KEY"
     },
-    "codex": {
-      "type": "openai-compatible",
+    "openai-gateway": {
+      "protocol": "openai-compatible",
       "baseURL": "https://your-codex-endpoint.example/v1",
-      "model": "gpt-6.1-sol",
-      "apiKey": "REPLACE_WITH_CODEX_API_KEY"
+      "apiKey": { "env": "CODEX_API_KEY" }
     }
+  },
+  "models": {
+    "opus": { "provider": "claude-gateway", "model": "claude-opus-5.5", "effort": "high" },
+    "opus-fast": { "provider": "claude-gateway", "model": "claude-opus-5.5", "effort": "low" },
+    "gpt": { "provider": "openai-gateway", "model": "gpt-6.1-sol" },
+    "native-sonnet": { "model": "claude-sonnet-5" }
   }
 }

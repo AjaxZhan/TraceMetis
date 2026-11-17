@@ -1,0 +1,109 @@
+import type { TimelineFrame } from '@tracemetis/core';
+import type {
+  ActionDetail,
+  AnalysisControl,
+  AnalysisEvent,
+  AnalysisSummary,
+} from '../../shared/protocol.js';
+import { decodeFrames } from '../../shared/timeline.js';
+import { api, listen } from '../api.js';
+import type { Page } from '../app.js';
+import { h, toast } from '../dom.js';
+import { Viewer } from '../viewer/viewer.js';
+import { agentStrip } from '../agents.js';
+import { analysisButtons, stateBadge, showLog, describe } from './common.js';
+
+export const analysisPage: Page = (container, ctx, id) => {
+  if (!id) {
+    ctx.navigate('#/analyses');
+    return;
+  }
+  const path = `/api/analyses/${encodeURIComponent(id)}`;
+  const viewer = new Viewer({
+    live: true,
+    loadAction: (index) => api.get<ActionDetail>(`${path}/actions/${index}`),
+  });
+  const title = h('h1', null, 'Loading…');
+  const meta = h('span', { class: 'muted' });
+  const badge = h('span');
+  const buttons = h('span', { class: 'buttons' });
+  const agents = h('div', { class: 'analysis-agents' });
+  container.append(
+    h(
+      'div',
+      { class: 'analysis-head' },
+      ctx.state.mode === 'service' &&
+        h('a', { class: 'back', href: '#/analyses', title: 'All analyses' }, '←'),
+      title,
+      badge,
+      meta,
+      h('span', { class: 'grow' }),
+      buttons,
+    ),
+    agents,
+    viewer.element,
+  );
+
+  const control = async (action: AnalysisControl) => {
+    try {
+      showSummary(await api.post<AnalysisSummary>(`${path}/${action}`));
+    } catch (error) {
+      toast((error as Error).message, 'error');
+    }
+  };
+  const showSummary = (summary: AnalysisSummary) => {
+    title.textContent = summary.title ?? summary.id;
+    document.title = `${summary.title ?? 'Analysis'} · TraceMetis`;
+    badge.replaceChildren(stateBadge(summary));
+    meta.textContent = describe(summary);
+    const strip = agentStrip(summary);
+    agents.replaceChildren(...(strip ? [strip] : []));
+    agents.hidden = !strip;
+    buttons.replaceChildren(
+      ...analysisButtons(summary, {
+        control,
+        log: () => showLog(path, summary.title ?? summary.id),
+        exportHref: `${path}/export`,
+        open: false,
+      }),
+    );
+    viewer.setSummary(summary);
+  };
+
+  let frames: TimelineFrame[] = [];
+  const close = listen<AnalysisEvent>(`${path}/stream`, (event) => {
+    switch (event.type) {
+      case 'init':
+        frames = decodeFrames(event.data.frames);
+        viewer.load({
+          summary: event.data.summary,
+          actions: event.data.actions,
+          frames,
+          presentation: event.data.presentation,
+        });
+        showSummary(event.data.summary);
+        return;
+      case 'frames': {
+        const added = decodeFrames(event.frames, frames[event.from - 1]);
+        frames = [...frames.slice(0, event.from), ...added];
+        viewer.replaceFrames(event.from, added);
+        return;
+      }
+      case 'actions':
+        viewer.replaceActions(event.from, event.actions);
+        return;
+      case 'summary':
+        showSummary(event.summary);
+        return;
+      case 'presentation':
+        viewer.setPresentation(event.presentation);
+        return;
+    }
+  });
+  viewer.element.focus();
+  return () => {
+    close();
+    viewer.destroy();
+    document.title = 'TraceMetis';
+  };
+};

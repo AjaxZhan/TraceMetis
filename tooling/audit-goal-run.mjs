@@ -18,7 +18,7 @@ const snapshot = parseGoalSnapshot(await read(path));
 const check = await read(path.slice(0, -5) + '.check.json');
 const directory = check.provenance.runDirectory;
 const manifest = await read(join(directory, 'manifest.json'));
-assert.equal(manifest.version, 3);
+assert.equal(manifest.version, 5);
 assert.equal(manifest.workflow, 'ops');
 const system = await readFile(join(directory, 'system.md'), 'utf8');
 assert.equal(digest(system), manifest.systemHash);
@@ -79,9 +79,14 @@ for (const [i, batch] of batches.entries()) {
     names = 0;
   for (const name of requests) {
     const request = await read(join(folder, name));
-    assert.equal(request.model ?? null, manifest.labeler.model);
+    const stage = name.includes('-namer.')
+      ? 'name'
+      : name.includes('-reorganizer.')
+        ? 'organize'
+        : 'label';
+    assert.equal(request.model ?? null, manifest.agents[stage]?.model ?? null);
     const user = request.messages.filter((m) => m.role === 'user')[0].content;
-    if (name.includes('-namer.')) {
+    if (stage === 'name') {
       names++;
       continue;
     }

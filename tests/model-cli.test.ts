@@ -204,6 +204,17 @@ process.stdout.write(${JSON.stringify(client === 'claude' ? JSON.stringify(claud
       assert.ok(!captured.args.includes('--ignore-user-config'));
       assert.ok(captured.cwd.startsWith(join(f.directory, 'agents', client, 'cli-workspaces')));
       assert.ok(!captured.args.includes('--ephemeral'));
+      assert.ok(!captured.args.some((a) => /effort/.test(a)), 'effort stays the user setting');
+      await provider.generate({ ...request, model: undefined, effort: 'low' }, context);
+      const { args } = JSON.parse(await readFile(join(f.directory, 'env.json'), 'utf8')) as {
+        args: string[];
+      };
+      const effort =
+        client === 'claude' ? ['--effort', 'low'] : ['-c', 'model_reasoning_effort="low"'];
+      assert.ok(
+        args.some((a, i) => a === effort[0] && args[i + 1] === effort[1]),
+        args.join(' '),
+      );
     }),
   );
   assert.ok(

@@ -28,6 +28,10 @@ export interface DiscoveredTrace {
   readonly updatedAt?: string;
   /** Total size of the files behind the trace. */
   readonly sizeBytes?: number;
+  /** Working directory the agent recorded, for grouping traces by project. */
+  readonly directory?: string;
+  /** Native ID of the session that started this one, for subagent traces. */
+  readonly parentSession?: string;
 }
 
 export interface TraceSource {
@@ -46,6 +50,9 @@ export interface TraceSource {
   read(source: SourceRef, context: RunContext, cursor?: string): AsyncIterable<TraceBatch>;
 }
 
+/** Reasoning effort. A hint: backends without an effort setting ignore it. */
+export type Effort = 'low' | 'medium' | 'high';
+
 export interface ModelRequest {
   /** Omit to let the Agent use its user-configured model. */
   readonly model?: string | undefined;
@@ -55,6 +62,8 @@ export interface ModelRequest {
   }[];
   readonly maxOutputTokens: number;
   readonly responseSchema?: JsonValue;
+  /** Omit to keep the Agent's configured effort. */
+  readonly effort?: Effort;
 }
 
 export interface ModelResponse {

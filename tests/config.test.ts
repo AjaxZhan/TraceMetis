@@ -41,29 +41,45 @@ test('config reads and writes across processes, masks listed secrets and replace
   assert.equal((await config('--global', 'engine', 'anyagent')).code, 0);
   assert.equal((await config('engine')).stdout, 'anyagent\n');
   assert.equal(
-    (await config('set', '--global', 'service.Team.baseurl', 'https://gateway.example')).code,
+    (await config('set', '--global', 'provider.Team.baseurl', 'https://gateway.example')).code,
     0,
   );
   assert.equal(
-    (await run(['config', 'set', '--stdin', 'service.Team.apiKey'], 'temporary-demo-key\n')).code,
+    (await run(['config', 'set', '--stdin', 'provider.Team.apiKey'], 'temporary-demo-key\n')).code,
     0,
   );
-  assert.equal((await config('get', 'service.Team.apiKey')).stdout, 'temporary-demo-key\n');
+  assert.equal((await config('get', 'provider.Team.apiKey')).stdout, 'temporary-demo-key\n');
   const listed = (await config('list')).stdout;
-  assert.match(listed, /service.Team.apiKey=\[redacted\]/);
+  assert.match(listed, /provider.Team.apiKey=\[redacted\]/);
   assert.doesNotMatch(listed, /temporary-demo-key/);
   if (process.platform !== 'win32') assert.equal((await stat(file)).mode & 0o777, 0o600);
-  assert.equal((await config('service.Team.apiKeyEnv', 'TEAM_KEY')).code, 0);
+  assert.equal((await config('provider.Team.apiKeyEnv', 'TEAM_KEY')).code, 0);
+  assert.equal((await config('model.fast.provider', 'Team')).code, 0);
+  assert.equal((await config('model.fast.model', 'any-name/even-unlisted')).code, 0);
+  assert.equal((await config('model.fast.effort', 'low')).code, 0);
+  assert.equal((await config('model.fast.effort', 'extreme')).code, 1);
+  assert.equal((await config('stage.name.model', 'fast')).code, 0);
+  assert.equal((await config('agent.client', 'codex')).code, 0);
   const json = JSON.parse(await readFile(file, 'utf8'));
-  assert.deepEqual(json.services.Team, {
+  assert.deepEqual(json.providers.Team, {
     baseURL: 'https://gateway.example',
     apiKey: { env: 'TEAM_KEY' },
   });
-  assert.equal((await config('--get', 'service.Team.apiKeyEnv')).stdout, 'TEAM_KEY\n');
-  assert.equal((await config('--unset', 'service.Team.apiKeyEnv')).code, 0);
-  assert.equal((await config('get', 'service.Team.apiKeyEnv')).code, 1);
-  assert.equal((await config('unset', 'service.Team.baseURL')).code, 0);
-  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).services, {});
+  assert.deepEqual(json.models.fast, {
+    provider: 'Team',
+    model: 'any-name/even-unlisted',
+    effort: 'low',
+  });
+  assert.deepEqual(json.stages, { name: { model: 'fast' } });
+  assert.deepEqual(json.agent, { client: 'codex' });
+  assert.equal((await config('--get', 'provider.Team.apiKeyEnv')).stdout, 'TEAM_KEY\n');
+  assert.equal((await config('--unset', 'provider.Team.apiKeyEnv')).code, 0);
+  assert.equal((await config('get', 'provider.Team.apiKeyEnv')).code, 1);
+  assert.equal((await config('unset', 'provider.Team.baseURL')).code, 0);
+  assert.equal((await config('unset', 'stage.name.model')).code, 0);
+  const after = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(after.providers, undefined);
+  assert.equal(after.stages, undefined);
 });
 
 test('failed, interrupted and competing edits preserve the config and do not print its secrets', async (t) => {
@@ -80,7 +96,7 @@ test('failed, interrupted and competing edits preserve the config and do not pri
   assert.equal(await readFile(file + '.lock', 'utf8'), 'pending-owner');
   await rm(file + '.lock');
   assert.equal(
-    (await config('service.a.baseurl', 'https://user:hidden-value@example.org')).code,
+    (await config('provider.a.baseurl', 'https://user:hidden-value@example.org')).code,
     1,
   );
   assert.equal((await config('engine', 'bogus')).code, 1);
@@ -88,7 +104,7 @@ test('failed, interrupted and competing edits preserve the config and do not pri
   await assert.rejects(stat(file + '.lock'), { code: 'ENOENT' });
 });
 
-test('analyze-goals resolves saved endpoint models and role overrides, resumes after key rotation, and honors --services', async (t) => {
+test('analyze-goals resolves saved models per stage, resumes after key rotation, and honors stage flags', async (t) => {
   const { dir, file, config, run } = await sandbox(t);
   const runDir = join(dir, 'run');
   const out = join(dir, 'session.goals.json');
@@ -105,39 +121,35 @@ test('analyze-goals resolves saved endpoint models and role overrides, resumes a
     '--run_dir',
     runDir,
   ];
-  const endpoint = {
-    baseURL: 'https://gateway.example',
-    model: 'fixture-labeler',
-    type: 'litellm',
-  };
   await mkdir(dirname(file));
   await writeFile(
     file,
     JSON.stringify({
       engine: 'anyagent',
-      service: 'test',
       review_model: 'fixture-reviewer',
-      services: { test: { ...endpoint, apiKey: 'test-key-one' } },
+      agent: { model: 'labeling' },
+      providers: {
+        test: { protocol: 'litellm', baseURL: 'https://gateway.example', apiKey: 'test-key-one' },
+      },
+      models: { labeling: { provider: 'test', model: 'fixture-labeler' } },
     }),
   );
   assert.equal((await run(args)).code, 0);
+  const manifest = JSON.parse(await readFile(join(runDir, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.agents.label.service, 'labeling');
+  assert.equal(manifest.agents.name.model, 'fixture-labeler');
+  assert.ok(!JSON.stringify(manifest).includes('test-key-one'));
   const analyze = (...extra: string[]) => run([...args, '--resume', ...extra]);
   assert.equal((await analyze()).code, 0);
-  assert.equal((await config('service.test.apiKey', 'test-key-two')).code, 0);
-  assert.equal((await config('label_service', 'not-configured')).code, 0);
-  assert.match((await analyze()).stderr, /Unknown model service/);
-  assert.equal((await analyze('--service', 'test')).code, 0);
-  assert.equal((await analyze('--service', 'wrong', '--label_service', 'test')).code, 0);
-  assert.match(
-    (await analyze('--service', 'test', '--label_model', 'different')).stderr,
-    /do not match manifest/,
-  );
-  assert.equal((await config('service.test.baseURL', 'https://changed.example')).code, 0);
-  assert.match((await analyze('--service', 'test')).stderr, /do not match manifest/);
-  const serviceFile = join(dir, 'services.json');
-  const external = { ...endpoint, apiKey: { env: 'TEST_SERVICE_KEY' } };
-  await writeFile(serviceFile, JSON.stringify({ test: external }));
-  assert.equal((await analyze('--services', serviceFile, '--service', 'test')).code, 0);
+  assert.equal((await config('provider.test.apiKey', 'test-key-two')).code, 0);
+  assert.equal((await analyze()).code, 0, 'a rotated key does not change the run');
+  assert.equal((await config('stage.label.model', 'not-configured')).code, 0);
+  assert.match((await analyze()).stderr, /Unknown model configuration not-configured/);
+  assert.equal((await analyze('--label_model', 'labeling')).code, 0, 'flags beat saved stages');
+  assert.equal((await config('unset', 'stage.label.model')).code, 0);
+  assert.match((await analyze('--name_model', 'different')).stderr, /do not match manifest/);
+  assert.equal((await config('provider.test.baseURL', 'https://changed.example')).code, 0);
+  assert.match((await analyze()).stderr, /do not match manifest/);
   const status = JSON.parse(await readFile(out.slice(0, -5) + '.state.json', 'utf8'));
   assert.equal(status.finished, false);
   assert.equal(status.actions, 0);

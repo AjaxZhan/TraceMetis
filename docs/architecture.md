@@ -19,9 +19,12 @@ into the contracts and planned for implementation.
 | `@tracemetis/core`       | `contracts`                                                                |
 | `@tracemetis/plugin-sdk` | `core`                                                                     |
 | `@tracemetis/runtime`    | `core`, `plugin-sdk`                                                       |
-| `tracemetis` (CLI)       | `runtime`, built-in `trajectory` and `local-store` packages, Node APIs     |
+| `tracemetis` (CLI)       | `runtime`, the built-in plugin packages it composes, Node APIs             |
 | `plugins/*`              | `core`, `plugin-sdk`, Node APIs, explicitly declared external dependencies |
-| Future viewer            | `contracts` and frontend dependencies                                      |
+
+The CLI composes `trajectory`, `local-store`, `model-cli`, `model-anyagent`,
+`presentation` and `web`. The viewer is part of `plugins/web`; its browser code
+(`src/app`) is bundled separately and cannot use Node APIs.
 
 `tooling/boundaries.js` is the single source for this table. Workspaces are
 discovered from the root `package.json`, so a new package is checked as soon as it
@@ -259,8 +262,11 @@ configuration and inputs are unchanged. Locale must participate in the reuse key
 for presentation stages, since it is supplied through context.
 
 The CLI goal analyzer implements the incremental algorithm through `GoalRun` and
-`analyzeGoalBatch`: bounded source reads, ordered event observation, 8–14 action
-batches, late-evidence updates and explicit finalization. Its durable checkpoint
+`analyzeGoalBatch`: bounded source reads, ordered event observation, 22–34 action
+batches, a folded tree view and working brief of constant size, single-call
+consolidation of quiet subtrees, late-evidence updates and explicit finalization.
+Document facts (files, outlines and snapshots) are rebuilt from the log by the
+trajectory plugin and passed to the core as data. Its durable checkpoint
 selects immutable batch outputs and preserves pending state across appends.
 See [incremental analysis](incremental-analysis.md) for the run layout and lifecycle.
 
@@ -309,8 +315,11 @@ See [the viewer boundary](../viewer/README.md) for interaction-state rules.
 
 These are contracts only. Implement and validate offline batch replay first:
 duplicates, late tool results, incomplete lines, user amendments, cancellation and
-late child-agent logs. Watchers, revision readers, domain checks, local reanalysis,
-layout animation and patch protocols are not implemented by this scaffold.
+late child-agent logs. Revision readers over the committed store, domain checks,
+local reanalysis and patch protocols are not implemented by this scaffold. Live
+watching is implemented by the goal run (`analyze --watch`), and the web service
+reads its committed batch records directly as timeline frames; see
+[the web plugin](../plugins/web/README.md).
 
 Development compatibility: callers must now supply `AnalysisRequest.baseRevision`,
 stage runners must supply `StageContext.revision`, and pipeline results must include

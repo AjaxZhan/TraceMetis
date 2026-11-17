@@ -29,7 +29,7 @@
     "@tracemetis/trajectory": "0.1.0-dev.0",
     "@tracemetis/model-cli": "0.1.0-dev.0",
     "@tracemetis/model-anyagent": "0.1.0-dev.0",
-    "@tracemetis/html-export": "0.1.0-dev.0",
-    "@tracemetis/presentation": "0.1.0-dev.0"
+    "@tracemetis/presentation": "0.1.0-dev.0",
+    "@tracemetis/web": "0.1.0-dev.0"
   }
 }

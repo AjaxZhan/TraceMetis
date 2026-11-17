@@ -1,4 +1,5 @@
-import type { JsonValue } from '@tracemetis/core';
+import type { JsonValue, TraceSource } from '@tracemetis/core';
+import { discoverClaudeCode } from './discover.js';
 import { contentText, object, string } from './json.js';
 import { jsonlSource, recordSourceDirectory, type Decode, type Observation } from './jsonl.js';
 import { sourcePlugin } from './plugin.js';
@@ -109,7 +110,10 @@ const decode: Decode = (row, state, { offset, filename }) => {
   return events;
 };
 
-export const claudeCodeSource = jsonlSource('claude-code', decode);
+export const claudeCodeSource: TraceSource = {
+  ...jsonlSource('claude-code', decode),
+  discover: discoverClaudeCode,
+};
 export default sourcePlugin(
   'source.claude-code',
   'Read Claude Code session JSONL',

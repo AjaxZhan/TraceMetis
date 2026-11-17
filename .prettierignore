@@ -10,6 +10,8 @@ skills/
 docs/theory/
 docs/IDEA.md
 docs/RELATED_WORK.md
+docs/MIGRATION.md
+docs/MIGRATION_ZOOM.md
 DISPLAY_TEXT.md
 GOAL_DEFINITION.md
 PLAN.md
@@ -19,3 +21,4 @@ integrations/echo_controller/
 panel/
 # Kept byte-for-byte from the original Python/Skill instructions.
 plugins/presentation/prompts/
+packages/cli/standards/

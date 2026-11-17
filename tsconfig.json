@@ -32,10 +32,10 @@
       "path": "plugins/model-anyagent"
     },
     {
-      "path": "plugins/html-export"
+      "path": "plugins/presentation"
     },
     {
-      "path": "plugins/presentation"
+      "path": "plugins/web"
     }
   ]
 }

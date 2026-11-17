@@ -1,0 +1,134 @@
+# @tracemetis/web
+
+The local web app, the live goal-tree viewer and the static page exporter. One browser
+bundle serves all three surfaces: the service app at `tracemetis serve`, the temporary
+viewer that `tracemetis analyze` opens, and the offline page from `tracemetis export`.
+
+The package depends only on `core` and `plugin-sdk`. It owns no files: the CLI's
+`Workbench` implements the `WebHost` interface (sessions, analyses, configuration) and this
+package serves it. That keeps the scan, the analysis runs and `~/.tracemetis` in the CLI.
+
+## Using it
+
+```sh
+tracemetis serve            # prints the address; Ctrl+C stops the service
+tracemetis serve --open     # also opens the browser
+```
+
+| Page     | What it does                                                                                                                                         |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sessions | Asks once before scanning, lists converted sessions, imports one file by path                                                                        |
+| Analyses | Every analysis the service or the command line started, with its state and log                                                                       |
+| Analysis | The tree as it is built (new boxes green, updated blue), progress, the agents and models used, details, actions with raw events, replay, HTML export |
+| Settings | Providers, models (with **Discover models**) and each stage's agent and model in `~/.tracemetis/config.json`; API keys never reach the browser       |
+
+Select one or more sessions and choose **Analyze** (a completed log) or **Watch live**
+(a log that is still being written). Live analyses start at once; completed ones run two at a
+time. A watched analysis can be finished from its page once the agent has ended, which runs
+the final batch and the detail cards.
+
+### Consent and scanning
+
+The first visit to Sessions asks before reading anything. The request names the exact
+directories a scan reads (Claude Code `~/.claude/projects`, Codex `~/.codex/sessions` and
+`~/.codex/archived_sessions`, following `CLAUDE_CONFIG_DIR` and `CODEX_HOME`), where results
+are stored, and that scanning makes no model calls and uploads nothing. The decision is saved
+in `sessions/consent.json`; a single file can be imported without granting it.
+
+Each session is converted with the same code as `tracemetis trajectory` and indexed in
+`sessions/index.json`. A rescan reconverts only sessions whose size changed. Sessions
+TraceMetis itself started (its labelers under `<work>/agents`) are skipped.
+
+## The viewer
+
+### Layout
+
+Goals are nested boxes. Siblings in a sequence run left to right with arrows; the children
+of an iteration or a decomposition stack inside their parent. Side goals that do not belong
+to the main line sit in a separate band, and constraints are chips on the goal they bind.
+Each box shows its status icon, short title, result, kind badges (`attempt`, `iteration`),
+issue counts and the number of attributed actions.
+
+### Folding
+
+The canvas has a block budget derived from its size (24 to 150 blocks). In **Auto** mode the
+viewer spends it best-first: subtrees open in order of a score that favours many actions,
+many descendants, trouble (failed goals or issues), active goals and recent changes, and
+penalises depth. The ancestors of the selected goal, of goals that just changed and of search
+matches open even past the budget, so a change does not happen inside a folded box unless
+you folded it yourself.
+
+- A folded box shows `N sub-goals` and one coloured status dot per child (up to 18), so a
+  failed child stays visible.
+- A sibling list longer than eight keeps its first two and last three members plus any that
+  matter now (troubled, active, changed, selected), and collapses each gap into a stub.
+- `1`, `2`, `3` and `All` fold by depth; the chevron on a box overrides any mode until the
+  mode changes. Double-click focuses on one subtree; the breadcrumb leads back out.
+- `Find a block` (`/`) searches goal titles and results and constraint text, and opens the
+  paths to the matches.
+
+### Change effects
+
+Each committed batch is diffed against the frame on screen by goal ID.
+
+| Change                          | Effect                                                         |
+| ------------------------------- | -------------------------------------------------------------- |
+| New goal or constraint          | Rises in with a short green outline                            |
+| Status, title or result changed | Amber outline, the changed text flashes, a status badge shows  |
+| Moved to another parent         | Slides from its old position to the new one                    |
+| Removed                         | A red ghost fades out where it was; the parent counts removals |
+| Only new actions attributed     | The action counter ticks                                       |
+
+Effects play when a live batch arrives and when stepping through the timeline. With
+`prefers-reduced-motion`, boxes appear without motion. The batch in flight is shown as a
+hatched segment on the timeline and an "Analyzing actions N–M…" indicator on the canvas.
+
+### Timeline replay
+
+Every committed batch is one frame (tree snapshot, box labels, action range, commit time).
+The timeline steps, scrubs and plays through frames at 0.5× to 8×; the keyboard uses `←`,
+`→`, `Home`, `End` and space (`/` searches, `f` focuses the selected goal). A live analysis follows new batches until you move away from
+the last frame; **Live** returns to it. Selecting a goal marks its actions on the timeline.
+
+## Static export
+
+`renderExport`, `renderStaticPage` and the `tracemetis.web-export` exporter plugin write one
+HTML file with the same viewer and every frame embedded. The page loads nothing from the
+network; its CSP is `default-src 'none'` plus inline script, inline style and `data:` images.
+Frames are stored as deltas
+(`encodeFrames` / `decodeFrames`): each frame carries only the goals, constraints and labels
+that differ from the previous one, so replay data stays close to the size of one tree. The
+same analysis renders the same bytes.
+
+```ts
+import { renderExport } from '@tracemetis/web';
+
+const html = await renderExport({ sessions: [view] }); // view: SessionView with timeline
+```
+
+## Security
+
+The service is for one person on one computer.
+
+- It binds to `127.0.0.1` and rejects requests whose `Host` is not its own address (421),
+  which defeats DNS rebinding.
+- Every API request needs the random token printed at start. `?token=` is exchanged once
+  for an `HttpOnly`, `SameSite=Strict` cookie named after the port; `Authorization: Bearer`
+  works for scripts. `service.json` holding the token is mode 0600.
+- Requests that change state must come from the app's own origin (403).
+- Pages are served with a strict CSP, `X-Frame-Options: DENY` and no referrer.
+- The configuration API returns API keys as "stored (…last four)" or the name of an
+  environment variable and whether it is set; saving keeps a stored key unless it is replaced.
+
+## Development
+
+```sh
+npm run build                                # tsc -b, then bundles the browser app
+node plugins/web/scripts/bundle.mjs          # the browser bundle only
+TRACEMETIS_DEBUG_BUNDLE=1 node plugins/web/scripts/bundle.mjs  # unminified
+```
+
+`src/app/**` runs in the browser and is checked by `tsconfig.app.json`; it must not import
+Node modules (the bundle fails if it does). `src/shared/**` is used on both sides.
+`src/server/**` and `src/export.ts` run in Node. Tests: `tests/web.test.ts` (codec, page,
+server rules) and the service flows in `tests/analysis.test.ts` and `tests/workbench.test.ts`.

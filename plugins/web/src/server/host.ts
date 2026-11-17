@@ -1,0 +1,60 @@
+import type {
+  ActionDetail,
+  AgentFormat,
+  AnalysisControl,
+  AnalysisSnapshot,
+  AnalysisSummary,
+  ConfigInput,
+  ConfigView,
+  ConsentState,
+  DiscoverModelsRequest,
+  DiscoverModelsResult,
+  ScanProgress,
+  ServiceEvent,
+  ServiceState,
+  SessionEntry,
+  StartAnalysesRequest,
+} from '../shared/protocol.js';
+
+/** A host failure the browser can act on; other errors are reported as internal. */
+export class HostError extends Error {
+  constructor(
+    message: string,
+    readonly status: 400 | 403 | 404 | 409 | 501 = 400,
+  ) {
+    super(message);
+    this.name = 'HostError';
+  }
+}
+
+export type HostEvent = ServiceEvent | { readonly type: 'analysis'; readonly id: string };
+
+/**
+ * Everything the web service needs from the application. The server owns HTTP, access
+ * control and streaming; the host owns files, conversion and analysis runs.
+ */
+export interface WebHost {
+  state(): Promise<ServiceState>;
+  setConsent(granted: boolean): Promise<ConsentState>;
+  sessions(): Promise<readonly SessionEntry[]>;
+  /** Starts a scan of the default agent locations and returns at once. */
+  scan(): Promise<ScanProgress>;
+  importSession(path: string, format?: AgentFormat): Promise<SessionEntry>;
+  analyses(): Promise<readonly AnalysisSummary[]>;
+  startAnalyses(request: StartAnalysesRequest): Promise<readonly AnalysisSummary[]>;
+  /** Shows an analysis that another process runs in `directory`. */
+  attach(directory: string): Promise<AnalysisSummary>;
+  control(id: string, action: AnalysisControl): Promise<AnalysisSummary>;
+  /** Committed state; never triggers analysis. */
+  analysis(id: string): Promise<AnalysisSnapshot>;
+  /** `index` is 1-based. */
+  actionDetail(id: string, index: number): Promise<ActionDetail>;
+  exportPage(id: string): Promise<{ readonly filename: string; readonly html: string }>;
+  log(id: string): Promise<readonly string[]>;
+  config(): Promise<ConfigView>;
+  saveConfig(input: ConfigInput): Promise<ConfigView>;
+  /** Asks a provider which models it serves; fails when it does not list them. */
+  discoverModels(request: DiscoverModelsRequest): Promise<DiscoverModelsResult>;
+  /** `analysis` events say that committed state may have changed; the server rereads it. */
+  subscribe(listener: (event: HostEvent) => void): () => void;
+}

@@ -14,9 +14,9 @@
   },
   "packageManager": "npm@11.12.1",
   "scripts": {
-    "build": "tsc -b",
+    "build": "tsc -b && node plugins/web/scripts/bundle.mjs",
     "clean": "tsc -b --clean",
-    "typecheck": "tsc -b && tsc -p tsconfig.test.json",
+    "typecheck": "tsc -b && tsc -p tsconfig.test.json && tsc -p plugins/web/tsconfig.app.json",
     "lint": "eslint packages plugins tests tooling",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -27,6 +27,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.0",
     "@types/node": "^24.0.0",
+    "esbuild": "^0.25.12",
     "eslint": "^10.0.0",
     "prettier": "^3.6.2",
     "typescript": "~5.9.3",

@@ -21,7 +21,7 @@ export async function readStandards(directory = bundledStandards): Promise<Recor
   );
 }
 
-/** The labeler's system prompt and the naming spec. */
+/** The labeler's system prompt, the naming spec and the documents consolidation inlines. */
 export function goalStandards(
   files: Readonly<Record<string, string>>,
   materials: Readonly<Record<string, string>> = {},
@@ -32,5 +32,10 @@ export function goalStandards(
     'INCREMENTAL.md': files[standardFiles[2]]!,
     'OPS.md': files[standardFiles[3]]!,
   };
-  return { system: labelingSystem(documents, materials), names: files[standardFiles[4]]! };
+  return {
+    system: labelingSystem(documents, materials),
+    names: files[standardFiles[4]]!,
+    definition: documents['GOAL_DEFINITION.md'],
+    ops: documents['OPS.md'],
+  };
 }

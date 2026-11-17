@@ -2,35 +2,55 @@ import { createHash } from 'node:crypto';
 import { readFile, writeFile, mkdir, readdir, open, unlink } from 'node:fs/promises';
 import { dirname, basename, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { GoalRun, writeJson, writeText, type GoalRunView } from './goal-run.js';
+import { GoalRun, writeJson, writeText, type GoalProgress, type GoalRunView } from './goal-run.js';
 import { parseArgs } from 'node:util';
 import { type SessionStageContext } from '@tracemetis/runtime';
-import {
-  AnyAgentModelProvider,
-  parseServices,
-  validateServices,
-  type Services,
-  type AgentClient,
-} from '@tracemetis/model-anyagent';
+import { AnyAgentModelProvider } from '@tracemetis/model-anyagent';
 import { CliModelProvider } from '@tracemetis/model-cli';
 import { readConfig, type UserConfig } from './config.js';
+import { resolveAgents, serviceBindings, type AgentChoice, type ResolvedAgents } from './agents.js';
 import { readStandards, goalStandards } from './standards.js';
 import { goalReport, incrementalReport } from './goal-report.js';
 import { savedJson, recoveredCalls, callSummary, type CallSummary } from './goal-recovery.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { CliOutput } from './index.js';
 
-type Role = 'labeler' | 'namer';
-const clients = { anyagent: ['claude', 'codex', 'pi', 'cursor'], cli: ['claude', 'codex'] };
+type Role = 'labeler' | 'namer' | 'reorganizer';
+const STAGE_ROLE = { label: 'labeler', organize: 'reorganizer', name: 'namer' } as const;
+/** A model call that takes longer fails and is retried in a fresh conversation. */
+const CALL_TIMEOUT_MS = 240_000;
+/** Already labeled actions shown before each batch. */
+const CONTEXT = 6;
 
-function serviceHash(bindings: unknown[]) {
+function serviceHash(bindings: unknown) {
   return createHash('sha256').update(JSON.stringify(bindings)).digest('hex');
+}
+
+/** Flags shared by the analysis commands; values left unset fall back to the saved settings. */
+export const agentFlags = {
+  agent: { type: 'string' },
+  model: { type: 'string' },
+  label_agent: { type: 'string' },
+  label_model: { type: 'string' },
+  organize_agent: { type: 'string' },
+  organize_model: { type: 'string' },
+  name_agent: { type: 'string' },
+  name_model: { type: 'string' },
+} as const;
+
+export function agentOverrides(flags: Partial<Record<keyof typeof agentFlags, string>>) {
+  return {
+    default: { client: flags.agent, model: flags.model },
+    label: { client: flags.label_agent, model: flags.label_model },
+    organize: { client: flags.organize_agent, model: flags.organize_model },
+    name: { client: flags.name_agent, model: flags.name_model },
+  };
 }
 
 export async function runGoalAnalysis(
   args: readonly string[],
   output: CliOutput,
-  host: { signal?: AbortSignal; configuration?: UserConfig } = {},
+  host: { signal?: AbortSignal; configuration?: UserConfig; agents?: ResolvedAgents } = {},
 ): Promise<number> {
   const controller = new AbortController();
   const stop = () => controller.abort();
@@ -55,68 +75,50 @@ export async function runGoalAnalysis(
         run_dir: { type: 'string' },
         standards_dir: { type: 'string' },
         state_dir: { type: 'string' },
-        labeler: { type: 'string' },
-        label_model: { type: 'string' },
+        ...agentFlags,
         engine: { type: 'string' },
-        service: { type: 'string' },
-        services: { type: 'string' },
-        label_service: { type: 'string' },
         rounds: { type: 'string', default: '3' },
         no_names: { type: 'boolean' },
+        no_reorg: { type: 'boolean' },
+        compact_window: { type: 'string', default: '36' },
+        batch_min: { type: 'string', default: '22' },
+        batch_max: { type: 'string', default: '34' },
       },
     });
     const [format, input] = parsed.positionals;
     const flags = parsed.values;
     const config = host.configuration ?? (await readConfig());
     const engine = flags.engine ?? config.engine ?? 'anyagent';
-    const labelService =
-      flags.label_service ??
-      flags.service ??
-      (engine === 'anyagent' ? (config.label_service ?? config.service) : undefined);
-    if (engine !== 'anyagent' && (flags.services || flags.service || flags.label_service))
-      throw new Error('Model services require --engine anyagent');
-    const endpoints = flags.services
-      ? parseServices(await readFile(flags.services, 'utf8'))
-      : config.services;
-    const services: Services = Object.create(null);
-    if (labelService) {
-      if (!Object.hasOwn(endpoints, labelService))
-        throw new Error('Unknown model service ' + labelService);
-      const { baseURL, model, apiKey, type } = endpoints[labelService]!;
-      if (!baseURL || !model || !apiKey)
-        throw new Error(
-          'Incomplete model service ' +
-            labelService +
-            '. Set baseURL, model and apiKey or apiKeyEnv.',
-        );
-      services[labelService] = { baseURL, model, apiKey, ...(type ? { type } : {}) };
-    }
-    validateServices(services);
-    const labeler = flags.labeler ?? config.labeler ?? 'claude';
-    const labelModel =
-      flags.label_model ??
-      config.label_model ??
-      (labelService ? services[labelService]?.model : undefined);
+    if (engine !== 'cli' && engine !== 'anyagent')
+      throw new Error('engine must be anyagent or cli');
+    const { stages, services } =
+      host.agents ?? resolveAgents(config, agentOverrides(flags), engine);
     const rounds = Number(flags.rounds);
     const pollMs = Number(flags.poll_ms);
+    const compactWindow = Number(flags.compact_window);
+    const reorg = !flags.no_reorg;
+    const batch = { min: Number(flags.batch_min), max: Number(flags.batch_max) };
     if (
       parsed.positionals.length !== 2 ||
       !input ||
       !flags.out ||
-      (labelModel !== undefined && !labelModel.trim()) ||
       (flags.resume && !flags.run_dir) ||
       (flags.watch && flags.finish) ||
       !Number.isSafeInteger(pollMs) ||
       pollMs < 1 ||
-      (engine !== 'cli' && engine !== 'anyagent') ||
       (format !== 'claude-code' && format !== 'codex') ||
-      !clients[engine].includes(labeler) ||
       !Number.isSafeInteger(rounds) ||
       rounds < 1 ||
-      rounds > 10
+      rounds > 10 ||
+      !Number.isSafeInteger(compactWindow) ||
+      compactWindow < 0 ||
+      !Number.isSafeInteger(batch.min) ||
+      !Number.isSafeInteger(batch.max) ||
+      batch.min < 1 ||
+      batch.max < batch.min
     ) {
       output.stderr(
-        'Usage: tracemetis analyze-goals <claude-code|codex> <trace.jsonl> --out <session.goals.json> [--standards_dir <repo>] [--label_model <model>] [--engine cli|anyagent] [--service <name>] [--services <file>] [--label_service <name>] [--labeler claude|codex|pi|cursor] [--watch | --finish] [--material <reference.md>] [--rounds 3] [--no_names] [--run_dir <directory>] [--state_dir <directory>] [--resume]\n',
+        'Usage: tracemetis analyze-goals <claude-code|codex> <trace.jsonl> --out <session.goals.json> [--standards_dir <repo>] [--engine cli|anyagent] [--agent claude|codex|pi|cursor] [--model <model>] [--label_agent <agent>] [--label_model <model>] [--organize_agent <agent>] [--organize_model <model>] [--name_agent <agent>] [--name_model <model>] [--watch | --finish] [--material <reference.md>] [--rounds 3] [--no_names] [--no_reorg] [--compact_window 36] [--batch_min 22] [--batch_max 34] [--run_dir <directory>] [--state_dir <directory>] [--resume]\n',
       );
       return 2;
     }
@@ -150,7 +152,10 @@ export async function runGoalAnalysis(
         throw new Error('Duplicate reference document name ' + name);
       materials[name] = await readFile(path, 'utf8');
     }
-    const { system, names } = goalStandards(await readStandards(flags.standards_dir), materials);
+    const { system, names, definition, ops } = goalStandards(
+      await readStandards(flags.standards_dir),
+      materials,
+    );
     const naming = !flags.no_names;
     // Each budget applies to one caller: the user-turn and labeler calls of a batch, or its naming.
     const context: SessionStageContext = {
@@ -170,14 +175,17 @@ export async function runGoalAnalysis(
     let sequence = 0;
     let callDirectory = runDirectory;
     const prefixes = new WeakMap<object, string>();
-    const provider = (client: AgentClient, role: Role) => {
+    const reported: Partial<Record<Role, string>> = {};
+    const provider = (choice: AgentChoice, role: Role) => {
+      const { client } = choice;
       if (engine === 'anyagent') {
         const agent = new AnyAgentModelProvider({
           client,
           role,
           services,
           ...(flags.state_dir ? { stateDirectory: resolve(flags.state_dir) } : {}),
-          ...(labelService ? { service: labelService } : {}),
+          ...(choice.service ? { service: choice.service } : {}),
+          ...(choice.effort ? { effort: choice.effort } : {}),
           async onStart(request, prompt) {
             const prefix = join(callDirectory, String(++sequence).padStart(2, '0') + '-' + role);
             prefixes.set(request, prefix);
@@ -192,6 +200,7 @@ export async function runGoalAnalysis(
             if (call.status !== 'completed') return;
             const { inputTokens, outputTokens, reportedModel } = call;
             const model = reportedModel ?? request.model;
+            if (model) reported[role] = model;
             const response = { model, inputTokens, outputTokens, content };
             const summary: CallSummary = {
               ...call,
@@ -216,6 +225,7 @@ export async function runGoalAnalysis(
       }
       return new CliModelProvider({
         client: client as 'claude' | 'codex',
+        ...(choice.effort ? { effort: choice.effort } : {}),
         async onRawOutput(raw, request) {
           const prefix = join(callDirectory, `${String(++sequence).padStart(2, '0')}-${role}`);
           prefixes.set(request, prefix);
@@ -225,6 +235,7 @@ export async function runGoalAnalysis(
         async onCall(call, request) {
           const summary = callSummary(call);
           calls.push(summary);
+          if (call.reportedModel) reported[role] = call.reportedModel;
           const prefix = prefixes.get(request)!;
           await writeFile(prefix + '.usage.json', JSON.stringify(summary, null, 2) + '\n');
           await writeFile(prefix + '.response.json', JSON.stringify(call.response, null, 2) + '\n');
@@ -235,22 +246,31 @@ export async function runGoalAnalysis(
       });
     };
     const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+    const used = {
+      label: stages.label,
+      organize: reorg ? stages.organize : null,
+      name: naming ? stages.name : null,
+    };
     const manifest = {
-      version: 3,
-      agentConfiguration: 'user-v1',
+      version: 5,
+      agentConfiguration: 'user-v2',
       workflow: 'ops',
+      batching: { ...batch, context: CONTEXT },
+      compactWindow,
+      reorg,
       format,
       inputPath,
       engine,
-      labelService: labelService ?? null,
+      agents: used,
       serviceHash: serviceHash(
-        [labelService].map((name) => {
-          if (!name) return null;
-          const { baseURL, model, type } = services[name]!;
-          return { baseURL, model, type: type ?? 'openai-compatible' };
-        }),
+        serviceBindings(
+          Object.fromEntries(
+            Object.values(used).flatMap((c) =>
+              c?.service ? [[c.service, services[c.service]!]] : [],
+            ),
+          ),
+        ),
       ),
-      labeler: { client: labeler, model: labelModel ?? null },
       rounds,
       naming,
       materials: Object.fromEntries(
@@ -264,7 +284,7 @@ export async function runGoalAnalysis(
         throw new Error('Resumed source, materials, standards or models do not match manifest');
       for (const name of await readdir(runDirectory))
         if (name.startsWith('batch-'))
-          calls.push(...(await recoveredCalls(join(runDirectory, name), labeler as AgentClient)));
+          calls.push(...(await recoveredCalls(join(runDirectory, name), stages.label.client)));
     } else {
       await writeJson(join(runDirectory, 'manifest.json'), manifest);
       await writeFile(join(runDirectory, 'system.md'), system);
@@ -275,20 +295,34 @@ export async function runGoalAnalysis(
     await mkdir(dirname(out), { recursive: true });
     let publishedBatch = '';
     let publishedStatus = '';
+    let current: GoalProgress | undefined;
     async function publish(view: GoalRunView) {
       const last = view.batches.at(-1);
+      if (current && (last?.record.to ?? 0) >= current.to && last?.record.from === current.from)
+        current = undefined;
       const status = {
         output: last ? out : null,
         runDirectory,
         finished: view.checkpoint.finished,
         revision: last?.result.snapshot.revision ?? 0,
         accepted: last?.result.accepted ?? null,
-        observedActions: view.observedActions,
+        observedActions: Math.max(view.observedActions, view.readActions),
         actions: last?.input.actions.length ?? 0,
         bufferedActions: view.bufferedActions,
         batches: view.batches.length,
         goals: last?.result.snapshot.goals.length ?? 0,
         rounds: last?.result.rounds.length ?? 0,
+        ...(current
+          ? { current: { stage: current.stage, from: current.from, to: current.to } }
+          : {}),
+        agents: Object.fromEntries(
+          Object.entries(used).flatMap(([stage, choice]) => {
+            const model = reported[STAGE_ROLE[stage as keyof typeof STAGE_ROLE]];
+            return choice
+              ? [[stage, { ...choice, ...(model ? { reportedModel: model } : {}) }]]
+              : [];
+          }),
+        ),
       };
       const ranges = view.batches.map((b) => b.record);
       if (last && publishedBatch !== last.record.directory + ':' + view.checkpoint.finished) {
@@ -310,7 +344,7 @@ export async function runGoalAnalysis(
             issues: b.result.issues,
             warnings: b.result.warnings,
           })),
-          provenance: { runDirectory, inputHash, labeler: labelModel ?? null },
+          provenance: { runDirectory, inputHash, labeler: stages.label.model ?? null },
           rounds: result.rounds,
           calls,
         });
@@ -319,7 +353,7 @@ export async function runGoalAnalysis(
           goalReport(result.snapshot, actions, result, last.display, {
             runDirectory,
             inputHash,
-            labeler: labelModel ?? '系统默认（实际模型见调用记录）',
+            labeler: stages.label.model ?? '系统默认（实际模型见调用记录）',
             engine: engine === 'anyagent' ? 'anyagent' : 'cli',
           }) +
             incrementalReport(
@@ -348,38 +382,79 @@ export async function runGoalAnalysis(
         publishedStatus = JSON.stringify(status);
       }
     }
+    const range = (p: GoalProgress) => `actions ${p.from}–${p.to} of ${p.total}`;
+    async function progress(p: GoalProgress) {
+      const done = p.from - 1;
+      output.stderr(
+        p.stage === 'label'
+          ? `Batch ${p.batch}: grouping ${range(p)} into goals (${done} analyzed).\n`
+          : p.stage === 'organize'
+            ? `Batch ${p.batch}: organized goal ${p.goal}.\n`
+            : `Batch ${p.batch}: naming goals for ${range(p)}.\n`,
+      );
+      current = p;
+      await publish(run.view);
+    }
     const run = await GoalRun.open({
       directory: runDirectory,
       input: inputPath,
       format,
       context,
-      onUpdate: publish,
+      onUpdate: async (view) => {
+        await publish(view);
+        const last = view.batches.at(-1);
+        if (last && !current)
+          output.stderr(
+            `Batch ${view.batches.length} done: ${last.record.to} of ${Math.max(view.observedActions, view.readActions)} actions analyzed, ${last.result.snapshot.goals.length} goals.\n`,
+          );
+      },
+      onProgress: progress,
+      batch,
       models(directory, actions, events) {
         callDirectory = directory;
         sequence = 0;
-        output.stderr(`Analyzing ${actions.length} observed actions. Records: ${directory}\n`);
+        output.stderr(`Records: ${directory}\n`);
         const byId = new Map(events.map((e) => [e.id, e]));
         const sources = Object.fromEntries(
           actions.map((a) => [a.id, byId.get(a.eventIds[0]!)!.source]),
         );
         return {
           labeler: {
-            provider: provider(labeler as AgentClient, 'labeler'),
-            model: labelModel,
+            provider: provider(stages.label, 'labeler'),
+            model: stages.label.model,
             system,
             maxOutputTokens: 64_000,
             actionSources: sources,
             fixRounds: rounds - 1,
             attempts: 4,
+            timeoutMs: CALL_TIMEOUT_MS,
+            effort: 'high',
+            context: CONTEXT,
+            compactWindow,
           },
           ...(naming
             ? {
                 namer: {
-                  provider: provider(labeler as AgentClient, 'namer'),
-                  model: labelModel,
+                  provider: provider(stages.name, 'namer'),
+                  model: stages.name.model,
                   spec: names,
                   maxOutputTokens: 16_000,
                   attempts: 4,
+                  timeoutMs: CALL_TIMEOUT_MS,
+                },
+              }
+            : {}),
+          ...(reorg
+            ? {
+                reorganizer: {
+                  provider: provider(stages.organize, 'reorganizer'),
+                  model: stages.organize.model,
+                  maxOutputTokens: 64_000,
+                  effort: 'high' as const,
+                  definition,
+                  ops,
+                  attempts: 4,
+                  timeoutMs: CALL_TIMEOUT_MS,
                 },
               }
             : {}),

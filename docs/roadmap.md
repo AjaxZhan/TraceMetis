@@ -35,8 +35,11 @@ approach for acceptance.
    `tracemetis analyze <claude-code|codex> <session.jsonl> --out <directory>` now
    composes source/action processing, incremental ops labeling with program
    checks and fix rounds, per-batch naming, presentation and HTML export through
-   AnyAgent. A real-model G5-C run completes all 14 batches with no remaining
-   issues; see [known issues](#known-issues-from-the-g5-c-ops-run). Integration tests cover both source formats,
+   AnyAgent. A real-model G5-C run with the earlier 8–14 action batches completes
+   all 14 batches with no remaining issues; see
+   [known issues](#known-issues-from-the-g5-c-ops-run). No real-model run of the
+   long-trajectory workflow ([MIGRATION_ZOOM.md](MIGRATION_ZOOM.md)) has been made
+   yet. Integration tests cover both source formats,
    recovery and cancellation, plus all 128 G5-C actions in 14 batches using a
    scripted SDK adapter. Generate the held-out session's page without manual edits. Have a
    reader answer the milestone questions and follow the evidence links. Record
@@ -74,7 +77,11 @@ which are recorded here and not yet fixed:
 - [ ] **No parity check against the Python reference.** The TS checks
       (`validateLabels`, `checkNames`) are ports of `check_labels.py` and
       `names.py`. Run both on the same `labels.json` / `display.json` and
-      compare the issues they report.
+      compare the issues they report. The long-trajectory parts were compared
+      during the port: on all 27 batches of the codex-notion zoom run, batching,
+      the folded tree, the working brief, consolidation plans and packs, and the
+      naming targets and tree match the Python output, and document facts match
+      on the G5-C log. These comparisons are not yet automated.
 - [ ] **Claude ignores the SDK system prompt on user settings.** The
       instructions are now inlined into the first prompt
       (`inlineInstructions`). Confirm whether this is an AnyAgent or SDK
@@ -82,9 +89,70 @@ which are recorded here and not yet fixed:
 
 The Python workflow (`incremental/*.py`, `skills/trace-goal-labeling/scripts/`,
 `panel/`, `integrations/echo_controller/`) stays in the repository as the
-reference for these comparisons; see [MIGRATION.md](MIGRATION.md). Its page
-features not yet in the HTML exporter (user-message markers, goal ordering)
-are candidates once the held-out evaluation shows readers need them.
+reference for these comparisons; see [MIGRATION.md](MIGRATION.md) and
+[MIGRATION_ZOOM.md](MIGRATION_ZOOM.md). Its page features not yet in the web
+viewer (user-message markers, goal ordering, laying tall children side by side)
+are candidates once the held-out evaluation shows readers need them. The port
+differs from the reference in one extraction rule: `bash_reads` skips every
+token matching `^[s/].*/`, which also drops absolute paths and paths such as
+`src/…`; the TS reader skips only sed scripts and addresses.
+
+## Decisions and gaps from the long-trajectory port
+
+Decisions made while porting [MIGRATION_ZOOM.md](MIGRATION_ZOOM.md):
+
+- The specification is the zoom-brief branch's files listed in
+  [MIGRATION.md](MIGRATION.md) plus MIGRATION_ZOOM.md; the Python reference and
+  standards were copied verbatim.
+- `bash_reads` skips only sed scripts and addresses (see above). On G5-C, 7
+  actions gain reads and the run has 69 document snapshots instead of 63.
+- Thinking effort reaches only Claude (SDK `effort` and CLI `--effort`) and the
+  Codex command (`model_reasoning_effort`). Codex, Pi and Cursor through AnyAgent
+  ignore it; a model configuration's effort has the same limit.
+- Tests pin the earlier 8–14 batches with `--batch_min` / `--batch_max` so the
+  multi-batch fixtures keep their shape; the default is 22–34.
+- Goal runs and analyses with an older manifest version cannot be resumed; start
+  a new output directory.
+- Providers and models are configured separately. A provider is protocol, address
+  and API key; a model configuration is provider (optional), model name and
+  thinking effort (optional). Stages choose an agent and a model configuration.
+  A model configuration without a provider uses the agent's own login.
+- The four configurable stages are `label`, `organize`, `name` and `present`.
+  Extracting actions from the log is mechanical and has no agent. User-turn
+  decisions belong to `label`. Presentation is a stage, so `analyze` configures
+  it like the others.
+- Settings stay in `~/.tracemetis/config.json` rather than a new `settings.json`;
+  the Settings page and `tracemetis config` edit the same file. Old fields
+  (`labeler`, `label_model`, `service`, `label_service`, `services`) are migrated
+  on read, and the next write saves the new form.
+- A model flag that names no model configuration is a raw model name for the
+  agent's own login, so `--model claude-opus-5.5` keeps working. Saved stage
+  settings must name a configuration. `--services <file>` and `--service` were
+  removed; providers come only from the configuration file.
+- A model configuration's effort replaces every effort the pipeline would send
+  for that stage; without it the pipeline's per-request efforts apply.
+- Model names are free text. **Discover models** lists `GET /v1/models` (Anthropic
+  or bearer authentication) only as a suggestion.
+- Live trees mark only what the last batch changed: new boxes green, updated ones
+  blue, with the highlight animation settling on that color. The per-box
+  in-progress spinner was removed.
+
+Gaps:
+
+- [ ] No real-model run of the long-trajectory workflow: the cost and speed of
+      high effort on labeling and consolidation, and whether 240 seconds per call
+      is enough, are unverified.
+- [ ] The Python live page (`run.py --follow` / `--render`) and
+      `compare_zoom.py` were not ported; the web app replaces the first, and
+      parity runs used ad-hoc scripts.
+- [ ] Parity scripts are not in the repository or CI (see
+      [No parity check](#known-issues-from-the-g5-c-ops-run)).
+- [ ] The new Settings page, agent strip and change marks were checked by
+      typecheck, build and tests only, not in a browser.
+- [ ] Discovery of models was tested against a local server, not against real
+      Anthropic, OpenAI or LiteLLM gateways.
+- [ ] Progress is reported per step within a batch (grouping, organizing,
+      naming), not per model token or per fix round.
 
 ## Foundation
 
@@ -119,6 +187,12 @@ are candidates once the held-out evaluation shows readers need them.
       per batch, user-turn decisions and per-batch naming, with full prefix
       snapshots, change provenance and per-round audit records for both complete
       and growing logs. The independent reviewer was removed.
+- [x] Long-trajectory labeling ([MIGRATION_ZOOM.md](MIGRATION_ZOOM.md)): 22–34
+      action batches with quiet probes weighted, a folded tree and working brief
+      of constant size, document outlines and snapshots rebuilt from the log,
+      `reopen` and `brief` ops, pending expiry, single-call consolidation with
+      program guards and rollback, neighborhood naming, per-call effort and a
+      240-second call timeout.
 - [x] Goal-run checkpoint recovery, append verification, live watching and explicit completion.
 - [x] Independent Claude, Codex, Pi and Cursor SDK sessions with AnyAgent records under `~/.tracemetis`; user configuration/authentication inherited by default.
 - [x] Display and detail stage plugins with AnyAgent conversations; per-node reader
@@ -129,8 +203,9 @@ are candidates once the held-out evaluation shows readers need them.
       Per-job audit recovery is implemented (completed nodes reused, partial nodes
       restarted); integration with the general committed stage graph remains open.
 - [ ] Debug inspection by run, session and revision, including an explicitly selected check's evidence.
-- [x] Offline HTML exporter plugin with evidence navigation, rule-based expansion,
-      action attribution, optional presentation input and `export-html` CLI.
+- [x] Offline page exporter (`tracemetis export`, `tracemetis.web-export` plugin) with
+      evidence navigation, budgeted folding, action attribution, presentation details
+      and timeline replay of every committed batch.
 - [x] Complete offline `analyze` command with fixed input snapshots, bundled rules,
       model-service preflight, stage recovery and final artifact hashes.
 - [ ] End-to-end CLI on held-out logs, without manual content editing.
@@ -157,15 +232,17 @@ are candidates once the held-out evaluation shows readers need them.
 - [ ] Local reanalysis and checkpoint concurrency tests.
 - [ ] Test that appends during an update of one trajectory are processed together
       in the next update, using the cursor and goal snapshot committed by the first.
-- [x] Live source watching (`analyze-goals --watch`).
-- [ ] Revision-aware viewer updates.
+- [x] Live source watching (`analyze-goals --watch`, `analyze --watch`).
+- [x] Live viewer updates: committed batches stream to the web app as frames, with
+      effects for added, changed, moved and removed blocks.
+- [ ] Viewer updates through `CommittedViewReader` once the general stage runner exists.
 
 ## Multi-session analysis
 
 - [ ] Session relation contract: resume, fork, child agents stored separately, and
       one task spread over several sessions. Observed links come from sources and
       inferred links from a collection stage, each with its basis and evidence.
-- [ ] Discovery hints for grouping related sessions, such as project directory and
+- [x] Discovery hints for grouping related sessions, such as project directory and
       parent session.
 - [ ] Collection-level presentation and export: sessions as groups, with links
       between their goals.
@@ -184,12 +261,12 @@ are candidates once the held-out evaluation shows readers need them.
 
 ## Trace discovery
 
-- [ ] On first launch, and only with the user's consent, scan the disk for agent
+- [x] On first launch, and only with the user's consent, scan the disk for agent
       trajectories in every supported format and list them. The user can pick which
       ones to display, or analyze all of them at once. Before a full analysis, warn
       that token usage may be large and show an estimate. The estimate is a formula
       over the size of the loaded data, such as its character count, and is shown
-      for reference only.
+      for reference only. (`tracemetis serve`, Sessions page; `tracemetis sessions`.)
 
 ## Skill edition
 

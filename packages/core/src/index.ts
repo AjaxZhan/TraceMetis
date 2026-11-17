@@ -10,6 +10,15 @@ export {
 } from './action-intent-check.js';
 export { parseGoalSnapshot, checkGoals, goalRuleCheck } from './goal-analysis.js';
 export {
+  defaultPresentation,
+  parseActions,
+  parseEvents,
+  parsePresentation,
+  presentationEvidence,
+  validateExportInput,
+  validateSessionView,
+} from './view-validation.js';
+export {
   analyzeGoalBatch,
   goalBatches,
   labelingSystem,
@@ -21,15 +30,45 @@ export {
   type UserTurn,
 } from './incremental-goals.js';
 export {
+  GoalTree,
   labelsToSnapshot,
+  renderCompactTree,
+  splitLines,
+  type CompactTree,
   type LabelIssue,
   type LabelsDiff,
   type WorkingLabels,
   type WorkingState,
 } from './goal-ops.js';
 export {
+  isCleanLeafLoop,
+  planReorgs,
+  runReorg,
+  sanitizeSubtree,
+  type PlannedReorg,
+  type ReorgMode,
+  type ReorgRecord,
+  type ReorganizerOptions,
+} from './goal-reorg.js';
+export {
+  QUIET_TOOLS,
+  SPAWN_TOOLS,
+  actionRows,
+  buildConsolidationPack,
+  extractDocDigest,
+  extractDocExcerpt,
+  quietAction,
+  renderWorkingBrief,
+  type ActionFacts,
+  type ActionRow,
+  type DocumentSnapshot,
+} from './working-brief.js';
+export {
+  checkNames,
   emptyDisplay,
   nameBatch,
+  namingTodo,
+  namingTree,
   type Display,
   type DisplayBox,
   type NamerOptions,

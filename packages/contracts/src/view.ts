@@ -3,6 +3,29 @@ import type { GoalSnapshot } from './goals.js';
 import type { Presentation } from './presentation.js';
 import type { Action, TraceEvent } from './trace.js';
 
+/** Box text of one node at one revision. */
+export interface FrameLabel {
+  readonly title: string;
+  readonly result?: string;
+}
+
+/**
+ * One committed revision of a session's goal tree. Replaying the frames in order shows how the
+ * tree was built; each snapshot is complete, so a reader can jump to any frame.
+ */
+export interface TimelineFrame {
+  /** Equals `snapshot.revision`; strictly increasing within a timeline. */
+  readonly revision: number;
+  /** 1-based inclusive range of the actions this revision added. Earlier ones may be reassigned. */
+  readonly actions: { readonly from: number; readonly to: number };
+  readonly committedAt?: string;
+  /** False when issues remained after the bounded fix rounds. */
+  readonly accepted: boolean;
+  readonly snapshot: GoalSnapshot;
+  /** Box text by node ID. A node without an entry shows its working title. */
+  readonly labels: Readonly<Record<string, FrameLabel>>;
+}
+
 /** One session's complete accepted data, shared by exporters and the viewer. */
 export interface SessionView {
   /** Must match the session IDs in the events, actions, snapshot and presentation. */
@@ -12,6 +35,8 @@ export interface SessionView {
   readonly snapshot: GoalSnapshot;
   /** Must match the snapshot's run ID, session ID and revision. */
   readonly presentation: Presentation;
+  /** Committed revisions in order, when recorded. The last frame's snapshot is `snapshot`. */
+  readonly timeline?: readonly TimelineFrame[];
 }
 
 /**

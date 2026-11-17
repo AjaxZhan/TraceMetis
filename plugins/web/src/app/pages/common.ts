@@ -1,0 +1,131 @@
+import type { AnalysisControl, AnalysisState, AnalysisSummary } from '../../shared/protocol.js';
+import { api } from '../api.js';
+import { analyzingText } from '../agents.js';
+import { h, modal, plural } from '../dom.js';
+
+export const STATE_LABEL: Readonly<Record<AnalysisState, string>> = {
+  queued: 'Queued',
+  running: 'Analyzing',
+  watching: 'Watching',
+  stopped: 'Stopped',
+  complete: 'Complete',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+};
+
+export const active = (s: AnalysisSummary) =>
+  s.state === 'running' || s.state === 'queued' || s.state === 'watching';
+
+export function stateBadge(s: AnalysisSummary): HTMLElement {
+  return h(
+    'span',
+    { class: `badge state-${s.state}`, title: s.error ?? STATE_LABEL[s.state] },
+    active(s) && h('span', { class: 'pulse' }),
+    s.mode === 'live' && s.state !== 'complete'
+      ? `Live · ${STATE_LABEL[s.state]}`
+      : STATE_LABEL[s.state],
+  );
+}
+
+export function describe(s: AnalysisSummary): string {
+  const parts = [];
+  const analyzing = analyzingText(s);
+  if (analyzing) parts.push(analyzing.replace(/…$/, ''));
+  if (s.batches) parts.push(plural(s.batches, 'batch', 'batches'));
+  parts.push(
+    s.observedActions > s.analyzedActions
+      ? `${s.analyzedActions} of ${plural(s.observedActions, 'action')} done`
+      : plural(s.analyzedActions, 'action'),
+  );
+  if (s.goals) parts.push(plural(s.goals, 'goal'));
+  if (s.phase === 'presentation' && s.state === 'running') parts.push('writing details');
+  return parts.join(' · ');
+}
+
+export interface ButtonOptions {
+  readonly control: (action: AnalysisControl) => void;
+  readonly log: () => void;
+  readonly exportHref: string;
+  /** Include a link to the viewer. */
+  readonly open: boolean;
+}
+
+export function analysisButtons(s: AnalysisSummary, options: ButtonOptions): HTMLElement[] {
+  const result: HTMLElement[] = [];
+  const button = (label: string, title: string, onclick: () => void, kind = '') =>
+    h('button', { class: `button small ${kind}`, title, onclick }, label);
+  if (options.open)
+    result.push(
+      h(
+        'a',
+        { class: 'button small primary', href: `#/analysis/${encodeURIComponent(s.id)}` },
+        'Open',
+      ),
+    );
+  if (s.managed && active(s))
+    result.push(
+      button(
+        s.mode === 'live' ? 'Stop watching' : 'Stop',
+        'Stop after saving the committed batches; you can resume later',
+        () => options.control('cancel'),
+      ),
+    );
+  if (s.managed && s.mode === 'live' && s.state !== 'complete' && s.state !== 'queued')
+    result.push(
+      button(
+        'Finish',
+        'The session has ended: analyze the remaining actions, write the details and export the page',
+        () => options.control('finish'),
+        'primary',
+      ),
+    );
+  if (s.managed && (s.state === 'stopped' || s.state === 'failed' || s.state === 'cancelled'))
+    result.push(
+      button(
+        s.mode === 'live' ? 'Resume watching' : 'Resume',
+        'Continue from the last committed batch',
+        () => options.control('resume'),
+      ),
+    );
+  if (s.state === 'complete')
+    result.push(
+      h(
+        'a',
+        {
+          class: 'button small',
+          href: options.exportHref,
+          download: '',
+          title: 'Download a self-contained HTML page with timeline replay',
+        },
+        'Export HTML',
+      ),
+    );
+  result.push(button('Log', 'Show the analysis log', options.log, 'quiet'));
+  return result;
+}
+
+export function showLog(path: string, title: string) {
+  const pre = h('pre', { class: 'log' }, 'Loading…');
+  const load = () =>
+    api.get<{ lines: string[] }>(`${path}/log`).then(
+      ({ lines }) => {
+        pre.textContent = lines.length ? lines.join('\n') : 'No log output yet.';
+        pre.scrollTop = pre.scrollHeight;
+      },
+      (error: unknown) => (pre.textContent = (error as Error).message),
+    );
+  modal(
+    h(
+      'div',
+      null,
+      pre,
+      h(
+        'div',
+        { class: 'modal-actions' },
+        h('button', { class: 'button small', onclick: () => void load() }, 'Refresh'),
+      ),
+    ),
+    { title: `Log · ${title}`, wide: true },
+  );
+  void load();
+}

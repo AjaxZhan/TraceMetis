@@ -14,10 +14,11 @@ import {
   type LabelerOptions,
   type NamerOptions,
   type NamingResult,
+  type ReorganizerOptions,
   type SessionStageContext,
   type TraceEvent,
 } from '@tracemetis/runtime';
-import { claudeCodeSource, codexSource, groupActions } from '@tracemetis/trajectory';
+import { claudeCodeSource, codexSource, documentFacts, groupActions } from '@tracemetis/trajectory';
 
 export async function writeJson(path: string, value: unknown): Promise<void> {
   await writeText(path, JSON.stringify(value, null, 2) + '\n');
@@ -53,6 +54,8 @@ export interface GoalRunCheckpoint {
   readonly cursor?: string;
   readonly inputHash?: string;
   readonly pendingRecord?: boolean;
+  /** The agent's working directory; paths under it are shown relative. */
+  readonly sourceDirectory?: string;
   readonly records: readonly GoalBatchRecord[];
   readonly finished: boolean;
 }
@@ -70,6 +73,19 @@ export interface GoalRunView {
   readonly batches: readonly GoalRunBatch[];
   readonly observedActions: number;
   readonly bufferedActions: number;
+  /** Actions in everything read from the log, including events not yet released to batching. */
+  readonly readActions: number;
+}
+
+export interface GoalProgress {
+  readonly stage: 'label' | 'organize' | 'name';
+  readonly batch: number;
+  readonly from: number;
+  readonly to: number;
+  /** Actions read from the log so far: all of them once a complete file is read. */
+  readonly total: number;
+  /** Consolidated goal, for `organize`. */
+  readonly goal?: string;
 }
 
 export interface GoalRunOptions {
@@ -85,9 +101,15 @@ export interface GoalRunOptions {
     labeler: LabelerOptions;
     /** Without a namer, boxes show the working names. */
     namer?: NamerOptions;
+    /** Without a reorganizer, quiet subtrees are not consolidated. */
+    reorganizer?: ReorganizerOptions;
     close(): Promise<void>;
   };
   readonly onUpdate: (view: GoalRunView) => Promise<void>;
+  /** Where the batch in progress is. */
+  readonly onProgress?: (progress: GoalProgress) => void | Promise<void>;
+  /** Natural batch limits; defaults to 22–34 actions. */
+  readonly batch?: { readonly min: number; readonly max: number };
 }
 
 /** One durable run shared by bounded reads, file watching and completed-file replay. */
@@ -195,6 +217,7 @@ export class GoalRun {
       batches: [...this.batches],
       observedActions,
       bufferedActions: observedActions - (this.batches.at(-1)?.input.actions.length ?? 0),
+      readActions: groupActions(this.checkpoint.events).length,
     };
   }
 
@@ -232,13 +255,34 @@ export class GoalRun {
     };
     let result: GoalBatchResult;
     let naming: NamingResult | undefined;
+    const { facts, documents } = documentFacts(events, actions, this.checkpoint.sourceDirectory);
+    const boxes = Object.fromEntries(
+      Object.entries(previous?.display.goals ?? {}).flatMap(([id, box]) =>
+        box.short ? [[id, box.short]] : [],
+      ),
+    );
+    let reorgs = 0;
+    const progress = (stage: GoalProgress['stage'], goal?: string) =>
+      options.onProgress?.({
+        stage,
+        batch: index + 1,
+        from: record.from,
+        to: record.to,
+        total: groupActions(this.checkpoint.events).length,
+        ...(goal ? { goal } : {}),
+      });
     try {
+      await progress('label');
       result = await analyzeGoalBatch(actions, events, context, {
         k: index + 1,
         from: record.from,
         last: record.last,
         updatedActions: record.updatedActions,
         labeler: models.labeler,
+        facts,
+        documents,
+        boxes,
+        ...(models.reorganizer ? { reorganizer: models.reorganizer } : {}),
         ...(previous ? { previous: { state: previous.result.state } } : {}),
         async onView(view) {
           await writeText(join(directory, 'batch.md'), view);
@@ -249,7 +293,24 @@ export class GoalRun {
             ...dump,
           });
         },
+        async onReorg(reorg, transcript) {
+          const name = `reorg-${String(++reorgs).padStart(2, '0')}-${reorg.goal}-${reorg.mode}`;
+          await progress('organize', reorg.goal);
+          await writeJson(join(directory, name + '.json'), reorg);
+          if (transcript.prompt)
+            await writeText(
+              join(directory, name + '.md'),
+              [
+                '# system',
+                transcript.system ?? '',
+                '# prompt',
+                transcript.prompt,
+                ...(transcript.answers ?? []).flatMap((a, i) => [`# answer ${i + 1}`, a]),
+              ].join('\n\n') + '\n',
+            );
+        },
       });
+      if (models.namer) await progress('name');
       if (models.namer)
         naming = await nameBatch(
           previous?.result.state.labels,
@@ -257,6 +318,11 @@ export class GoalRun {
           previous?.display ?? emptyDisplay(),
           models.namer,
           context,
+          {
+            ...(previous ? { previousState: previous.result.state.progress } : {}),
+            state: result.state.progress,
+            last: record.last,
+          },
         );
     } finally {
       await models.close();
@@ -285,6 +351,8 @@ export class GoalRun {
         warnings: result.warnings,
         userTurns: result.userTurns,
         rounds: result.rounds.map((r) => ({ ...r, ops: r.ops.length })),
+        settled: result.settled,
+        reorgs: result.reorgs,
       },
     }))
       await writeJson(join(directory, name + '.json'), value);
@@ -308,7 +376,8 @@ export class GoalRun {
       const count = previous?.input.actions.length ?? 0;
       if (previous?.input.actions.some((a, i) => a.id !== actions[i]?.id))
         throw new Error('Previously analyzed action identities changed');
-      const range = goalBatches(actions.slice(count), 8, 14, finished)[0];
+      const { min, max } = this.options.batch ?? { min: 22, max: 34 };
+      const range = goalBatches(actions.slice(count), min, max, finished)[0];
       const to = range ? count + range.to : count;
       const boundary = actions[to]?.id;
       const included = new Set(actions.slice(0, to).flatMap((a) => a.eventIds));
@@ -381,6 +450,9 @@ export class GoalRun {
             events,
             cursor: read.cursor,
             ...(read.inputHash ? { inputHash: read.inputHash } : {}),
+            ...(read.sourceDirectory && !this.checkpoint.sourceDirectory
+              ? { sourceDirectory: read.sourceDirectory }
+              : {}),
             pendingRecord: read.pendingRecord ?? false,
             finished: events.length === this.checkpoint.events.length && this.checkpoint.finished,
           });

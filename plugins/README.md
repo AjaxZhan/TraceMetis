@@ -132,9 +132,11 @@ readable reasoning and a later action, set `TRACEMETIS_TEST_CODEX_ROLLOUT` to
 its path. The test appends to a temporary copy and compares full actions and
 check-only intent associations with a one-shot read.
 
-## Export an offline goal tree
+## Web app and offline pages
 
-`@tracemetis/html-export` is an `exporter` plugin with an explicit `store` dependency.
-The `export-html` CLI registers it and publishes its HTML artifact. It renders
-validated `SessionView` inputs without reading source paths or invoking a model.
-See its [configuration, rules and SDK example](html-export/README.md).
+`@tracemetis/web` serves the local web app (`tracemetis serve`), the temporary viewer
+that `analyze` opens, and offline pages. Its `tracemetis.web-export` exporter plugin
+has an explicit `store` dependency and renders validated `SessionView` inputs, with
+their timeline frames, without reading source paths or invoking a model. The CLI
+supplies sessions, analyses and configuration through the `WebHost` interface.
+See the [web plugin guide](web/README.md).

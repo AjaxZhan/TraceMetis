@@ -6,7 +6,7 @@ import type {
   ValidationIssue,
 } from '@tracemetis/contracts';
 import type { SessionStageContext } from './context.js';
-import type { ModelProvider, ModelRequest } from './ports.js';
+import type { Effort, ModelProvider, ModelRequest } from './ports.js';
 import { reviewInputs } from './action-intent-check.js';
 import { checkGoals } from './goal-analysis.js';
 import {
@@ -17,6 +17,7 @@ import {
   nextIds,
   oneLine,
   parseOps,
+  renderCompactTree,
   renderRest,
   renderTree,
   validateLabels,
@@ -25,26 +26,43 @@ import {
   type WorkingLabels,
   type WorkingState,
 } from './goal-ops.js';
+import { planReorgs, runReorg, type ReorgRecord, type ReorganizerOptions } from './goal-reorg.js';
 import { modelCaller, type ModelCaller } from './model-calls.js';
+import {
+  actionRows,
+  quietAction,
+  renderWorkingBrief,
+  type ActionFacts,
+  type ActionRow,
+  type DocumentSnapshot,
+} from './working-brief.js';
 
 const isPlan = (a: Action) => a.kind === 'tool' && /^Plan(?:$|: )/u.test(a.description);
 
-export function goalBatches(actions: readonly Action[], min = 8, max = 14, finished = true) {
+/**
+ * Natural batches of at least `min` actions, cut before a user message, an announcement or a plan
+ * update, and at `max`. An error-free waiting or probing action counts a quarter; a batch never
+ * holds more than twice `max` actions.
+ */
+export function goalBatches(actions: readonly Action[], min = 22, max = 34, finished = true) {
   if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min < 1 || max < min)
     throw new Error('Invalid goal batch limits');
   const ranges: { from: number; to: number }[] = [];
-  let from = 1;
+  let from = 1,
+    size = 0;
   for (let to = 1; to <= actions.length; to++) {
-    const size = to - from + 1;
+    size += quietAction(actions[to - 1]!) ? 0.25 : 1;
     const next = actions[to];
     if (
       (!next && finished) ||
       (next &&
-        (size === max ||
+        (size >= max ||
+          to - from + 1 >= max * 2 ||
           (size >= min && (['assistant', 'user'].includes(next.kind) || isPlan(next)))))
     ) {
       ranges.push({ from, to });
       from = to + 1;
+      size = 0;
     }
   }
   return ranges;
@@ -72,8 +90,19 @@ export interface LabelerOptions {
   readonly attempts?: number;
   /** Wait before retry n is n times this; defaults to ten seconds. */
   readonly retryDelayMs?: number;
-  /** Already labeled actions shown before the new ones. */
+  /** A call that takes longer fails and is retried like other failed calls. */
+  readonly timeoutMs?: number;
+  /** Reasoning effort of the labeling call. User-turn decisions always use low effort. */
+  readonly effort?: Effort;
+  /** Already labeled actions shown before the new ones; defaults to 6. */
   readonly context?: number;
+  /**
+   * The folded tree expands goals advanced within this many actions (default 36) and adds the
+   * working brief; 0 shows the whole tree as in the earlier workflow.
+   */
+  readonly compactWindow?: number;
+  /** Reasons listed for this many actions before the shown context; 0 means 18 when folded, all otherwise. */
+  readonly whyWindow?: number;
 }
 
 /** What the next batch inherits: labels.json, state.json and every id ever used. */
@@ -114,6 +143,10 @@ export interface GoalBatchResult {
   readonly userTurns: readonly UserTurn[];
   /** batch.md as sent to the labeler. */
   readonly view: string;
+  /** Pending labels settled on their current goal because they expired or the run ended. */
+  readonly settled: readonly number[];
+  /** Consolidations after labeling, in order; rolled-back ones changed nothing. */
+  readonly reorgs: readonly ReorgRecord[];
 }
 
 const SYSTEM = `你是一次 Agent 运行的目标标注者。这次运行还在进行，动作一批一批地来，每批由一个新的标注者处理；你负责用户消息里的那一批。
@@ -191,7 +224,11 @@ export function labelingSystem(
 }
 
 /** One line per action, as in actions_view.md: number, time, kind and content. */
-export function actionLine(a: Action, n: number): string {
+export function actionLine(
+  a: Action,
+  n: number,
+  writes: readonly string[] = actionWrites(a.description),
+): string {
   const clock = a.startedAt ? /T(\d\d:\d\d:\d\d)/u.exec(a.startedAt)?.[1] : undefined;
   let tag: string, body: string;
   if (a.kind === 'user') [tag, body] = ['用户', a.description];
@@ -201,7 +238,6 @@ export function actionLine(a: Action, n: number): string {
     [tag, body] =
       i > 0 ? [a.description.slice(0, i), a.description.slice(i + 2)] : [a.kind, a.description];
   }
-  const writes = actionWrites(a.description);
   return (
     `${n}. ${clock ? `\`${clock}\` ` : ''}**${tag}**：${Array.from(body).slice(0, 600).join('')}` +
     (writes.length ? `（写出 ${writes.join(', ')}）` : '')
@@ -214,27 +250,71 @@ interface ViewInput {
   readonly to: number;
   readonly last: boolean;
   readonly actions: readonly Action[];
+  readonly rows: readonly ActionRow[];
+  readonly documents: readonly DocumentSnapshot[];
   readonly intents: ReadonlyMap<number, readonly string[]>;
   readonly updated: readonly number[];
   readonly context: number;
+  readonly compactWindow: number;
+  readonly whyWindow: number;
 }
 
-/** batch.md: the previous labels.json and state.json as a tree, and the new actions. */
+/**
+ * batch.md: the tree so far and the new actions. Folded (compactWindow > 0), it also carries the
+ * working brief, keeps quiet and archived subtrees to one line, and drops old uncertainty and
+ * precedence between hidden goals, so its size does not grow with the run.
+ */
 export function batchView(input: ViewInput, tree: GoalTree, userNotes: readonly string[] = []) {
-  const { k, from: s, to: e, last, actions, context } = input;
-  const line = (n: number) => actionLine(actions[n - 1]!, n);
+  const { k, from: s, to: e, last, actions, rows, context, compactWindow, whyWindow } = input;
+  const line = (n: number) => actionLine(actions[n - 1]!, n, rows[n - 1]?.writes);
   const names = new Map(tree.nodes().map(([id, n]) => [id, oneLine(n.name)]));
   const shown = actions.slice(0, e).map((a, i) => ({ a, n: i + 1 }));
+  const writes = new Map(rows.slice(0, e).map((r) => [r.n, r.writes]));
+  let rendered: string, intro: string, rest: string[];
+  const archived = new Set<string>();
+  if (compactWindow > 0) {
+    const compact = renderCompactTree(tree, writes, s, compactWindow);
+    const kids = tree.kids();
+    const collect = (id: string) => {
+      archived.add(id);
+      for (const c of kids.get(id) ?? []) collect(c);
+    };
+    for (const r of compact.coldRoots) collect(r);
+    rendered = compact.text;
+    intro =
+      '近期活跃分支完整展开（列表编号供 drop、move 用）；标有 `[已折叠 …]` 或 `[已归档 …]` 的子树已收起内部细节，平时不动其内部，若新动作回到该块可标给它并用 reopen 展开。';
+    rest = renderRest(tree, s - context, Math.max(1, s - context - (whyWindow || 18)), {
+      visible: compact.visible,
+      uncertain: false,
+    });
+  } else {
+    rendered = renderTree(tree, writes);
+    intro =
+      '上一批留下的 labels.json 和 state.json：每个目标的说明、进展、要求、意外、依据，和程序算的直接动作。列表里的编号供 drop、move 用。';
+    rest = renderRest(tree, s - context, whyWindow ? s - context - whyWindow : 0);
+  }
   const head = [
     `# 第 ${k} 批：动作 ${s}–${e}`,
     '',
     last ? LAST : '运行还在进行，后面还会有动作。',
     '',
   ];
+  // Early user messages of archived roots are counted, not repeated.
+  let hidden = 0;
+  const users = shown.filter(({ a, n }) => {
+    if (a.kind !== 'user') return false;
+    const goal = tree.labels.get(n)?.goal;
+    if (typeof goal === 'string' && archived.has(goal) && n < s - 60) {
+      hidden++;
+      return false;
+    }
+    return true;
+  });
   head.push(
     '## 用户的话',
     '',
-    ...shown.filter(({ a }) => a.kind === 'user').map(({ a, n }) => `动作 ${n}：${a.description}`),
+    ...(hidden ? [`（更早归档根目标的 ${hidden} 条早期用户输入已略去）`] : []),
+    ...users.map(({ a, n }) => `动作 ${n}：${a.description}`),
     '',
   );
   const plan = shown.findLast(({ a }) => isPlan(a));
@@ -248,27 +328,24 @@ export function batchView(input: ViewInput, tree: GoalTree, userNotes: readonly 
         .map((x) => `- ${x}`),
       '',
     );
+  if (compactWindow > 0) head.push(...renderWorkingBrief(tree, rows, input.documents, s, e));
   if (userNotes.length) head.push('## 这一批用户输入的处理说明', '', ...userNotes, '');
-  const mid = [
-    '## 当前的目标树',
-    '',
-    '上一批留下的 labels.json 和 state.json：每个目标的说明、进展、要求、意外、依据，和程序算的直接动作。列表里的编号供 drop、move 用。',
-    '',
-    renderTree(
-      tree,
-      new Map(actions.slice(0, e).map((a, i) => [i + 1, actionWrites(a.description)])),
-    ),
-    '',
-    ...renderRest(tree, s - context),
-  ];
+  const mid = ['## 当前的目标树', '', intro, '', rendered, '', ...rest];
   const tail: string[] = [];
-  const pending = [...tree.labels.values()].filter((l) => l.pending);
+  const pending = [...tree.labels.keys()]
+    .sort((a, b) => a - b)
+    .map((i) => tree.labels.get(i)!)
+    .filter((l) => l.pending);
   if (pending.length) {
     tail.push('## 还没定下来的动作', '');
-    for (const l of pending)
+    for (const l of pending) {
+      const n = l.action as number;
+      const expired =
+        s - n > 24 ? '【已到期，本批次必须定下归属（重发一条不带 pending 的 label）】' : '';
       tail.push(
-        `- 动作 ${String(l.action)} 暂标 ${String(l.goal ?? 'None')}，在等：${oneLine(l.pending)}\n  ${actions[(l.action as number) - 1] ? line(l.action as number) : ''}`,
+        `- 动作 ${n} 暂标 ${String(l.goal ?? 'None')}，在等：${oneLine(l.pending)}${expired}\n  ${actions[n - 1] ? line(n) : ''}`,
       );
+    }
     tail.push('');
   }
   const before = shown.filter(({ n }) => n >= s - context && n < s);
@@ -297,6 +374,7 @@ export function batchView(input: ViewInput, tree: GoalTree, userNotes: readonly 
   if (s > e) tail.push('（这一批没有新动作）');
   for (let n = s; n <= e; n++) {
     tail.push(line(n));
+    for (const outline of rows[n - 1]?.outlines ?? []) tail.push(`   摘要：${outline}`);
     const intent = input.intents.get(n);
     if (intent?.length) tail.push('   意图：' + intent.join(' | '));
   }
@@ -501,8 +579,21 @@ export async function analyzeGoalBatch(
     updatedActions?: readonly number[];
     previous?: { readonly state: BatchState };
     labeler: LabelerOptions;
+    /** Files and document outlines per action, in action order, from the log reader. */
+    facts?: readonly (ActionFacts | undefined)[];
+    /** Document contents rebuilt from the log, for the working brief and consolidation. */
+    documents?: readonly DocumentSnapshot[];
+    /** Consolidate quiet subtrees after labeling. Without it no consolidation runs. */
+    reorganizer?: ReorganizerOptions;
+    /** Box names shown so far, by goal id; consolidation shows them next to working names. */
+    boxes?: Readonly<Record<string, string>>;
     onRound?: (round: GoalBatchRound, dump: ReturnType<GoalTree['dump']>) => Promise<void>;
     onView?: (view: string) => Promise<void>;
+    /** Every consolidation with its prompt and answers, including rolled-back ones. */
+    onReorg?: (
+      record: ReorgRecord,
+      transcript: { system?: string; prompt?: string; answers?: readonly string[] },
+    ) => Promise<void>;
   },
 ): Promise<GoalBatchResult> {
   const { previous, from, last, labeler } = options;
@@ -524,7 +615,11 @@ export async function analyzeGoalBatch(
     context,
     labeler.attempts ?? 3,
     labeler.retryDelayMs ?? 10_000,
+    labeler.timeoutMs,
   );
+  const compactWindow = labeler.compactWindow ?? 36;
+  const rows = actionRows(actions, options.facts);
+  const documents = options.documents ?? [];
   const tree = new GoalTree(
     structuredClone(prevLabels),
     structuredClone(previous?.state.progress ?? {}),
@@ -545,20 +640,29 @@ export async function analyzeGoalBatch(
     to: end,
     last,
     actions,
+    rows,
+    documents,
     intents,
     updated,
-    context: labeler.context ?? 10,
+    context: labeler.context ?? 6,
+    compactWindow,
+    whyWindow: labeler.whyWindow ?? 0,
   };
-  const request = (system: string, messages: ModelRequest['messages']): ModelRequest => ({
+  const request = (
+    system: string,
+    messages: ModelRequest['messages'],
+    effort = labeler.effort,
+  ): ModelRequest => ({
     ...(labeler.model === undefined ? {} : { model: labeler.model }),
     maxOutputTokens: labeler.maxOutputTokens,
+    ...(effort ? { effort } : {}),
     messages: [{ role: 'system', content: system }, ...messages],
   });
   const { notes, records } = await decideUserTurns(
     viewInput,
     tree,
     async (system, prompt) =>
-      (await calls.once(request(system, [{ role: 'user', content: prompt }]))).content,
+      (await calls.once(request(system, [{ role: 'user', content: prompt }], 'low'))).content,
   );
   const view = batchView(viewInput, tree, notes);
   await options.onView?.(view);
@@ -571,25 +675,17 @@ export async function analyzeGoalBatch(
     sources: labeler.actionSources ?? {},
   };
   const rounds: GoalBatchRound[] = [];
-  let result: Omit<GoalBatchResult, 'rounds' | 'view' | 'userTurns'> | undefined;
-  const step = async (answer: string, round: number) => {
-    const { ops, errors } = parseOps(answer);
-    const opErrors = [...errors, ...tree.apply(ops, valid)];
-    const dump = tree.dump();
-    const { hard, soft } = validateLabels(
-      actions,
-      dump.labels,
-      dump.state,
-      dump.changes,
-      last,
-      previousIds,
-    );
+  let result:
+    Omit<GoalBatchResult, 'rounds' | 'view' | 'userTurns' | 'settled' | 'reorgs'> | undefined;
+  /** Hard label issues, then snapshot issues; and the soft warnings of a candidate tree. */
+  const evaluate = (L: WorkingLabels, S: WorkingState, changes: readonly Row[]) => {
+    const { hard, soft } = validateLabels(actions, L, S, changes, last, previousIds);
     if (last)
-      for (const g of dump.labels.goals)
+      for (const g of L.goals)
         if (!oneLine(g.summary)) soft.push(`最后一批 ${String(g.id)} 没有写结果（summary）`);
-    const { snapshot, warnings } = labelsToSnapshot(dump.labels, actions, scope);
+    const { snapshot, warnings } = labelsToSnapshot(L, actions, scope);
     const snapshotIssues = [...checkGoals(snapshot, actions, context)];
-    const issues = [...opErrors, ...hard];
+    const issues = [...hard];
     if (!hard.length)
       issues.push(
         ...snapshotIssues.map(
@@ -597,18 +693,26 @@ export async function analyzeGoalBatch(
             `快照检查：${i.message}${i.subject ? `（${i.subject.id.replace(context.sessionId + '/', '')}）` : ''}`,
         ),
       );
+    return { snapshot, snapshotIssues, issues, warnings: [...soft, ...warnings] };
+  };
+  const step = async (answer: string, round: number) => {
+    const { ops, errors } = parseOps(answer);
+    const opErrors = [...errors, ...tree.apply(ops, valid)];
+    const dump = tree.dump();
+    const checked = evaluate(dump.labels, dump.state, dump.changes);
+    const issues = [...opErrors, ...checked.issues];
     const record: GoalBatchRound = {
       round,
       ops,
       opErrors,
       issues,
-      warnings: [...soft, ...warnings],
-      snapshotIssues,
+      warnings: checked.warnings,
+      snapshotIssues: checked.snapshotIssues,
     };
     rounds.push(record);
     await options.onRound?.(record, dump);
     result = {
-      snapshot,
+      snapshot: checked.snapshot,
       state: { labels: dump.labels, progress: dump.state, used: [...tree.used].sort() },
       changes: dump.changes,
       diff: labelsDiff(prevLabels, dump.labels, from - 1),
@@ -634,7 +738,88 @@ export async function analyzeGoalBatch(
   } finally {
     await conversation.close();
   }
-  return { ...result!, rounds, view, userTurns: records };
+  const labeled = result!;
+  let labels = labeled.state.labels,
+    progress = labeled.state.progress,
+    used = labeled.state.used;
+  const changes = [...labeled.changes];
+
+  // A pending label waits for the next batches only: after about three batches, or at the end,
+  // it stays on its current goal and consolidation re-checks it.
+  const settled: number[] = [];
+  if (compactWindow > 0 || last) {
+    labels = structuredClone(labels);
+    for (const l of labels.labels)
+      if (l.pending && l.goal != null && (last || end - (l.action as number) >= 40)) {
+        delete l.pending;
+        settled.push(l.action as number);
+      }
+    if (settled.length) {
+      const state = (labels.reorg_state ?? {}) as Row;
+      const before = Array.isArray(state.auto_settled) ? (state.auto_settled as number[]) : [];
+      labels.reorg_state = {
+        ...state,
+        auto_settled: [...new Set([...before, ...settled])].sort((a, b) => a - b),
+      };
+    } else labels = labeled.state.labels;
+  }
+
+  const reorgs: ReorgRecord[] = [];
+  if (options.reorganizer) {
+    const known = new Set(labeled.issues);
+    // A consolidation may not add a problem the batch did not already have.
+    const verify = (L: WorkingLabels, S: WorkingState, C: Row[]) =>
+      evaluate(L, S, [...changes, ...C]).issues.filter((x) => !known.has(x));
+    for (const plan of planReorgs(labels, rows, end, from - 1, last)) {
+      if (!labels.goals.some((g) => g.id === plan.goal)) continue;
+      const outcome = await runReorg(
+        plan,
+        {
+          labels,
+          state: progress,
+          used,
+          boxes: options.boxes ?? {},
+          actions,
+          rows,
+          line: (n) => actionLine(actions[n - 1]!, n, rows[n - 1]?.writes),
+          intents,
+          documents,
+          last,
+          verify,
+        },
+        options.reorganizer,
+        context,
+      );
+      const { system, prompt, answers, ...record } = outcome.record;
+      reorgs.push(record);
+      await options.onReorg?.(record, {
+        ...(system ? { system } : {}),
+        ...(prompt ? { prompt } : {}),
+        ...(answers ? { answers } : {}),
+      });
+      labels = outcome.labels;
+      progress = outcome.state;
+      used = outcome.used;
+      changes.push(...outcome.changes);
+    }
+  }
+  if (labels === labeled.state.labels)
+    return { ...labeled, rounds, view, userTurns: records, settled, reorgs };
+  // Issues stay those of the last labeling round; the published tree is the final one.
+  const final = evaluate(labels, progress, changes);
+  return {
+    ...labeled,
+    snapshot: final.snapshot,
+    state: { labels, progress, used },
+    changes,
+    diff: labelsDiff(prevLabels, labels, from - 1),
+    warnings: final.warnings,
+    rounds,
+    view,
+    userTurns: records,
+    settled,
+    reorgs,
+  };
 }
 
 export type { ModelCaller };

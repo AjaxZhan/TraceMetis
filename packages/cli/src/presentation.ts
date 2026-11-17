@@ -2,14 +2,17 @@ import { createHash } from 'node:crypto';
 import { mkdir, open, readFile, unlink, readdir } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { PluginRegistry, parseGoalSnapshot, type SessionStageContext } from '@tracemetis/runtime';
 import {
-  AnyAgentModelProvider,
-  parseServices,
-  validateServices,
-  type Services,
-  type AgentClient,
-} from '@tracemetis/model-anyagent';
+  PluginRegistry,
+  defaultPresentation,
+  parseActions,
+  parseEvents,
+  parseGoalSnapshot,
+  parsePresentation,
+  validateSessionView,
+  type SessionStageContext,
+} from '@tracemetis/runtime';
+import { AnyAgentModelProvider, type Services } from '@tracemetis/model-anyagent';
 import {
   displayPlugin,
   detailsPlugin,
@@ -19,20 +22,14 @@ import {
   type DetailsStage,
   type NamedDisplay,
 } from '@tracemetis/presentation';
-import {
-  parseActions,
-  parseEvents,
-  parsePresentation,
-  buildPage,
-  defaultPresentation,
-} from '@tracemetis/html-export';
-import { writeJson } from './goal-run.js';
+import { renderExport } from '@tracemetis/web';
+import { writeJson, writeText } from './goal-run.js';
 import { readConfig, type UserConfig } from './config.js';
-import { runExportHtml } from './export-html.js';
+import { resolveAgents, type AgentChoice } from './agents.js';
 import type { CliOutput } from './index.js';
 
 const usage =
-  'Usage: tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl> --out <presentation.json> --html <session.html> --run_dir <directory> [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--client claude|codex|pi|cursor] [--model <model>] [--service <name>] [--services <file>] [--concurrency 3] [--state_dir <directory>] [--resume] [--retry_output_tokens <limit>]\n';
+  'Usage: tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl> --out <presentation.json> --run_dir <directory> [--html <session.html>] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--agent claude|codex|pi|cursor] [--model <model>] [--concurrency 3] [--state_dir <directory>] [--resume] [--retry_output_tokens <limit>]\n';
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 async function jsonl(path: string): Promise<unknown[]> {
   return (await readFile(path, 'utf8'))
@@ -43,7 +40,11 @@ async function jsonl(path: string): Promise<unknown[]> {
 export async function runPresentation(
   args: readonly string[],
   output: CliOutput,
-  host: { signal?: AbortSignal; configuration?: UserConfig } = {},
+  host: {
+    signal?: AbortSignal;
+    configuration?: UserConfig;
+    agent?: { readonly choice: AgentChoice; readonly services: Services };
+  } = {},
 ): Promise<number> {
   const controller = new AbortController(),
     stop = () => controller.abort();
@@ -67,10 +68,8 @@ export async function runPresentation(
           run_dir: { type: 'string' },
           state_dir: { type: 'string' },
           material: { type: 'string', multiple: true },
-          client: { type: 'string' },
+          agent: { type: 'string' },
           model: { type: 'string' },
-          service: { type: 'string' },
-          services: { type: 'string' },
           concurrency: { type: 'string', default: '3' },
           retry_output_tokens: { type: 'string' },
           resume: { type: 'boolean' },
@@ -83,34 +82,30 @@ export async function runPresentation(
       output.stdout(usage);
       return 0;
     }
-    if (parsed.positionals.length !== 1 || !file || !v.actions || !v.out || !v.html || !v.run_dir) {
+    if (
+      parsed.positionals.length !== 1 ||
+      !file ||
+      !v.actions ||
+      !v.out ||
+      v.html === '' ||
+      !v.run_dir
+    ) {
       output.stderr(usage);
       return 2;
     }
     signal.throwIfAborted();
-    const config = host.configuration ?? (await readConfig()),
-      service = v.service ?? config.label_service ?? config.service;
-    const endpoints = v.services
-      ? parseServices(await readFile(v.services, 'utf8'))
-      : config.services;
-    const services: Services = Object.create(null);
-    if (service) {
-      if (!Object.hasOwn(endpoints, service)) throw new Error('Unknown model service ' + service);
-      const { baseURL, model, apiKey, type } = endpoints[service]!;
-      if (!baseURL || !model || !apiKey) throw new Error('Incomplete model service ' + service);
-      services[service] = { baseURL, model, apiKey, ...(type ? { type } : {}) };
+    let agent = host.agent;
+    if (!agent) {
+      const resolved = resolveAgents(host.configuration ?? (await readConfig()), {
+        present: { client: v.agent, model: v.model },
+      });
+      agent = { choice: resolved.stages.present, services: resolved.services };
     }
-    validateServices(services);
-    const model = v.model ?? config.label_model ?? (service ? services[service]!.model : undefined),
-      client = v.client ?? config.labeler ?? 'claude';
-    if (
-      (model !== undefined && !model.trim()) ||
-      !['claude', 'codex', 'pi', 'cursor'].includes(client)
-    )
-      throw new Error('Use a supported --client and a non-empty model override when specified');
+    const { services } = agent;
+    const { client, model, service, effort } = agent.choice;
     const directory = resolve(v.run_dir),
       out = resolve(v.out),
-      html = resolve(v.html);
+      html = v.html === undefined ? undefined : resolve(v.html);
     const sources = [file, v.actions, v.events, v.display, ...(v.material ?? [])]
       .filter((p): p is string => !!p)
       .map((p) => resolve(p));
@@ -143,16 +138,12 @@ export async function runPresentation(
       ...(v.retry_output_tokens ? { retryOutputTokens: Number(v.retry_output_tokens) } : {}),
     });
     // Validate the entire source before making paid calls or reserving an audit directory.
-    buildPage({
-      sessions: [
-        {
-          sessionId: snapshot.sessionId,
-          snapshot,
-          actions,
-          events,
-          presentation: defaultPresentation(snapshot),
-        },
-      ],
+    validateSessionView({
+      sessionId: snapshot.sessionId,
+      snapshot,
+      actions,
+      events,
+      presentation: defaultPresentation(snapshot),
     });
     await mkdir(dirname(directory), { recursive: true });
     if (!v.resume) await mkdir(directory);
@@ -173,6 +164,7 @@ export async function runPresentation(
       client,
       model,
       service: service ?? null,
+      effort: effort ?? null,
       bindingHash: hash(
         binding
           ? { baseURL: binding.baseURL, model: binding.model, type: binding.type }
@@ -192,10 +184,11 @@ export async function runPresentation(
     } else await writeJson(manifestPath, manifest);
     await mkdir(join(directory, 'agent-calls'), { recursive: true });
     provider = new AnyAgentModelProvider({
-      client: client as AgentClient,
+      client,
       role: 'labeler',
       services,
       ...(service ? { service } : {}),
+      ...(effort ? { effort } : {}),
       ...(v.state_dir ? { stateDirectory: resolve(v.state_dir) } : {}),
       onResult: async (call) => {
         await writeJson(join(directory, 'agent-calls', call.runId + '.json'), call);
@@ -254,26 +247,15 @@ export async function runPresentation(
       context,
     );
     parsePresentation(presentation, snapshot);
-    buildPage({
-      sessions: [{ sessionId: snapshot.sessionId, snapshot, actions, events, presentation }],
-    });
+    const view = { sessionId: snapshot.sessionId, snapshot, actions, events, presentation };
+    validateSessionView(view);
     await mkdir(dirname(out), { recursive: true });
     signal.throwIfAborted();
     await writeJson(out, presentation);
-    const code = await runExportHtml(
-      [
-        file,
-        '--actions',
-        v.actions,
-        '--presentation',
-        out,
-        '--out',
-        html,
-        ...(v.events ? ['--events', v.events] : []),
-      ],
-      output,
-    );
-    if (code !== 0) return code;
+    if (html) {
+      await mkdir(dirname(html), { recursive: true });
+      await writeText(html, await renderExport({ sessions: [view] }));
+    }
     // Sum durable responses, including interrupted/repair attempts, so resume cannot hide costs.
     const responses: {
       inputTokens: number;
@@ -295,7 +277,7 @@ export async function runPresentation(
     const report = {
       completed: true,
       presentation: out,
-      html,
+      html: html ?? null,
       nodes: presentation.nodes.length,
       actions: actions.length,
       detailRounds: 3,

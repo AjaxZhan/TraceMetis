@@ -1,0 +1,668 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  GoalTree,
+  actionRows,
+  analyzeGoalBatch,
+  buildConsolidationPack,
+  checkNames,
+  emptyDisplay,
+  extractDocDigest,
+  isCleanLeafLoop,
+  labelingSystem,
+  modelCaller,
+  nameBatch,
+  namingTodo,
+  namingTree,
+  renderCompactTree,
+  renderWorkingBrief,
+  sanitizeSubtree,
+  type Action,
+  type ActionFacts,
+  type DocumentSnapshot,
+  type ModelProvider,
+  type ModelRequest,
+  type SessionStageContext,
+  type TraceEvent,
+  type WorkingLabels,
+} from '@tracemetis/core';
+import { documentFacts, groupActions } from '@tracemetis/trajectory';
+
+const context: SessionStageContext = {
+  sessionId: 's',
+  runId: 'r',
+  locale: 'zh-CN',
+  revision: 2,
+  signal: new AbortController().signal,
+  budget: { maxModelCalls: 20, maxInputTokens: 1e7, maxOutputTokens: 1e7, maxRepairRounds: 2 },
+};
+const source = { uri: 'mock:trace', locator: '1' };
+function action(n: number, kind: Action['kind'], description: string): Action {
+  return {
+    id: 's/' + n,
+    eventIds: ['s/' + n],
+    kind,
+    sessionId: 's',
+    agentId: 'main',
+    turnId: 't',
+    startedAt: new Date(Date.UTC(2026, 0, 1, 10) + n * 60_000).toISOString(),
+    description,
+  };
+}
+const eventsOf = (actions: readonly Action[]): TraceEvent[] =>
+  actions.map((a) => ({
+    schemaVersion: '0.1',
+    id: a.id,
+    sessionId: 's',
+    agentId: 'main',
+    turnId: 't',
+    kind:
+      a.kind === 'user'
+        ? 'user-message'
+        : a.kind === 'assistant'
+          ? 'assistant-message'
+          : 'tool-call',
+    source,
+  }));
+const ops = (...rows: object[]) =>
+  '```ops\n' + rows.map((r) => JSON.stringify(r)).join('\n') + '\n```';
+function fake(replies: string[]) {
+  const requests: ModelRequest[] = [];
+  const provider: ModelProvider = {
+    async generate(request) {
+      requests.push(request);
+      const next = replies.shift();
+      assert.ok(next !== undefined, 'unexpected call');
+      return { model: 'fixture', content: next, inputTokens: 1, outputTokens: 1 };
+    },
+  };
+  return { provider, requests };
+}
+const system = labelingSystem({
+  'GOAL_DEFINITION.md': '# 定义',
+  'REQUIREMENTS.md': '# 要求',
+  'INCREMENTAL.md': '# 增量',
+  'OPS.md': '# 操作',
+});
+
+test('the brief op persists a run memo that the working brief shows with governing documents', () => {
+  const t = new GoalTree({
+    goals: [{ id: 'g1', parent: null, name: '研究任务', evidence: [{ action: 1 }] }],
+    labels: [{ action: 1, goal: 'g1', why: '用户输入' }],
+  });
+  assert.deepEqual(
+    t.apply(
+      [{ op: 'brief', text: '阶段：1.准备 2.三轮对比(A/B_cold/B_warm/C) 3.优化' }],
+      new Set([1, 2]),
+    ),
+    [],
+  );
+  assert.match(String(t.dump().labels.brief), /三轮对比/);
+  const actions = [
+    action(1, 'user', '请推进真实程序实验'),
+    action(2, 'tool', 'Write: PROTOCOL.md'),
+    action(3, 'tool', 'SpawnAgent: 开子 Agent c_r1'),
+  ];
+  const facts: ActionFacts[] = [
+    { writes: [], reads: [], outlines: [] },
+    { writes: ['exp/PROTOCOL.md'], reads: [], outlines: [] },
+    { writes: ['exp/c/out.s', 'exp/b/out.s'], reads: [], outlines: [] },
+  ];
+  const content =
+    '# Experiment Protocol\n\n## Arms\n- Arm A: Clang -O3\n- Arm B: Direct ASM\n- Arm C: Compiler\n\n## Phases\n1. Freeze\n2. Eval\n';
+  const docs: DocumentSnapshot[] = [
+    {
+      action: 2,
+      op: 'write',
+      path: 'exp/PROTOCOL.md',
+      paths: ['exp/PROTOCOL.md'],
+      outline: '',
+      content,
+    },
+  ];
+  const rows = actionRows(actions, facts);
+  const brief = renderWorkingBrief(t, rows, docs, 3, 3).join('\n');
+  assert.match(brief, /## 运行期全局背景卡/);
+  assert.match(brief, /三轮对比/);
+  assert.match(brief, /exp\/PROTOCOL\.md/);
+  assert.ok(brief.length <= 1600);
+  const pack = buildConsolidationPack(rows, docs, 1, 3, 3);
+  assert.equal(pack.documents, 1);
+  assert.match(pack.text, /Arm B: Direct ASM/);
+  assert.ok(extractDocDigest(content));
+  t.apply([{ op: 'brief', text: null }], new Set([1]));
+  assert.equal(t.dump().labels.brief, undefined);
+});
+
+test('naming large trees shows the targets with all siblings and folds distant branches', () => {
+  const goals: { id: string; parent: string | null; name: string; summary: string }[] = [
+    { id: 'g1', parent: null, name: '主根', summary: '进行中' },
+  ];
+  goals.push({ id: 'g2', parent: 'g1', name: '早期大章', summary: '已完成' });
+  for (let i = 3; i < 18; i++)
+    goals.push({ id: `g${i}`, parent: 'g2', name: `早期子块${i}`, summary: `结果${i}` });
+  goals.push({ id: 'g20', parent: 'g1', name: '当前大章', summary: '进行中' });
+  for (let i = 21; i < 29; i++)
+    goals.push({ id: `g${i}`, parent: 'g20', name: `当前子块${i}`, summary: `结果${i}` });
+  const L = { goals, order: [], labels: [], uncertain: [] } as WorkingLabels;
+  const prev = { ...L, goals: goals.slice(0, -1) } as WorkingLabels;
+  const D = {
+    goals: Object.fromEntries(
+      goals.slice(0, -1).map((g) => [g.id, { short: '名' + g.id, result: '好' }]),
+    ),
+    constraints: {},
+  };
+  const why = namingTodo(prev, L, D);
+  assert.deepEqual(Object.keys(why.names), ['g28']);
+  const md = namingTree(L, D, why);
+  assert.match(md, /\*\*g21\*\*/);
+  assert.match(md, /\*\*g28\*\*/);
+  assert.doesNotMatch(md, /\*\*g5\*\*/);
+  assert.match(md, /已折叠/);
+});
+
+test('consolidation flattens a new single-child wrapper without actions', () => {
+  const original = {
+    goals: [
+      { id: 'g1', parent: null, name: '根', evidence: [{ action: 1 }] },
+      { id: 'g2', parent: 'g1', name: '章节', evidence: [{ action: 2 }] },
+      { id: 'g3', parent: 'g2', name: '子块A', evidence: [{ action: 2 }] },
+      { id: 'g4', parent: 'g2', name: '子块B', evidence: [{ action: 3 }] },
+    ],
+    labels: [
+      { action: 1, goal: 'g1', why: 'u' },
+      { action: 2, goal: 'g3', why: 'a' },
+      { action: 3, goal: 'g4', why: 'b' },
+    ],
+    order: [],
+    uncertain: [],
+  } as WorkingLabels;
+  const candidate = {
+    ...original,
+    goals: [
+      ...original.goals.slice(0, 3),
+      { id: 'g5', parent: 'g2', name: '硬凑空壳', evidence: [{ action: 3 }] },
+      { id: 'g4', parent: 'g5', name: '子块B', evidence: [{ action: 3 }] },
+    ],
+    order: [{ before: 'g3', after: 'g5', why: 'seq' }],
+  } as WorkingLabels;
+  const actions = [
+    action(1, 'user', 'hi'),
+    action(2, 'tool', 'Bash: a'),
+    action(3, 'tool', 'Bash: b'),
+  ];
+  const { labels, violations } = sanitizeSubtree('g2', original, candidate, {}, actions);
+  assert.deepEqual(violations, []);
+  assert.ok(!labels.goals.some((g) => g.id === 'g5'));
+  assert.equal(labels.goals.find((g) => g.id === 'g4')!.parent, 'g2');
+  assert.equal(labels.order[0]!.after, 'g4');
+});
+
+test('names accept thousands separators and ratios but still reject paths', () => {
+  const L = {
+    goals: [
+      { id: 'g1', parent: null, name: '跑实验', summary: '共 1,158 条观测，公开评测 172/172 通过' },
+    ],
+    order: [],
+    labels: [],
+    uncertain: [],
+  } as WorkingLabels;
+  const why = namingTodo(undefined, L, emptyDisplay());
+  const answer = (result: string) => ({
+    names: { g1: '跑实验' },
+    also: {},
+    results: { g1: result },
+  });
+  assert.deepEqual(checkNames(answer('1158条观测172/172过'), L, emptyDisplay(), why).issues, []);
+  assert.ok(
+    checkNames(answer('见 src/main.py'), L, emptyDisplay(), why).issues.some((x) =>
+      x.includes('路径或文件名'),
+    ),
+  );
+});
+
+test('a tidy list of parallel leaves is recognized from topology alone', () => {
+  const kids = new Map([['g1', ['g2', 'g3', 'g4', 'g5']]]);
+  const count = (o: Record<string, number>) => new Map(Object.entries(o));
+  assert.equal(isCleanLeafLoop('g1', kids, count({ g2: 0, g3: 1, g4: 0, g5: 0 })), true);
+  assert.equal(isCleanLeafLoop('g1', kids, count({ g2: 0, g3: 3, g4: 0, g5: 0 })), false);
+  assert.equal(isCleanLeafLoop('g1', new Map([['g1', ['g2', 'g3']]]), new Map()), false);
+});
+
+test('document digests keep the leading sections', () => {
+  const doc =
+    '# 总纲\n' +
+    Array.from({ length: 20 }, (_, i) => `- 前言条目${i}\n`).join('') +
+    '# 第二部分\n- 细节\n';
+  const digest = extractDocDigest(doc, 2000);
+  assert.match(digest, /总纲/);
+  assert.match(digest, /第二部分/);
+});
+
+test('the folded tree archives superseded roots, folds quiet subtrees and reopens on request', () => {
+  const tree = new GoalTree(
+    {
+      goals: [
+        { id: 'g1', parent: null, name: '旧任务' },
+        { id: 'g2', parent: 'g1', name: '旧任务的一步' },
+        { id: 'g3', parent: null, name: '新任务' },
+        { id: 'g4', parent: 'g3', name: '早期一块' },
+        { id: 'g6', parent: 'g4', name: '早期细节' },
+        { id: 'g5', parent: 'g3', name: '当前一块' },
+      ],
+      labels: [
+        { action: 1, goal: 'g1', why: 'u' },
+        ...Array.from({ length: 9 }, (_, i) => ({ action: i + 2, goal: 'g2', why: 'a' })),
+        { action: 11, goal: 'g3', why: 'u' },
+        { action: 12, goal: 'g6', why: 'a' },
+        { action: 13, goal: 'g6', why: 'a' },
+        ...Array.from({ length: 7 }, (_, i) => ({ action: i + 14, goal: 'g4', why: 'a' })),
+        ...Array.from({ length: 6 }, (_, i) => ({ action: i + 95, goal: 'g5', why: 'a' })),
+      ],
+    },
+    { g4: { progress: '早期完成' } },
+  );
+  const folded = renderCompactTree(tree, new Map(), 101, 36);
+  assert.match(folded.text, /^- \*\*g1\*\* 旧任务 \[已归档根目标，含 1 个子目标，动作 1–10\]$/mu);
+  assert.match(
+    folded.text,
+    /^ {2}- \*\*g4\*\* 早期一块 \[已折叠 1 个子目标，动作 12–20\]｜说明：早期完成$/mu,
+  );
+  assert.match(folded.text, /^ {2}- \*\*g5\*\* 当前一块\n {4}直接动作 6 个：95–100$/mu);
+  assert.deepEqual([...folded.visible].sort(), ['g1', 'g3', 'g4', 'g5']);
+  assert.deepEqual([...folded.coldRoots], ['g1']);
+
+  assert.deepEqual(tree.apply([{ op: 'reopen', id: 'g4' }], new Set([100])), []);
+  assert.deepEqual(tree.dump().labels.reopened, { g4: 100 });
+  const reopened = renderCompactTree(tree, new Map(), 101, 36);
+  assert.match(reopened.text, /\*\*g4\*\* 早期一块\n.*\n {4}直接动作 7 个：14–20/u);
+  assert.ok(reopened.visible.has('g6'));
+});
+
+/** Batch 2 of a 45-action run: action 2 has been pending since batch 1. */
+function pendingRun() {
+  const actions = [
+    action(1, 'user', '帮我整理数据'),
+    ...Array.from({ length: 44 }, (_, i) => action(i + 2, 'tool', `Bash: step ${i + 2}`)),
+  ];
+  const labels = {
+    goals: [
+      { id: 'g1', parent: null, name: '整理数据', summary: '', evidence: [{ action: 1 }] },
+      { id: 'g2', parent: 'g1', name: '跑整理脚本', summary: '', evidence: [{ action: 2 }] },
+    ],
+    order: [],
+    labels: [
+      { action: 1, goal: 'g1', why: '用户布置任务' },
+      { action: 2, goal: 'g2', why: '先归这里', pending: '等脚本结果' },
+      ...Array.from({ length: 27 }, (_, i) => ({ action: i + 3, goal: 'g2', why: '整理' })),
+    ],
+    uncertain: [],
+    brief: '阶段：整理、汇总',
+    user_turns: [{ action: 1, decision: 'new_root', root: 'g1', why: '' }],
+  } as WorkingLabels;
+  const progress = { g1: { progress: '进行中' }, g2: { progress: '进行中' } };
+  return { actions, previous: { state: { labels, progress, used: ['g1', 'g2'] } } };
+}
+
+test('an expired pending label is flagged in batch.md and settled after labeling', async () => {
+  const { actions, previous } = pendingRun();
+  const model = fake([ops({ op: 'label', action: '30-45', goal: 'g2', why: '继续整理' })]);
+  const result = await analyzeGoalBatch(actions, eventsOf(actions), context, {
+    k: 2,
+    from: 30,
+    last: false,
+    previous,
+    labeler: {
+      provider: model.provider,
+      system,
+      maxOutputTokens: 100,
+      effort: 'high',
+      retryDelayMs: 0,
+    },
+  });
+  assert.equal(result.accepted, true, result.issues.join('\n'));
+  assert.equal(model.requests[0]!.effort, 'high');
+  assert.match(result.view, /动作 2 暂标 g2，在等：等脚本结果【已到期/u);
+  assert.match(result.view, /## 运行期全局背景卡[\s\S]*阶段：整理、汇总/u);
+  assert.match(result.view, /近期活跃分支完整展开/u);
+  assert.deepEqual(result.settled, [2]);
+  assert.equal(result.state.labels.labels.find((l) => l.action === 2)!.pending, undefined);
+  assert.deepEqual(
+    (result.state.labels.reorg_state as { auto_settled: number[] }).auto_settled,
+    [2],
+  );
+  assert.deepEqual(result.diff.pending, []);
+  assert.deepEqual(result.reorgs, []);
+});
+
+/** A quiet chapter g2 with six flat children after batch 1 (actions 1–25). */
+function crowdedRun() {
+  const actions = [
+    action(1, 'user', '整理数据并汇报'),
+    ...Array.from({ length: 59 }, (_, i) => action(i + 2, 'tool', `Bash: step ${i + 2}`)),
+  ];
+  const spans: [string, string, number, number][] = [
+    ['g10', 'g3', 2, 3],
+    ['g11', 'g3', 4, 5],
+    ['g4', 'g2', 6, 9],
+    ['g5', 'g2', 10, 13],
+    ['g6', 'g2', 14, 17],
+    ['g7', 'g2', 18, 21],
+    ['g8', 'g2', 22, 25],
+  ];
+  const labels = {
+    goals: [
+      { id: 'g1', parent: null, name: '整理数据并汇报', evidence: [{ action: 1 }] },
+      { id: 'g2', parent: 'g1', name: '整理数据', evidence: [{ action: 2 }] },
+      { id: 'g3', parent: 'g2', name: '第一块', evidence: [{ action: 2 }] },
+      ...spans.map(([id, parent, from]) => ({
+        id,
+        parent,
+        name: '块' + id,
+        evidence: [{ action: from }],
+      })),
+    ],
+    order: [],
+    labels: [
+      { action: 1, goal: 'g1', why: '用户布置任务' },
+      ...spans.flatMap(([id, , from, to]) =>
+        Array.from({ length: to - from + 1 }, (_, i) => ({
+          action: from + i,
+          goal: id,
+          why: '做',
+        })),
+      ),
+    ],
+    uncertain: [],
+  } as WorkingLabels;
+  const ids = ['g1', 'g2', 'g3', ...spans.map(([id]) => id)];
+  const progress = Object.fromEntries(ids.map((id) => [id, { progress: '完成' }]));
+  const labeler = fake([
+    ops(
+      {
+        op: 'add',
+        id: 'g12',
+        parent: 'g1',
+        name: '写汇报',
+        summary: '',
+        progress: '进行中',
+        evidence: [{ action: 26 }],
+      },
+      { op: 'label', action: '26-60', goal: 'g12', why: '写汇报' },
+    ),
+  ]);
+  return { actions, previous: { state: { labels, progress, used: ids } }, labeler };
+}
+
+test('a quiet crowded chapter is consolidated in one tool-free call', async () => {
+  const { actions, previous, labeler } = crowdedRun();
+  const reorganizer = fake([
+    ops(
+      {
+        op: 'add',
+        id: 'g13',
+        parent: 'g2',
+        name: '准备三块',
+        summary: '收在一起的第二到第四块',
+        progress: '完成',
+        evidence: [{ action: 6 }],
+      },
+      { op: 'set', id: 'g4', parent: 'g13' },
+      { op: 'set', id: 'g5', parent: 'g13' },
+      { op: 'set', id: 'g6', parent: 'g13' },
+      { op: 'change', change: '收拢平铺的三块', targets: ['g13'], why: '同一子目的' },
+    ),
+  ]);
+  const transcripts: { system?: string; prompt?: string }[] = [];
+  const result = await analyzeGoalBatch(actions, eventsOf(actions), context, {
+    k: 2,
+    from: 26,
+    last: false,
+    previous,
+    labeler: { provider: labeler.provider, system, maxOutputTokens: 100, retryDelayMs: 0 },
+    reorganizer: {
+      provider: reorganizer.provider,
+      maxOutputTokens: 100,
+      effort: 'high',
+      definition: '# 定义',
+      ops: '# 操作',
+      retryDelayMs: 0,
+    },
+    async onReorg(_record, transcript) {
+      transcripts.push(transcript);
+    },
+  });
+  assert.equal(result.accepted, true, result.issues.join('\n'));
+  assert.equal(result.reorgs.length, 1);
+  const [reorg] = result.reorgs;
+  assert.equal(reorg!.goal, 'g2');
+  assert.equal(reorg!.mode, 'action');
+  assert.equal(reorg!.rolledBack, false);
+  assert.deepEqual([...reorg!.changedGoals!].sort(), ['g13', 'g4', 'g5', 'g6']);
+  assert.equal(reorganizer.requests[0]!.effort, 'high');
+  assert.match(transcripts[0]!.prompt!, /^触发原因：子树已静默且同层平铺 6 个子目标。/u);
+  assert.match(transcripts[0]!.prompt!, /<file name="subtree.md">\n# 要整理的子树：g2/u);
+  assert.match(transcripts[0]!.system!, /<file name="GOAL_DEFINITION.md">\n# 定义\n<\/file>/u);
+  const goals = new Map(result.state.labels.goals.map((g) => [g.id, g]));
+  assert.equal(goals.get('g4')!.parent, 'g13');
+  const nodes = (
+    result.state.labels.reorg_state as { nodes: Record<string, Record<string, number>> }
+  ).nodes;
+  assert.equal(nodes.g2!.act_count, 24);
+  assert.equal(nodes.g2!.n_kids, 4);
+  assert.equal(nodes.g2!.reorg_count, 1);
+  assert.ok(result.state.used.includes('g13'));
+  assert.ok(result.snapshot.goals.some((g) => g.id === 's/g13'));
+  assert.ok(result.changes.some((c) => c.change === '收拢平铺的三块'));
+});
+
+test('a consolidation that touches the outside gets one fix round, then rolls back', async () => {
+  const { actions, previous, labeler } = crowdedRun();
+  const outside = ops({ op: 'set', id: 'g12', name: '改了外面' });
+  const reorganizer = fake([outside, outside]);
+  const result = await analyzeGoalBatch(actions, eventsOf(actions), context, {
+    k: 2,
+    from: 26,
+    last: false,
+    previous,
+    labeler: { provider: labeler.provider, system, maxOutputTokens: 100, retryDelayMs: 0 },
+    reorganizer: {
+      provider: reorganizer.provider,
+      maxOutputTokens: 100,
+      definition: '# 定义',
+      ops: '# 操作',
+      retryDelayMs: 0,
+    },
+  });
+  const [reorg] = result.reorgs;
+  assert.equal(reorg!.rolledBack, true);
+  assert.equal(reorg!.fixRound, true);
+  assert.ok(reorg!.violations!.includes('子树外的节点 g12 被修改了 parent 或 name'));
+  assert.match(
+    reorganizer.requests[1]!.messages.at(-1)!.content,
+    /^程序执行并检查你的操作后发现以下问题/u,
+  );
+  assert.equal(result.state.labels.goals.find((g) => g.id === 'g12')!.name, '写汇报');
+  assert.equal(result.state.labels.reorg_state, undefined);
+});
+
+test('naming answers at low effort and fixes at medium; routine constraint evidence waits', async () => {
+  const L = {
+    goals: [{ id: 'g1', parent: null, name: '整理数据', summary: '数据已整理' }],
+    constraints: [{ id: 'c1', parent: 'g1', name: '不打扰用户', evidence: [{ action: 1 }] }],
+    order: [],
+    labels: [{ action: 1, goal: 'g1', why: 'u' }],
+    uncertain: [],
+  } as WorkingLabels;
+  const model = fake([
+    '```json\n' +
+      JSON.stringify({
+        names: { g1: '整理所有的原始数据', c1: '不打扰' },
+        results: { g1: '已整理', c1: '' },
+      }) +
+      '\n```',
+    '```json\n' +
+      JSON.stringify({
+        names: { g1: '整理数据', c1: '不打扰' },
+        results: { g1: '已整理', c1: '' },
+      }) +
+      '\n```',
+  ]);
+  const options = {
+    provider: model.provider,
+    spec: '# NAMES',
+    maxOutputTokens: 100,
+    retryDelayMs: 0,
+  };
+  const named = await nameBatch(undefined, L, emptyDisplay(), options, context);
+  assert.equal(named.fixRound, true);
+  assert.deepEqual(named.issues, []);
+  assert.deepEqual(
+    model.requests.map((r) => r.effort),
+    ['low', 'medium'],
+  );
+  const later = {
+    ...L,
+    constraints: [{ ...L.constraints![0]!, evidence: [{ action: 1 }, { action: 5 }] }],
+  } as WorkingLabels;
+  const display = {
+    goals: { g1: { short: '整理数据', result: '已整理' } },
+    constraints: { c1: { short: '不打扰', result: '一直遵守' } },
+  };
+  const quiet = fake([]);
+  const skipped = await nameBatch(
+    L,
+    later,
+    display,
+    { ...options, provider: quiet.provider },
+    context,
+  );
+  assert.deepEqual(skipped.todo, { names: {}, results: {} });
+  assert.equal(quiet.requests.length, 0);
+});
+
+test('a model call that exceeds its time limit is retried in a fresh conversation', async () => {
+  let attempts = 0;
+  const provider: ModelProvider = {
+    async generate(_request, run) {
+      if (++attempts === 1)
+        return new Promise((_, reject) =>
+          run.signal.addEventListener('abort', () => reject(run.signal.reason as Error)),
+        );
+      return { content: 'ok', inputTokens: 1, outputTokens: 1 };
+    },
+  };
+  const calls = modelCaller(provider, context, 2, 0, 20);
+  const response = await calls.once({
+    maxOutputTokens: 5,
+    messages: [{ role: 'user', content: 'x' }],
+  });
+  assert.equal(response.content, 'ok');
+  assert.match(calls.errors[0]!, /timed out/);
+});
+
+test('document facts rebuild files, outlines and snapshots from Claude Code and Codex calls', () => {
+  let id = 0;
+  const event = (kind: TraceEvent['kind'], extra: Partial<TraceEvent>): TraceEvent => ({
+    schemaVersion: '0.1',
+    id: 'e' + ++id,
+    sessionId: 's',
+    agentId: 'main',
+    turnId: 't',
+    kind,
+    source,
+    ...extra,
+  });
+  const call = (name: string, input: unknown, output: string, isError = false) => {
+    const callId = 'c' + id;
+    return [
+      event('tool-call', { toolCallId: callId, payload: { name, input } as never }),
+      event('tool-result', { toolCallId: callId, text: output, payload: { output, isError } }),
+    ];
+  };
+  const plan = '# 方案\n\n## 目标\n- 做 A\n- 做 B\n';
+  const claude = [
+    event('user-message', { text: '写一份方案' }),
+    ...call('Write', { file_path: '/work/docs/PLAN.md', content: plan }, 'ok'),
+    ...call(
+      'Edit',
+      {
+        file_path: '/work/docs/PLAN.md',
+        old_string: '- 做 B',
+        new_string: '- 做 B\n\n## 风险\n- 时间不够',
+      },
+      'ok',
+    ),
+    ...call(
+      'Read',
+      { file_path: '/work/docs/NOTES.md' },
+      '1\t# 笔记\n2\t\n3\t## 发现\n4\t- 数据有缺口，需要补采\n5\t- 第二条发现\n',
+    ),
+    ...call(
+      'Bash',
+      {
+        command:
+          "cat <<'EOF' > /work/out/report.md\n# 报告\n\n## 结论\n- 方案可行，按计划推进\nEOF",
+      },
+      '',
+    ),
+    ...call(
+      'Bash',
+      { command: 'sed -n 1,80p /work/docs/PLAN.md' },
+      '# 方案\n\n## 目标\n- 做 A\n- 做 B\n\n## 风险\n- 时间不够\n',
+    ),
+    ...call('Write', { file_path: '/work/bad.md', content: '# 坏掉的写入' }, 'denied', true),
+  ];
+  const actions = groupActions(claude);
+  const { facts, documents } = documentFacts(claude, actions, '/work');
+  assert.deepEqual(
+    facts.map((f) => [f.writes, f.reads, f.outlines]),
+    [
+      [[], [], []],
+      [['docs/PLAN.md'], [], ['写 `PLAN.md`：方案 ｜ §目标']],
+      [['docs/PLAN.md'], [], ['写 `PLAN.md`：方案 ｜ §目标, §风险']],
+      [[], ['docs/NOTES.md'], ['读 `NOTES.md`：笔记 ｜ §发现']],
+      [
+        ['out/report.md'],
+        ['docs/PLAN.md'],
+        ['写 `report.md`：报告 ｜ §结论', '读 `PLAN.md`：方案 ｜ §目标, §风险'],
+      ],
+      [['bad.md'], [], []],
+    ],
+  );
+  assert.deepEqual(
+    documents.map((d) => [d.action, d.op, d.path]),
+    [
+      [2, 'write', 'docs/PLAN.md'],
+      [3, 'write', 'docs/PLAN.md'],
+      [4, 'read', 'docs/NOTES.md'],
+      [5, 'write', 'out/report.md'],
+      [5, 'read', 'docs/PLAN.md'],
+    ],
+  );
+  assert.ok(documents[1]!.content.includes('## 风险'));
+  assert.ok(!documents[2]!.content.includes('1\t'), 'Read line numbers are removed');
+
+  id = 100;
+  const codex = [
+    ...call(
+      'apply_patch',
+      '*** Begin Patch\n*** Add File: /work/src/notes.md\n+# 记录\n+## 步骤\n+- 一\n*** End Patch',
+      'Success',
+    ),
+    ...call(
+      'exec_command',
+      { cmd: 'cat /work/src/notes.md' },
+      'Chunk ID: 1\nWall time: 0.1s\nProcess exited with code 0\nOutput:\n# 记录\n## 步骤\n- 一，然后是二，最后是三\n',
+    ),
+  ];
+  const codexFacts = documentFacts(codex, groupActions(codex), '/work');
+  assert.deepEqual(
+    codexFacts.facts.map((f) => [f.writes, f.reads, f.outlines]),
+    [
+      [['src/notes.md'], [], ['写 `notes.md`：记录 ｜ §步骤']],
+      [[], ['src/notes.md'], ['读 `notes.md`：记录 ｜ §步骤']],
+    ],
+  );
+  assert.ok(!codexFacts.documents[1]!.content.includes('Wall time'));
+});

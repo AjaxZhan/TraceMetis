@@ -1,9 +1,9 @@
 {
-  "name": "@tracemetis/html-export",
+  "name": "@tracemetis/web",
   "version": "0.1.0-dev.0",
   "private": true,
   "type": "module",
-  "description": "Deterministic offline goal-tree HTML exporter.",
+  "description": "Local web service, live goal-tree viewer and static page exporter.",
   "engines": {
     "node": ">=24"
   },
@@ -18,6 +18,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./export": {
+      "types": "./dist/export.d.ts",
+      "import": "./dist/export.js"
     }
   },
   "dependencies": {

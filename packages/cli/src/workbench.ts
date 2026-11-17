@@ -1,0 +1,725 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { appendFile, mkdir, readFile, readdir, stat } from 'node:fs/promises';
+import { basename, join, resolve } from 'node:path';
+import { parsePresentation, type GoalSnapshot, type Presentation } from '@tracemetis/runtime';
+import {
+  HostError,
+  type ActionDetail,
+  type AgentFormat,
+  type AnalysisControl,
+  type AnalysisMode,
+  type AnalysisSnapshot,
+  type AnalysisState,
+  type AnalysisSummary,
+  type ConfigInput,
+  type DiscoverModelsRequest,
+  type DiscoverModelsResult,
+  type ConfigView,
+  type ConsentState,
+  type HostEvent,
+  type ScanProgress,
+  type ServiceState,
+  type SessionEntry,
+  type StartAnalysesRequest,
+  type WebHost,
+} from '@tracemetis/web';
+import {
+  agentUsage,
+  analysisPaths,
+  readAnalysisFiles,
+  renderAnalysisPage,
+  type AnalysisFiles,
+} from './analysis-files.js';
+import { readConfig, type UserConfig } from './config.js';
+import { configView, discoverModels, saveConfigView } from './config-editor.js';
+import { RunReader } from './frames.js';
+import { writeJson } from './goal-run.js';
+import type { CliOutput } from './index.js';
+import { SessionLibrary, blocked, type LibraryOptions } from './library.js';
+
+export type AnalysisRunner = (
+  args: readonly string[],
+  output: CliOutput,
+  host: { signal: AbortSignal; configuration: UserConfig },
+) => Promise<number>;
+
+export interface WorkbenchOptions {
+  readonly workDirectory: string;
+  readonly configPath: string;
+  readonly version: string;
+  /** A viewer shows the analyses a command runs; it has no library and starts nothing. */
+  readonly mode: 'service' | 'viewer';
+  readonly roots?: LibraryOptions['roots'];
+  /** Complete analyses that run at once; live ones always start. */
+  readonly concurrency?: number;
+  readonly pollMs?: number;
+  readonly runAnalysis?: AnalysisRunner;
+}
+
+/** `<work>/analyses/registry/<id>.json`: every analysis the service lists. */
+interface AnalysisRecord {
+  readonly id: string;
+  readonly directory: string;
+  readonly mode: AnalysisMode;
+  readonly format?: AgentFormat;
+  readonly source?: string;
+  readonly title?: string;
+  readonly session?: string;
+  readonly createdAt: string;
+  readonly origin: 'service' | 'command';
+  /** Why the first run failed before it wrote anything. */
+  readonly error?: string;
+}
+
+interface Job {
+  readonly id: string;
+  readonly args: readonly string[];
+  readonly live: boolean;
+  readonly controller: AbortController;
+  state: 'queued' | 'running';
+  /** Runs after this job ends, such as finishing a watched log. */
+  then?: () => void;
+}
+
+interface Tracked {
+  record: AnalysisRecord;
+  readonly reader: RunReader;
+  files?: AnalysisFiles;
+  analyzing?: { from: number; to: number };
+  summary?: AnalysisSummary;
+  signature: string;
+  checkedAt: number;
+  log: string[];
+  /** Error of the last run this process started, until the next one starts. */
+  lastError?: string;
+  presentation?: { key: string; value: Presentation | undefined };
+}
+
+const LOG_LINES = 2000;
+
+export const analysisId = (directory: string) =>
+  createHash('sha256').update(resolve(directory)).digest('hex').slice(0, 12);
+
+const slug = (text: string) =>
+  text
+    .normalize('NFKD')
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40)
+    .toLowerCase() || 'analysis';
+
+async function signatureOf(paths: readonly string[], directory: string): Promise<string> {
+  const parts = await Promise.all(
+    paths.map((path) =>
+      stat(path).then(
+        (s) => `${s.mtimeMs}:${s.size}`,
+        () => '-',
+      ),
+    ),
+  );
+  const entries = await readdir(directory).then(
+    (names) => names.length,
+    () => -1,
+  );
+  return parts.join('|') + '|' + entries;
+}
+
+/** Runs and watches analyses for the web service; one instance per process. */
+export class Workbench implements WebHost {
+  private readonly listeners = new Set<(event: HostEvent) => void>();
+  private readonly tracked = new Map<string, Tracked>();
+  private readonly jobs = new Map<string, Job>();
+  private readonly queue: Job[] = [];
+  private readonly running = new Set<Promise<void>>();
+  private readonly registry: string;
+  private timer: NodeJS.Timeout | undefined;
+  private polling = false;
+  private registryCheckedAt = 0;
+  private listTimer: NodeJS.Timeout | undefined;
+  private closed = false;
+  private focus: string | undefined;
+
+  private library: SessionLibrary | undefined;
+
+  private constructor(private readonly options: WorkbenchOptions) {
+    this.registry = join(options.workDirectory, 'analyses', 'registry');
+  }
+
+  static async open(options: WorkbenchOptions): Promise<Workbench> {
+    const workbench = new Workbench(options);
+    if (options.mode === 'service')
+      workbench.library = await SessionLibrary.open({
+        workDirectory: options.workDirectory,
+        ...(options.roots ? { roots: options.roots } : {}),
+        onChange: (change) => workbench.libraryChanged(change),
+      });
+    await mkdir(workbench.registry, { recursive: true, mode: 0o700 });
+    if (workbench.library) await workbench.loadRegistry();
+    workbench.timer = setInterval(() => void workbench.poll(), options.pollMs ?? 500);
+    workbench.timer.unref();
+    return workbench;
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    clearInterval(this.timer);
+    clearTimeout(this.listTimer);
+    this.queue.length = 0;
+    for (const job of this.jobs.values()) job.controller.abort();
+    await Promise.allSettled([...this.running]);
+    await this.library?.close();
+    this.listeners.clear();
+  }
+
+  subscribe(listener: (event: HostEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private emit(event: HostEvent) {
+    for (const listener of this.listeners) {
+      try {
+        listener(event);
+      } catch {
+        // A failing subscriber must not stop delivery to the others.
+      }
+    }
+  }
+
+  private libraryChanged(change: 'sessions' | 'scan' | 'consent') {
+    if (change === 'scan' && this.library)
+      this.emit({ type: 'scan', scan: this.library.scanProgress });
+    else if (change === 'sessions') this.emit({ type: 'sessions' });
+    else void this.state().then((state) => this.emit({ type: 'state', state }));
+  }
+
+  private requireLibrary(): SessionLibrary {
+    if (!this.library)
+      throw new HostError('This temporary viewer only shows the running analysis.', 501);
+    return this.library;
+  }
+
+  async state(): Promise<ServiceState> {
+    return {
+      version: this.options.version,
+      mode: this.options.mode,
+      workDirectory: this.options.workDirectory,
+      consent: this.library?.consent ?? { decided: true, granted: false },
+      scan: this.library?.scanProgress ?? {
+        state: 'idle',
+        found: 0,
+        converted: 0,
+        failed: 0,
+        pending: 0,
+      },
+      scanRoots: this.library?.scanRoots ?? {},
+      ...(this.focus ? { focus: this.focus } : {}),
+    };
+  }
+
+  setConsent(granted: boolean): Promise<ConsentState> {
+    return this.requireLibrary().setConsent(granted);
+  }
+
+  async sessions(): Promise<readonly SessionEntry[]> {
+    return this.library?.list() ?? [];
+  }
+
+  async scan(): Promise<ScanProgress> {
+    return this.requireLibrary().scan();
+  }
+
+  importSession(path: string, format?: AgentFormat): Promise<SessionEntry> {
+    return this.requireLibrary().import(path, format);
+  }
+
+  config(): Promise<ConfigView> {
+    this.requireLibrary();
+    return configView(this.options.configPath);
+  }
+
+  async saveConfig(input: ConfigInput): Promise<ConfigView> {
+    this.requireLibrary();
+    const view = await saveConfigView(this.options.configPath, input);
+    this.emit({ type: 'config' });
+    return view;
+  }
+
+  discoverModels(request: DiscoverModelsRequest): Promise<DiscoverModelsResult> {
+    this.requireLibrary();
+    return discoverModels(this.options.configPath, request);
+  }
+
+  /* Analyses */
+
+  private async loadRegistry(): Promise<void> {
+    this.registryCheckedAt = Date.now();
+    const names = await readdir(this.registry).catch(() => [] as string[]);
+    for (const name of names) {
+      if (!name.endsWith('.json')) continue;
+      const id = name.slice(0, -5);
+      if (this.tracked.has(id)) continue;
+      try {
+        const record = JSON.parse(
+          await readFile(join(this.registry, name), 'utf8'),
+        ) as AnalysisRecord;
+        if (record.id !== id || typeof record.directory !== 'string') continue;
+        await this.track(record);
+      } catch {
+        // A pointer being written or edited by hand; the next check reads it again.
+      }
+    }
+  }
+
+  private async track(record: AnalysisRecord): Promise<Tracked> {
+    const existing = this.tracked.get(record.id);
+    if (existing) return existing;
+    const tracked: Tracked = {
+      record,
+      reader: new RunReader(analysisPaths(record.directory).run),
+      signature: '',
+      checkedAt: 0,
+      log: [],
+    };
+    this.tracked.set(record.id, tracked);
+    await this.refresh(tracked);
+    return tracked;
+  }
+
+  private async refresh(t: Tracked): Promise<void> {
+    t.files = await readAnalysisFiles(t.record.directory);
+    const analyzing = t.files.active
+      ? await t.reader.analyzing().catch(() => undefined)
+      : undefined;
+    if (analyzing) t.analyzing = analyzing;
+    else delete t.analyzing;
+    // A batch directory without its input yet: look again on the next poll.
+    if (analyzing === null) t.signature = '';
+    t.summary = this.summarize(t);
+  }
+
+  private summarize(t: Tracked): AnalysisSummary {
+    const { record, files } = t;
+    const job = this.jobs.get(record.id);
+    const status = files?.state?.status;
+    let state: AnalysisState;
+    if (job?.state === 'queued') state = 'queued';
+    else if (job || files?.active) state = status === 'watching' ? 'watching' : 'running';
+    else if (status === 'complete' || status === 'failed' || status === 'cancelled') state = status;
+    else if (!files?.manifest) state = record.error ? 'failed' : 'cancelled';
+    else state = 'stopped';
+    const error = job
+      ? undefined
+      : state === 'failed'
+        ? (files?.state?.error ?? t.lastError ?? record.error)
+        : t.lastError;
+    const analyzed = files?.goals?.actions ?? 0;
+    return {
+      id: record.id,
+      directory: record.directory,
+      mode: files?.manifest?.mode ?? record.mode,
+      state,
+      ...(files?.state?.phase ? { phase: files.state.phase } : {}),
+      ...((files?.manifest?.format ?? record.format)
+        ? { format: (files?.manifest?.format ?? record.format)! }
+        : {}),
+      ...((record.source ?? files?.manifest?.sourcePath)
+        ? { source: (record.source ?? files?.manifest?.sourcePath)! }
+        : {}),
+      title:
+        record.title ?? basename(record.source ?? files?.manifest?.sourcePath ?? record.directory),
+      ...(record.session ? { session: record.session } : {}),
+      createdAt: record.createdAt,
+      ...(files?.updatedAt ? { updatedAt: files.updatedAt } : {}),
+      batches: files?.goals?.batches ?? 0,
+      goals: files?.goals?.goals ?? 0,
+      analyzedActions: analyzed,
+      observedActions: Math.max(files?.goals?.observedActions ?? 0, analyzed),
+      ...(t.analyzing
+        ? {
+            analyzing: {
+              ...t.analyzing,
+              ...(files?.goals?.current?.from === t.analyzing.from
+                ? { stage: files.goals.current.stage }
+                : {}),
+            },
+          }
+        : {}),
+      ...(files && agentUsage(files).length ? { agents: agentUsage(files) } : {}),
+      managed: !!job,
+      ...(error ? { error } : {}),
+      ...(state === 'complete' && files?.page
+        ? { page: analysisPaths(record.directory).page }
+        : {}),
+    };
+  }
+
+  private get(id: string): Tracked {
+    const tracked = this.tracked.get(id);
+    if (!tracked) throw new HostError('Unknown analysis ' + id, 404);
+    return tracked;
+  }
+
+  async analyses(): Promise<readonly AnalysisSummary[]> {
+    return [...this.tracked.values()]
+      .map((t) => t.summary ?? this.summarize(t))
+      .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
+  }
+
+  /** Throttled rather than debounced, so a busy analysis cannot hold back the list. */
+  private analysesChanged() {
+    if (this.listTimer) return;
+    this.listTimer = setTimeout(() => {
+      this.listTimer = undefined;
+      void this.analyses().then((analyses) => this.emit({ type: 'analyses', analyses }));
+    }, 150);
+  }
+
+  private async changed(t: Tracked) {
+    t.signature = '';
+    await this.refresh(t);
+    this.emit({ type: 'analysis', id: t.record.id });
+    this.analysesChanged();
+  }
+
+  private async poll(): Promise<void> {
+    if (this.polling || this.closed) return;
+    this.polling = true;
+    try {
+      const now = Date.now();
+      if (this.library && now - this.registryCheckedAt > 5000) {
+        const before = this.tracked.size;
+        await this.loadRegistry();
+        if (this.tracked.size !== before) this.analysesChanged();
+      }
+      for (const t of this.tracked.values()) {
+        const hot = this.jobs.has(t.record.id) || t.files?.active;
+        if (!hot && now - t.checkedAt < 5000) continue;
+        t.checkedAt = now;
+        const paths = analysisPaths(t.record.directory);
+        const signature = await signatureOf(
+          [paths.state, paths.goalState, paths.lock, paths.page, join(paths.run, 'batches.json')],
+          paths.run,
+        );
+        if (signature === t.signature) continue;
+        t.signature = signature;
+        await this.refresh(t);
+        this.emit({ type: 'analysis', id: t.record.id });
+        this.analysesChanged();
+      }
+    } catch {
+      // Files are replaced while they are read; the next poll sees the settled state.
+    } finally {
+      this.polling = false;
+    }
+  }
+
+  /** Rereads every analysis now, for a final update before a viewer closes. */
+  async flush(): Promise<void> {
+    for (const t of this.tracked.values()) t.checkedAt = 0;
+    while (this.polling) await new Promise((r) => setTimeout(r, 20));
+    await this.poll();
+  }
+
+  private async saveRecord(record: AnalysisRecord) {
+    await writeJson(join(this.registry, record.id + '.json'), record);
+  }
+
+  private append(t: Tracked, text: string) {
+    const lines = text.split('\n');
+    if (lines.at(-1) === '') lines.pop();
+    t.log.push(...lines);
+    if (t.log.length > LOG_LINES) t.log.splice(0, t.log.length - LOG_LINES);
+    void appendFile(join(this.registry, t.record.id + '.log'), text).catch(() => {});
+  }
+
+  async startAnalyses(request: StartAnalysesRequest): Promise<readonly AnalysisSummary[]> {
+    const library = this.requireLibrary();
+    if (!Array.isArray(request?.sessions) || !request.sessions.length)
+      throw new HostError('Choose at least one session');
+    const entries = request.sessions.map((id) => {
+      const entry = typeof id === 'string' ? library.get(id) : undefined;
+      if (!entry) throw new HostError('Unknown session ' + String(id), 404);
+      const reason = blocked(entry);
+      if (reason) throw new HostError(`${entry.title ?? entry.path}: ${reason}`, 409);
+      return entry;
+    });
+    const live = request.live === true;
+    const started: AnalysisSummary[] = [];
+    for (const entry of entries) {
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
+      const name = `${stamp}-${slug(entry.title ?? basename(entry.path))}-${randomBytes(2).toString('hex')}`;
+      const directory = join(this.options.workDirectory, 'analyses', name);
+      const record: AnalysisRecord = {
+        id: analysisId(directory),
+        directory,
+        mode: live ? 'live' : 'complete',
+        format: entry.format,
+        source: entry.path,
+        ...(entry.title ? { title: entry.title } : {}),
+        session: entry.id,
+        createdAt: new Date().toISOString(),
+        origin: 'service',
+      };
+      await this.saveRecord(record);
+      await library.linkAnalysis(entry.id, record.id);
+      const t = await this.track(record);
+      this.enqueue(t, this.arguments(t, live ? 'watch' : 'start'));
+      started.push(t.summary!);
+    }
+    this.analysesChanged();
+    return started;
+  }
+
+  async attach(directory: string): Promise<AnalysisSummary> {
+    if (typeof directory !== 'string' || !directory)
+      throw new HostError('Expected an analysis directory');
+    const resolved = resolve(directory);
+    const files = await readAnalysisFiles(resolved);
+    if (!files.manifest) throw new HostError('Not an analysis directory: ' + resolved, 404);
+    const id = analysisId(resolved);
+    let t = this.tracked.get(id);
+    if (!t) {
+      const source = files.manifest.sourcePath;
+      const entry = source ? this.library?.list().find((e) => e.path === source) : undefined;
+      const saved = await readFile(join(this.registry, id + '.json'), 'utf8').then(
+        (text) => JSON.parse(text) as AnalysisRecord,
+        () => undefined,
+      );
+      const record: AnalysisRecord = {
+        id,
+        directory: resolved,
+        mode: files.manifest.mode ?? 'complete',
+        ...(files.manifest.format ? { format: files.manifest.format } : {}),
+        ...(source ? { source } : {}),
+        createdAt: saved?.createdAt ?? new Date().toISOString(),
+        origin: saved?.origin ?? 'command',
+        ...(entry?.title ? { title: entry.title } : saved?.title ? { title: saved.title } : {}),
+        ...(entry ? { session: entry.id } : saved?.session ? { session: saved.session } : {}),
+      };
+      await this.saveRecord(record).catch(() => {});
+      if (entry) await this.library?.linkAnalysis(entry.id, id);
+      t = await this.track(record);
+      if (this.options.mode === 'viewer') this.focus ??= id;
+      this.analysesChanged();
+    } else await this.changed(t);
+    return t.summary!;
+  }
+
+  /** Arguments of `tracemetis analyze` for a new run, a resume, or finishing a live one. */
+  private arguments(t: Tracked, step: 'start' | 'watch' | 'resume' | 'finish'): string[] {
+    const { record, files } = t;
+    const format = files?.manifest?.format ?? record.format;
+    const source = files?.manifest?.sourcePath ?? record.source;
+    if (!format || !source) throw new HostError('The analysis does not record its source log', 409);
+    const args = [format, source, '--out', record.directory];
+    if (step === 'start') return args;
+    if (step === 'watch') return [...args, '--watch'];
+    const manifest = files?.manifest;
+    // Resume with the models and inputs the analysis started with, not today's settings.
+    const extra: string[] = [];
+    for (const [stage, choice] of Object.entries(manifest?.agents ?? {})) {
+      if (choice === null && stage === 'organize') extra.push('--no_reorg');
+      if (!choice) continue;
+      extra.push(`--${stage}_agent`, choice.client);
+      // A model configuration brings its provider; the resume check catches edits to it.
+      const model = choice.config ?? choice.model;
+      if (model !== undefined) extra.push(`--${stage}_model`, model);
+    }
+    const names = Object.keys(manifest?.inputHashes ?? {});
+    if (names.some((n) => n.startsWith('inputs/standards/')))
+      extra.push('--standards_dir', join(record.directory, 'inputs/standards'));
+    for (const name of names)
+      if (name.startsWith('inputs/materials/'))
+        extra.push('--material', join(record.directory, name));
+    const resume = files?.manifest ? ['--resume'] : [];
+    if (step === 'finish') return [...args, ...resume, ...extra, '--finish'];
+    return [...args, ...resume, ...extra, ...(t.summary?.mode === 'live' ? ['--watch'] : [])];
+  }
+
+  private enqueue(t: Tracked, args: readonly string[]) {
+    const job: Job = {
+      id: t.record.id,
+      args,
+      live: args.includes('--watch'),
+      controller: new AbortController(),
+      state: 'queued',
+    };
+    this.jobs.set(job.id, job);
+    this.queue.push(job);
+    this.pump();
+  }
+
+  private pump() {
+    if (this.closed) return;
+    const limit = this.options.concurrency ?? 2;
+    const busy = () =>
+      [...this.jobs.values()].filter((j) => j.state === 'running' && !j.live).length;
+    for (let i = 0; i < this.queue.length;) {
+      const job = this.queue[i]!;
+      if (!job.live && busy() >= limit) {
+        i++;
+        continue;
+      }
+      this.queue.splice(i, 1);
+      this.start(job);
+    }
+  }
+
+  private start(job: Job) {
+    const t = this.get(job.id);
+    job.state = 'running';
+    this.append(t, `$ tracemetis analyze ${job.args.join(' ')}\n`);
+    const output: CliOutput = {
+      stdout: (s) => this.append(t, s),
+      stderr: (s) => this.append(t, s),
+    };
+    const run =
+      this.options.runAnalysis ??
+      ((args, out, host) => import('./analysis.js').then((m) => m.runAnalysis(args, out, host)));
+    delete t.lastError;
+    const task = (async () => {
+      let code = 1;
+      try {
+        const configuration = await readConfig(this.options.configPath);
+        code = await run(job.args, output, { signal: job.controller.signal, configuration });
+        this.append(t, `Finished with exit code ${code}\n`);
+      } catch (error) {
+        this.append(
+          t,
+          'TraceMetis: ' + (error instanceof Error ? error.message : String(error)) + '\n',
+        );
+      } finally {
+        this.jobs.delete(job.id);
+        if (code !== 0 && code !== 130) {
+          t.lastError =
+            t.log.findLast((line) => line.startsWith('TraceMetis: '))?.slice(12) ??
+            `The analysis stopped with exit code ${code}; see its log.`;
+          if (!(await readAnalysisFiles(t.record.directory)).manifest) {
+            t.record = { ...t.record, error: t.lastError };
+            await this.saveRecord(t.record).catch(() => {});
+          }
+        }
+        await this.changed(t).catch(() => {});
+        if (!this.closed) {
+          job.then?.();
+          this.pump();
+        }
+      }
+    })();
+    this.running.add(task);
+    void task.finally(() => this.running.delete(task));
+    void this.changed(t).catch(() => {});
+  }
+
+  async control(id: string, action: AnalysisControl): Promise<AnalysisSummary> {
+    const t = this.get(id);
+    const job = this.jobs.get(id);
+    if (this.options.mode === 'viewer')
+      throw new HostError('Use the terminal that runs this analysis; Ctrl+C stops it.', 501);
+    const foreign = !job && t.files?.active;
+    if (foreign && action !== 'resume')
+      throw new HostError(
+        'Another TraceMetis command runs this analysis; stop it in its terminal with Ctrl+C.',
+        409,
+      );
+    switch (action) {
+      case 'cancel':
+        if (!job) throw new HostError('The analysis is not running', 409);
+        if (job.state === 'queued') {
+          this.queue.splice(this.queue.indexOf(job), 1);
+          this.jobs.delete(id);
+        } else job.controller.abort();
+        break;
+      case 'resume':
+        if (job || foreign) throw new HostError('The analysis is already running', 409);
+        if (t.summary?.state === 'complete') throw new HostError('The analysis is complete', 409);
+        this.enqueue(
+          t,
+          this.arguments(
+            t,
+            t.files?.manifest ? 'resume' : t.record.mode === 'live' ? 'watch' : 'start',
+          ),
+        );
+        break;
+      case 'finish':
+        if ((t.files?.manifest?.mode ?? t.record.mode) !== 'live')
+          throw new HostError('Only live analyses are finished by hand', 409);
+        if (t.summary?.state === 'complete') throw new HostError('The analysis is complete', 409);
+        if (job?.state === 'running') {
+          // Stop watching first; the watcher saves its progress before the final pass.
+          job.then = () => this.enqueue(t, this.arguments(t, 'finish'));
+          job.controller.abort();
+        } else {
+          if (job) {
+            this.queue.splice(this.queue.indexOf(job), 1);
+            this.jobs.delete(id);
+          }
+          this.enqueue(t, this.arguments(t, t.files?.manifest ? 'finish' : 'start'));
+        }
+        break;
+      default:
+        throw new HostError('Unknown action ' + String(action));
+    }
+    await this.changed(t);
+    return t.summary!;
+  }
+
+  private async presentation(t: Tracked, snapshot: GoalSnapshot) {
+    const path = analysisPaths(t.record.directory).presentation;
+    const info = await stat(path).catch(() => undefined);
+    const key = info ? `${info.mtimeMs}:${info.size}:${snapshot.revision}` : '';
+    if (t.presentation?.key === key) return t.presentation.value;
+    let value: Presentation | undefined;
+    if (info)
+      try {
+        value = parsePresentation(JSON.parse(await readFile(path, 'utf8')) as unknown, snapshot);
+      } catch {
+        value = undefined;
+      }
+    t.presentation = { key, value };
+    return value;
+  }
+
+  async analysis(id: string): Promise<AnalysisSnapshot> {
+    const t = this.get(id);
+    // Frames are read now, so the summary must not lag behind them until the next poll.
+    await this.refresh(t);
+    const progress = await t.reader.read(false);
+    const last = progress.frames.at(-1);
+    const presentation = last ? await this.presentation(t, last.snapshot) : undefined;
+    return {
+      summary: t.summary!,
+      actions: progress.actions,
+      frames: progress.frames,
+      ...(presentation ? { presentation } : {}),
+    };
+  }
+
+  async actionDetail(id: string, index: number): Promise<ActionDetail> {
+    const { events, actions } = await this.get(id).reader.latestInput();
+    const action = actions[index - 1];
+    if (!Number.isSafeInteger(index) || !action)
+      throw new HostError('Unknown action ' + index, 404);
+    const wanted = new Set(action.eventIds);
+    return { index, action, events: events.filter((e) => wanted.has(e.id)) };
+  }
+
+  async exportPage(id: string): Promise<{ filename: string; html: string }> {
+    const t = this.get(id);
+    try {
+      const html = await renderAnalysisPage(t.record.directory, t.summary ?? {}, t.reader);
+      return { filename: slug(t.summary?.title ?? t.record.id) + '.html', html };
+    } catch (error) {
+      throw new HostError(error instanceof Error ? error.message : String(error), 409);
+    }
+  }
+
+  async log(id: string): Promise<readonly string[]> {
+    const t = this.get(id);
+    if (t.log.length) return t.log;
+    const text = await readFile(join(this.registry, id + '.log'), 'utf8').catch(() => '');
+    return text.split('\n').slice(-LOG_LINES);
+  }
+}

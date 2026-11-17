@@ -1,0 +1,436 @@
+import assert from 'node:assert/strict';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { test, type TestContext } from 'node:test';
+import type { DiscoveredTrace } from '@tracemetis/core';
+import { claudeCodeSource, codexSource } from '@tracemetis/trajectory';
+import { SessionLibrary } from '../packages/cli/dist/library.js';
+import { configView, discoverModels, saveConfigView } from '../packages/cli/dist/config-editor.js';
+import { readConfig, serializeConfig } from '../packages/cli/dist/config.js';
+
+const jsonl = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
+
+async function temporary(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), 'tracemetis-workbench-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  return root;
+}
+
+const claudeRows = (session: string, cwd: string, request: string) => [
+  {
+    type: 'user',
+    sessionId: session,
+    uuid: session + '-0',
+    cwd,
+    timestamp: '2026-01-01T10:00:00.000Z',
+    message: { role: 'user', content: '<command-name>/clear</command-name>' },
+  },
+  {
+    type: 'user',
+    sessionId: session,
+    uuid: session + '-1',
+    isMeta: true,
+    message: { role: 'user', content: 'Caveat: local command output' },
+  },
+  {
+    type: 'user',
+    sessionId: session,
+    uuid: session + '-2',
+    message: { role: 'user', content: [{ type: 'text', text: request }] },
+  },
+  {
+    type: 'assistant',
+    sessionId: session,
+    uuid: session + '-3',
+    message: { content: [{ type: 'text', text: 'On it.' }] },
+  },
+];
+
+const codexRows = (id: string, request: string) => [
+  {
+    type: 'session_meta',
+    timestamp: '2026-01-02T09:00:00.000Z',
+    payload: {
+      id,
+      cwd: '/work/codex',
+      timestamp: '2026-01-02T09:00:00.000Z',
+      source: { subagent: { other: 'review' } },
+      parent_thread_id: 'parent-thread',
+    },
+  },
+  {
+    type: 'response_item',
+    payload: {
+      type: 'message',
+      role: 'user',
+      id: id + '-u0',
+      content: [{ type: 'input_text', text: '<environment_context>cwd</environment_context>' }],
+    },
+  },
+  {
+    type: 'response_item',
+    payload: {
+      type: 'message',
+      role: 'user',
+      id: id + '-u1',
+      content: [{ type: 'input_text', text: request }],
+    },
+  },
+  {
+    type: 'response_item',
+    payload: {
+      type: 'message',
+      role: 'assistant',
+      id: id + '-a1',
+      content: [{ type: 'output_text', text: 'Done.' }],
+    },
+  },
+];
+
+/** Agent homes with one Claude Code and one Codex session, plus files discovery must skip. */
+async function homes(root: string, workDirectory: string) {
+  const claude = join(root, 'claude-projects'),
+    codex = join(root, 'codex-sessions');
+  await mkdir(join(claude, '-work-app'), { recursive: true });
+  await writeFile(
+    join(claude, '-work-app', 'c1.jsonl'),
+    jsonl(claudeRows('c1', '/work/app', 'Fix the  login\nbug')),
+  );
+  // A child-agent log belongs to its parent session's file.
+  await writeFile(
+    join(claude, '-work-app', 'agent-1.jsonl'),
+    jsonl(claudeRows('c1', '/x', 'child')),
+  );
+  // A labeler that TraceMetis itself ran.
+  await mkdir(join(claude, '-tracemetis-agents'), { recursive: true });
+  await writeFile(
+    join(claude, '-tracemetis-agents', 'l1.jsonl'),
+    jsonl(
+      claudeRows('l1', join(workDirectory, 'agents', 'claude', 'workspaces', 'labeler-1'), 'Label'),
+    ),
+  );
+  await mkdir(join(codex, '2026', '01', '02'), { recursive: true });
+  await writeFile(
+    join(codex, '2026', '01', '02', 'rollout-x.jsonl'),
+    jsonl(codexRows('x1', 'Add tests for the parser')),
+  );
+  return { claude, codex };
+}
+
+async function list(iterable: AsyncIterable<DiscoveredTrace>) {
+  const items: DiscoveredTrace[] = [];
+  for await (const item of iterable) items.push(item);
+  return items;
+}
+
+test('discovery lists each session once with its project, first request and parent', async (t) => {
+  const root = await temporary(t);
+  const { claude, codex } = await homes(root, join(root, 'work'));
+  const signal = new AbortController().signal;
+  const claudeTraces = await list(
+    claudeCodeSource.discover!({ roots: [pathToFileURL(claude).href] }, { signal }),
+  );
+  // Discovery lists everything; the library decides which sessions are TraceMetis's own.
+  assert.deepEqual(
+    claudeTraces.map((trace) => [trace.title, trace.directory]),
+    [
+      ['Label', join(root, 'work', 'agents', 'claude', 'workspaces', 'labeler-1')],
+      ['Fix the login bug', '/work/app'],
+    ],
+  );
+  assert.equal(claudeTraces[1]!.startedAt, '2026-01-01T10:00:00.000Z');
+  assert.ok(claudeTraces[1]!.sizeBytes! > 0);
+  const codexTraces = await list(
+    codexSource.discover!({ roots: [pathToFileURL(codex).href] }, { signal }),
+  );
+  assert.equal(codexTraces.length, 1);
+  assert.equal(codexTraces[0]!.title, 'Add tests for the parser');
+  assert.equal(codexTraces[0]!.directory, '/work/codex');
+  assert.equal(codexTraces[0]!.parentSession, 'parent-thread');
+  // Each source recognizes only its own format.
+  assert.deepEqual(
+    await list(claudeCodeSource.discover!({ roots: [pathToFileURL(codex).href] }, { signal })),
+    [],
+  );
+});
+
+test('the session library scans only with consent, skips its own agents and converts appends', async (t) => {
+  const root = await temporary(t);
+  const workDirectory = join(root, 'work');
+  const { claude, codex } = await homes(root, workDirectory);
+  const changes: string[] = [];
+  const open = () =>
+    SessionLibrary.open({
+      workDirectory,
+      roots: { 'claude-code': [claude], codex: [codex] },
+      onChange: (change) => changes.push(change),
+    });
+  const library = await open();
+  t.after(() => library.close());
+  assert.equal(library.consent.decided, false);
+  assert.deepEqual(
+    library.scanRoots,
+    { 'claude-code': [claude], codex: [codex] },
+    'the consent request names exactly what a scan reads',
+  );
+  assert.throws(() => library.scan(), /consent/);
+  await library.setConsent(true);
+  const progress = await library.scanAndWait();
+  assert.equal(progress.state, 'done', progress.error);
+  assert.equal(progress.found, 2, 'the labeler session is not listed');
+  assert.equal(progress.converted, 2);
+  const entries = library.list();
+  const app = entries.find((e) => e.format === 'claude-code')!;
+  const rollout = entries.find((e) => e.format === 'codex')!;
+  assert.equal(app.title, 'Fix the login bug');
+  assert.equal(app.conversion?.sessions, 1);
+  assert.ok(app.conversion!.actions >= 2);
+  assert.equal(app.conversion!.userMessages, 1, 'command and meta rows are not user requests');
+  assert.equal(rollout.parentSession, 'parent-thread');
+  assert.ok(changes.includes('scan') && changes.includes('sessions'));
+
+  // The index survives a restart; an unchanged log is not converted again.
+  await library.close();
+  const reopened = await open();
+  t.after(() => reopened.close());
+  assert.deepEqual(reopened.list(), entries);
+  assert.equal(reopened.consent.granted, true);
+  const unchanged = await reopened.scanAndWait();
+  assert.equal(unchanged.pending, 0);
+
+  await appendFile(
+    app.path,
+    jsonl([
+      {
+        type: 'assistant',
+        sessionId: 'c1',
+        uuid: 'c1-4',
+        message: { content: [{ type: 'text', text: 'Fixed.' }] },
+      },
+    ]),
+  );
+  const grown = await reopened.scanAndWait();
+  assert.equal(grown.pending, 1);
+  const updated = reopened.get(app.id)!;
+  assert.ok(updated.conversion!.revision > app.conversion!.revision);
+  assert.ok(updated.conversion!.events > app.conversion!.events);
+});
+
+test('importing one log detects its format and rejects files that are not agent logs', async (t) => {
+  const root = await temporary(t);
+  const library = await SessionLibrary.open({
+    workDirectory: join(root, 'work'),
+    onChange() {},
+  });
+  t.after(() => library.close());
+  const file = join(root, 'elsewhere.jsonl');
+  await writeFile(file, jsonl(codexRows('solo', 'Refactor the cache')));
+  const entry = await library.import(file);
+  assert.equal(entry.format, 'codex');
+  assert.equal(entry.origin, 'import');
+  assert.equal(entry.title, 'Refactor the cache');
+  assert.ok(entry.conversion && !entry.error);
+  assert.deepEqual(
+    library.list().map((e) => e.id),
+    [entry.id],
+    'importing scans nothing else',
+  );
+  await assert.rejects(library.import(file, 'claude-code'), /not a claude-code session log/);
+  const notes = join(root, 'notes.jsonl');
+  await writeFile(notes, '{"hello":"world"}\n');
+  await assert.rejects(library.import(notes), /not a Claude Code or Codex session log/);
+  await assert.rejects(library.import(join(root, 'missing.jsonl')), /No such file/);
+});
+
+test('the configuration editor never returns stored keys and keeps them across edits', async (t) => {
+  const root = await temporary(t);
+  const path = join(root, 'config.json');
+  const empty = await configView(path);
+  assert.equal(empty.exists, false);
+  assert.ok(empty.options.agents.some((o) => o.id === 'claude'));
+  assert.deepEqual(
+    empty.options.stages.map((o) => o.id),
+    ['label', 'organize', 'name', 'present'],
+  );
+  const secret = 'sk-fixture-secret-0123456789';
+  let view = await saveConfigView(path, {
+    agent: { client: 'claude', model: 'sonnet' },
+    stages: { name: { model: 'fast' } },
+    providers: [
+      {
+        name: 'team',
+        protocol: 'anthropic-compatible',
+        baseURL: 'https://llm.example/v1',
+        apiKey: { kind: 'value', value: secret },
+      },
+      { name: 'other', apiKey: { kind: 'env', name: 'TRACEMETIS_TEST_UNSET_KEY' } },
+    ],
+    models: [
+      { name: 'sonnet', provider: 'team', model: 'claude-x', effort: 'high' },
+      { name: 'fast', model: 'haiku' },
+    ],
+  });
+  assert.ok(!JSON.stringify(view).includes(secret));
+  assert.deepEqual(view.providers[0]!.apiKey, { kind: 'stored', hint: '…6789' });
+  assert.deepEqual(view.providers[1]!.apiKey, {
+    kind: 'env',
+    name: 'TRACEMETIS_TEST_UNSET_KEY',
+    present: false,
+  });
+  assert.deepEqual(view.stages, { name: { model: 'fast' } });
+  assert.ok(view.issues.some((i) => i.field === 'providers.other.apiKey'));
+  const file = JSON.parse(await readFile(path, 'utf8'));
+  assert.equal(file.providers.team.apiKey, secret);
+  assert.deepEqual(file.models.sonnet, { provider: 'team', model: 'claude-x', effort: 'high' });
+
+  // Renaming keeps the stored key; Codex on an Anthropic provider is flagged.
+  view = await saveConfigView(path, {
+    agent: { client: 'codex', model: 'sonnet' },
+    stages: {},
+    providers: [
+      {
+        name: 'renamed',
+        previousName: 'team',
+        protocol: 'anthropic-compatible',
+        baseURL: 'https://llm.example/v1',
+        apiKey: { kind: 'keep' },
+      },
+    ],
+    models: [{ name: 'sonnet', provider: 'renamed', model: 'claude-x' }],
+  });
+  const saved = JSON.parse(await readFile(path, 'utf8'));
+  assert.equal(saved.providers.renamed.apiKey, secret);
+  assert.equal(saved.providers.team, undefined);
+  assert.equal(saved.stages, undefined, 'cleared sections are removed');
+  assert.ok(
+    view.issues.some((i) => /compatible/.test(i.message)),
+    JSON.stringify(view.issues),
+  );
+
+  const before = await readFile(path, 'utf8');
+  await assert.rejects(
+    saveConfigView(path, {
+      agent: {},
+      stages: {},
+      providers: [{ name: 'bad', baseURL: 'ftp://x', apiKey: { kind: 'none' } }],
+      models: [],
+    }),
+    /baseURL/,
+  );
+  await assert.rejects(
+    saveConfigView(path, { agent: { model: 'ghost' }, stages: {}, providers: [], models: [] }),
+    /not one of the models/,
+  );
+  await assert.rejects(
+    saveConfigView(path, {
+      agent: {},
+      stages: {},
+      providers: [],
+      models: [{ name: 'm', provider: 'ghost', model: 'x' }],
+    }),
+    /not one of the providers/,
+  );
+  assert.equal(await readFile(path, 'utf8'), before, 'a rejected edit leaves the file unchanged');
+});
+
+test('old single-service files are migrated into providers, models and the default agent', async (t) => {
+  const root = await temporary(t);
+  const path = join(root, 'config.json');
+  await writeFile(
+    path,
+    JSON.stringify({
+      labeler: 'codex',
+      label_service: 'team',
+      label_model: 'gpt-x',
+      review_model: 'retired',
+      services: {
+        team: {
+          type: 'litellm',
+          baseURL: 'https://gw.example',
+          model: 'default-x',
+          apiKey: { env: 'K' },
+        },
+      },
+    }),
+  );
+  const config = await readConfig(path);
+  assert.deepEqual(config.providers.team, {
+    protocol: 'litellm',
+    baseURL: 'https://gw.example',
+    apiKey: { env: 'K' },
+  });
+  assert.deepEqual(config.models.team, { provider: 'team', model: 'default-x' });
+  assert.deepEqual(config.models.label, { provider: 'team', model: 'gpt-x' });
+  assert.deepEqual(config.agent, { client: 'codex', model: 'label' });
+  assert.deepEqual(serializeConfig(config).services, undefined);
+});
+
+test('model discovery asks the provider with its protocol and never echoes the key', async (t) => {
+  const root = await temporary(t);
+  const path = join(root, 'config.json');
+  const secret = 'sk-discovery-secret-0123456789';
+  const seen: { url: string; headers: Record<string, string | string[] | undefined> }[] = [];
+  const server = createServer((req, res) => {
+    seen.push({ url: req.url!, headers: req.headers });
+    if (req.url === '/v1/models' || req.url === '/v1/models?limit=1000') {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ data: [{ id: 'model-b' }, { id: 'model-a' }, { id: 'model-a' }] }));
+    } else {
+      res.statusCode = req.url?.startsWith('/locked') ? 401 : 404;
+      res.end();
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  const openai = await discoverModels(path, {
+    provider: {
+      name: 'p',
+      protocol: 'openai-compatible',
+      baseURL: base,
+      apiKey: { kind: 'value', value: secret },
+    },
+  });
+  assert.deepEqual(openai.models, ['model-a', 'model-b']);
+  assert.equal(seen.at(-1)!.headers.authorization, `Bearer ${secret}`);
+
+  await saveConfigView(path, {
+    agent: {},
+    stages: {},
+    providers: [
+      {
+        name: 'claude-gw',
+        protocol: 'anthropic-compatible',
+        baseURL: base,
+        apiKey: { kind: 'value', value: secret },
+      },
+    ],
+    models: [],
+  });
+  const anthropic = await discoverModels(path, {
+    provider: {
+      name: 'claude-gw',
+      protocol: 'anthropic-compatible',
+      baseURL: base,
+      apiKey: { kind: 'keep' },
+    },
+  });
+  assert.deepEqual(anthropic.models, ['model-a', 'model-b']);
+  assert.equal(seen.at(-1)!.url, '/v1/models?limit=1000');
+  assert.equal(seen.at(-1)!.headers['x-api-key'], secret);
+  assert.equal(seen.at(-1)!.headers.authorization, undefined);
+
+  const failure = await discoverModels(path, {
+    provider: { name: 'p', baseURL: base + '/locked/v1', apiKey: { kind: 'value', value: secret } },
+  }).then(
+    () => undefined,
+    (e: Error) => e.message,
+  );
+  assert.match(failure!, /rejected the API key \(HTTP 401\).*Type the model name/);
+  assert.ok(!failure!.includes(secret));
+});

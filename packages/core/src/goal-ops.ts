@@ -42,6 +42,16 @@ class Item {
 }
 class OpError extends Error {}
 
+// The line boundaries of Python's str.splitlines(), which include the separators \x1c-\x1e.
+// eslint-disable-next-line no-control-regex
+const LINE_BREAK = /\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/u;
+/** str.splitlines(): every line boundary, no trailing empty line. */
+export function splitLines(s: string): string[] {
+  const out = s.split(LINE_BREAK);
+  if (out.at(-1) === '') out.pop();
+  return out;
+}
+
 const isRow = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v);
 const text = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : String(v));
 export const oneLine = (s: unknown) => text(s).split(/\s+/u).filter(Boolean).join(' ');
@@ -338,6 +348,8 @@ export class GoalTree {
       uncertain: (o) => this.opUncertain(o),
       resolve: (o) => this.opResolve(o),
       change: (o) => this.opChange(o),
+      reopen: (o, v) => this.opReopen(o, v),
+      brief: (o) => this.opBrief(o),
     };
     const fn =
       typeof o.op === 'string' && Object.hasOwn(handlers, o.op) ? handlers[o.op] : undefined;
@@ -667,6 +679,34 @@ export class GoalTree {
     this.changes.push(c);
   }
 
+  /** Unfold a folded subtree for the next batches: records the batch end it was reopened at. */
+  private opReopen(o: Row, valid: ReadonlySet<number>) {
+    this.node(o.id);
+    const reopened = isRow(this.extra.reopened) ? { ...this.extra.reopened } : {};
+    reopened[o.id as string] = Math.max(0, ...valid);
+    this.extra.reopened = reopened;
+  }
+
+  /** Overwrite the run-wide memo that later batches see in the working brief. */
+  private opBrief(o: Row) {
+    const t = o.text;
+    if (t == null) {
+      delete this.extra.brief;
+      return;
+    }
+    if (typeof t !== 'string') throw new OpError('brief 的 text 要写成一段文字');
+    const clean = Array.from(
+      splitLines(t.trim())
+        .filter((l) => l.trim())
+        .map((l) => l.trimEnd())
+        .join('\n'),
+    )
+      .slice(0, 700)
+      .join('');
+    if (clean) this.extra.brief = clean;
+    else delete this.extra.brief;
+  }
+
   private static out(n: Row): Row {
     const d: Row = {};
     for (const k of KEY_ORDER) if (k in n) d[k] = n[k];
@@ -791,8 +831,195 @@ export function renderTree(tree: GoalTree, writes: ReadonlyMap<number, readonly 
   return out.join('\n');
 }
 
+const head = (s: string, n: number) => Array.from(s).slice(0, n).join('');
+
+/** Long evidence lists show the first and last entries with their original numbers for drop/move. */
+function evidenceCapped(evs: unknown[], capHead = 1, capTail = 4): string[] {
+  const n = evs.length;
+  if (n <= capHead + capTail + 1) return evs.map((e, j) => `  ${j + 1}. ${evOne(e)}`);
+  const rows: string[] = [];
+  for (let j = 1; j <= capHead; j++) rows.push(`  ${j}. ${evOne(evs[j - 1])}`);
+  rows.push(`  …（中间略去 ${n - capHead - capTail} 条依据）`);
+  for (let j = n - capTail + 1; j <= n; j++) rows.push(`  ${j}. ${evOne(evs[j - 1])}`);
+  return rows;
+}
+
+export interface CompactTree {
+  readonly text: string;
+  /** Goals shown on a line of their own, folded or not. */
+  readonly visible: ReadonlySet<string>;
+  /** Old roots archived to one line. */
+  readonly coldRoots: ReadonlySet<string>;
+}
+
+/**
+ * The tree folded into three zones so the view stays the same size as the run grows. Hot: goals
+ * advanced in the last `hotWindow` actions (or reopened) and their ancestors, fully expanded.
+ * Warm: quiet subtrees under a hot goal, one line each. Cold: roots superseded by a later main
+ * root and quiet for more than 60 actions, archived to one line.
+ */
+export function renderCompactTree(
+  tree: GoalTree,
+  writes: ReadonlyMap<number, readonly string[]>,
+  curStart: number,
+  hotWindow = 48,
+): CompactTree {
+  if (!tree.goals.size && !tree.cons.size)
+    return { text: '（还没有目标）', visible: new Set(), coldRoots: new Set() };
+  const direct = tree.direct();
+  const order = tree.sortedIds();
+  const kids = new Map<string | null, string[]>();
+  for (const gid of order) {
+    const p = tree.goals.get(gid)!.parent;
+    const key = typeof p === 'string' && tree.goals.has(p) && p !== gid ? p : null;
+    kids.set(key, [...(kids.get(key) ?? []), gid]);
+  }
+  const subActs = new Map<string, number[]>(),
+    descCount = new Map<string, number>();
+  const calcSub = (gid: string): [number[], number] => {
+    const acts = (direct.get(gid) ?? []).filter((a) => a < curStart);
+    let cnt = 0;
+    for (const c of kids.get(gid) ?? []) {
+      const [ca, cc] = calcSub(c);
+      acts.push(...ca);
+      cnt += 1 + cc;
+    }
+    acts.sort((a, b) => a - b);
+    subActs.set(gid, acts);
+    descCount.set(gid, cnt);
+    return [acts, cnt];
+  };
+  const roots = kids.get(null) ?? [];
+  for (const r of roots) calcSub(r);
+  const reopened = new Map(
+    Object.entries(isRow(tree.extra.reopened) ? tree.extra.reopened : {}).filter(
+      (e): e is [string, number] => typeof e[1] === 'number',
+    ),
+  );
+  const recentlyReopened = (gid: string) =>
+    reopened.has(gid) && curStart - reopened.get(gid)! <= hotWindow;
+  const directHot = (gid: string) => {
+    if (curStart <= 1 || recentlyReopened(gid)) return true;
+    const own = (direct.get(gid) ?? []).filter((a) => a < curStart);
+    if (own.length && own.at(-1)! >= curStart - hotWindow) return true;
+    return !subActs.get(gid)?.length;
+  };
+  const mainRoots = roots.filter((r) => !tree.goals.get(r)!.side);
+  const latestMain = mainRoots.at(-1);
+  const coldRoots = new Set<string>();
+  for (const r of roots) {
+    const sa = subActs.get(r) ?? [];
+    if (recentlyReopened(r)) continue;
+    if (r !== latestMain && sa.length && curStart - sa.at(-1)! > 60) coldRoots.add(r);
+  }
+  const hot = new Set<string>();
+  for (const gid of order)
+    if (directHot(gid)) for (const x of [gid, ...tree.ancestors(gid)]) hot.add(x);
+  for (const [rid, at] of reopened)
+    if (tree.goals.has(rid) && curStart - at <= hotWindow)
+      for (const x of [rid, ...(kids.get(rid) ?? []), ...tree.ancestors(rid)]) hot.add(x);
+  if (latestMain) hot.add(latestMain);
+
+  const out: string[] = [],
+    visible = new Set<string>();
+  const files = (nid: string) => [
+    ...new Set((direct.get(nid) ?? []).flatMap((i) => writes.get(i) ?? [])),
+  ];
+  const hotBody = (n: Row, pad: string) => {
+    const nid = n.id as string,
+      rows: string[] = [];
+    if (n.summary) rows.push(`说明：${oneLine(n.summary)}`);
+    const prog = tree.state.get(nid)?.progress;
+    if (prog && oneLine(prog) !== oneLine(n.summary)) rows.push(`进展：${oneLine(prog)}`);
+    for (const [f, title] of [
+      ['requires', '要求'],
+      ['incidents', '意外'],
+      ['skipped', '跳过的阶段'],
+    ] as const) {
+      const items = (n[f] as Item[] | undefined) ?? [];
+      if (!items.length) continue;
+      rows.push(`${title}：`);
+      const compact = f === 'requires' && items.length >= 4;
+      items.forEach((it, j) => {
+        const x = it.v;
+        if (!isRow(x)) return void rows.push(`  ${j + 1}. ${oneLine(x)}`);
+        const ev = Array.isArray(x.evidence) ? x.evidence : [];
+        const tail =
+          compact && j + 1 < items.length - 1
+            ? ''
+            : ev.length
+              ? `〔${evText(ev)}〕`
+              : x.action != null
+                ? `（动作 ${text(x.action)}）`
+                : '';
+        rows.push(`  ${j + 1}. ${oneLine(x.text)}${tail}`);
+      });
+    }
+    const evs = ((n.evidence as Item[] | undefined) ?? []).map((it) => it.v);
+    if (evs.length) rows.push('依据：', ...evidenceCapped(evs, 1, 2));
+    const acts = [...(direct.get(nid) ?? [])].sort((a, b) => a - b);
+    if (acts.length) {
+      const w = files(nid);
+      rows.push(
+        `直接动作 ${acts.length} 个：${ranges(acts)}` +
+          (w.length ? `；写出：${w.slice(0, 4).join(', ')}` : ''),
+      );
+    }
+    out.push(...rows.map((r) => `${pad}  ${r}`));
+  };
+  const walk = (gid: string, d: number) => {
+    const g = tree.goals.get(gid)!;
+    visible.add(gid);
+    const pad = '  '.repeat(d);
+    const tags = [
+      ['失败', g.status === 'failed'],
+      ['主线之外', !!g.side],
+      ['未实现', !!g.unrealized],
+    ]
+      .filter(([, on]) => on)
+      .map(([t]) => t);
+    const tag = tags.length ? `（${tags.join('，')}）` : '';
+    const sa = subActs.get(gid) ?? [];
+    const span = sa.length ? `动作 ${sa[0]}–${sa.at(-1)}` : '暂无动作';
+    const brief = head(oneLine(g.summary || tree.state.get(gid)?.progress || ''), 115);
+    const dc = descCount.get(gid) ?? 0;
+    const line = `${pad}- **${gid}** ${oneLine(g.name)}${tag}`;
+    if (coldRoots.has(gid)) {
+      const note = dc ? `[已归档根目标，含 ${dc} 个子目标，${span}]` : `[已归档根目标，${span}]`;
+      out.push(`${line} ${note}` + (brief ? `｜结果：${brief}` : ''));
+      return;
+    }
+    if (!hot.has(gid)) {
+      const note = dc ? `[已折叠 ${dc} 个子目标，${span}]` : `[已静默，${span}]`;
+      out.push(`${line} ${note}` + (brief ? `｜说明：${brief}` : ''));
+      return;
+    }
+    out.push(line);
+    hotBody(g, pad);
+    for (const c of kids.get(gid) ?? []) walk(c, d + 1);
+  };
+  for (const r of roots) walk(r, 0);
+  for (const [cid, c] of tree.cons) {
+    if (coldRoots.has(c.parent as string)) continue;
+    out.push(`- 约束 **${cid}** ${oneLine(c.name)}${c.parent ? `（属于 ${text(c.parent)}）` : ''}`);
+    hotBody(c, '');
+  }
+  return { text: out.join('\n'), visible, coldRoots };
+}
+
+export interface RestOptions {
+  /** Show only precedence between goals both visible in the folded tree. */
+  readonly visible?: ReadonlySet<string>;
+  readonly uncertain?: boolean;
+}
+
 /** Assignment reasons before `upto` (exclusive); before `since` only pending ones. Order, uncertainty. */
-export function renderRest(tree: GoalTree, upto: number, since = 0): string[] {
+export function renderRest(
+  tree: GoalTree,
+  upto: number,
+  since = 0,
+  options: RestOptions = {},
+): string[] {
   const out: string[] = [];
   const labs = [...tree.labels.keys()]
     .sort((a, b) => a - b)
@@ -802,7 +1029,7 @@ export function renderRest(tree: GoalTree, upto: number, since = 0): string[] {
     out.push('## 已标的动作', '', '每行：动作编号 → 目标：理由。“待定”的还在等证据。', '');
     if (since > 1)
       out.push(
-        `动作 ${since - 1} 及以前的理由略去（待定的除外），归属见目标树里各目标的“直接动作”。`,
+        `动作 ${since - 1} 及以前的理由略去（待定的除外），归属见目标树里各目标的动作范围。`,
         '',
       );
     for (const l of labs) {
@@ -811,13 +1038,16 @@ export function renderRest(tree: GoalTree, upto: number, since = 0): string[] {
     }
     out.push('');
   }
-  if (tree.order.length) {
+  const { visible } = options;
+  const order = tree.order.filter(
+    (o) => !visible || (visible.has(o.before as string) && visible.has(o.after as string)),
+  );
+  if (order.length) {
     out.push('## 先后关系', '');
-    for (const o of tree.order)
-      out.push(`- ${text(o.before)} → ${text(o.after)}：${oneLine(o.why)}`);
+    for (const o of order) out.push(`- ${text(o.before)} → ${text(o.after)}：${oneLine(o.why)}`);
     out.push('');
   }
-  if (tree.uncertain.length) {
+  if ((options.uncertain ?? true) && tree.uncertain.length) {
     out.push('## 拿不准的地方', '', '编号供 resolve 用。', '');
     tree.uncertain.forEach((u, j) => {
       const x = isRow(u.v) ? u.v : {};

@@ -1,0 +1,359 @@
+import assert from 'node:assert/strict';
+import { request } from 'node:http';
+import { test, type TestContext } from 'node:test';
+import type { Action, Goal, GoalSnapshot, TimelineFrame } from '@tracemetis/core';
+import {
+  HostError,
+  decodeFrames,
+  encodeFrames,
+  renderStaticPage,
+  startWebServer,
+  type AnalysisEvent,
+  type AnalysisSnapshot,
+  type AnalysisSummary,
+  type HostEvent,
+  type ServiceEvent,
+  type WebHost,
+} from '@tracemetis/web';
+
+const goal = (id: string, title: string, parentId: string | null = null): Goal => ({
+  id,
+  parentId,
+  kind: 'goal',
+  track: 'main',
+  title,
+  status: 'active',
+  evidence: [],
+  versions: [],
+  requirements: [],
+  incidents: [],
+  skippedSteps: [],
+});
+
+function frame(revision: number, goals: Goal[], labels: TimelineFrame['labels'] = {}) {
+  const snapshot: GoalSnapshot = {
+    schemaVersion: '0.1',
+    runId: 'run',
+    sessionId: 's',
+    revision,
+    goals,
+    constraints: [],
+    assignments: goals.map((g, i) => ({
+      actionId: 'a' + i,
+      target: { kind: 'goal', id: g.id },
+      rationale: { text: 'work on ' + g.id, basis: 'inferred', evidence: [] },
+    })),
+    relations: [],
+    uncertainties: [],
+  };
+  return {
+    revision,
+    actions: { from: revision, to: revision },
+    committedAt: `2026-01-01T00:00:0${revision}.000Z`,
+    accepted: true,
+    snapshot,
+    labels,
+  } satisfies TimelineFrame;
+}
+
+test('frame deltas restore every frame exactly, including removals, renames and reordering', () => {
+  const frames = [
+    frame(1, [goal('g1', 'root')], { g1: { title: 'Root' } }),
+    frame(2, [goal('g1', 'root'), goal('g2', 'child', 'g1')], {
+      g1: { title: 'Root', result: 'half done' },
+      g2: { title: 'Child' },
+    }),
+    // g2 is renamed and moved before a new g3; g1 loses its label.
+    frame(3, [goal('g3', 'new', 'g1'), goal('g2', 'renamed', 'g1'), goal('g1', 'root')], {
+      g2: { title: 'Renamed' },
+    }),
+    frame(4, [goal('g1', 'root')]),
+  ];
+  const deltas = encodeFrames(frames);
+  assert.deepEqual(decodeFrames(deltas), frames);
+  assert.ok(deltas[0]!.base, 'the first frame carries the snapshot identity');
+  assert.equal(deltas[1]!.base, undefined);
+  assert.deepEqual(
+    deltas[1]!.goals?.set?.map((g) => g.id),
+    ['g2'],
+    'unchanged goals are not resent',
+  );
+  assert.deepEqual(deltas[2]!.goals?.order, ['g3', 'g2', 'g1']);
+  assert.deepEqual(deltas[2]!.labels?.del, ['g1']);
+  assert.deepEqual(deltas[3]!.goals?.del, ['g3', 'g2']);
+  // A suffix decodes against the frame before it, as the live stream sends it.
+  assert.deepEqual(
+    decodeFrames(encodeFrames(frames.slice(2), frames[1]), frames[1]),
+    frames.slice(2),
+  );
+  assert.throws(() => decodeFrames(deltas.slice(1)), /identity/);
+});
+
+test('static pages are self-contained and cannot be broken out of by recorded text', async () => {
+  const html = await renderStaticPage({
+    title: 'A <b>title</b>',
+    generatedAt: '2026-01-01T00:00:00.000Z',
+    analyses: [],
+  });
+  assert.match(html, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'/);
+  assert.ok(html.includes('<title>A &lt;b&gt;title&lt;/b&gt;</title>'));
+  const hostile = await renderStaticPage({
+    title: 't',
+    generatedAt: '2026-01-01T00:00:00.000Z',
+    analyses: [
+      {
+        summary: summary('x'),
+        actions: [],
+        frames: [],
+        events: [
+          {
+            schemaVersion: '0.1',
+            id: 'e',
+            sessionId: 's',
+            agentId: 'main',
+            kind: 'tool-result',
+            source: { uri: 'trace', locator: 'line:1' },
+            text: '</script><script>alert(1)</script>\u2028',
+          },
+        ],
+      },
+    ],
+  });
+  const data = /<script id="tracemetis-page" type="application\/json">(.*?)<\/script>/s.exec(
+    hostile,
+  );
+  assert.ok(data && !data[1]!.includes('<'), 'embedded data contains no markup');
+  assert.equal(
+    JSON.parse(data[1]!).analyses[0].events[0].text,
+    '</script><script>alert(1)</script>\u2028',
+  );
+  assert.ok(!/src=|href="http/.test(hostile), 'nothing is loaded from elsewhere');
+});
+
+function summary(id: string, extra: Partial<AnalysisSummary> = {}): AnalysisSummary {
+  return {
+    id,
+    directory: '/tmp/' + id,
+    mode: 'live',
+    state: 'watching',
+    batches: 0,
+    goals: 0,
+    analyzedActions: 0,
+    observedActions: 0,
+    managed: true,
+    ...extra,
+  };
+}
+
+function fakeHost() {
+  const listeners = new Set<(event: HostEvent) => void>();
+  const actions: Action[] = [
+    {
+      id: 'a0',
+      eventIds: ['e0'],
+      kind: 'user',
+      sessionId: 's',
+      agentId: 'main',
+      description: 'go',
+    },
+  ];
+  const state: { frames: TimelineFrame[]; consent: boolean } = { frames: [], consent: false };
+  const unsupported = async (): Promise<never> => {
+    throw new HostError('not in this test', 501);
+  };
+  const host: WebHost = {
+    async state() {
+      return {
+        version: 'test',
+        mode: 'service',
+        workDirectory: '/work',
+        consent: { decided: state.consent, granted: state.consent },
+        scan: { state: 'idle', found: 0, converted: 0, failed: 0, pending: 0 },
+        scanRoots: {},
+      };
+    },
+    async setConsent(granted) {
+      state.consent = granted;
+      return { decided: true, granted };
+    },
+    async sessions() {
+      return [];
+    },
+    scan: unsupported,
+    importSession: unsupported,
+    async analyses() {
+      return [summary('x')];
+    },
+    startAnalyses: unsupported,
+    attach: unsupported,
+    control: unsupported,
+    async analysis(id): Promise<AnalysisSnapshot> {
+      if (id !== 'x') throw new HostError('Unknown analysis', 404);
+      return {
+        summary: summary('x', { batches: state.frames.length }),
+        actions,
+        frames: state.frames,
+      };
+    },
+    actionDetail: unsupported,
+    exportPage: unsupported,
+    log: unsupported,
+    config: unsupported,
+    saveConfig: unsupported,
+    discoverModels: unsupported,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  return {
+    host,
+    commit(next: TimelineFrame) {
+      state.frames = [...state.frames, next];
+      for (const listener of listeners) listener({ type: 'analysis', id: 'x' });
+    },
+  };
+}
+
+interface Reply {
+  status: number;
+  headers: Record<string, string | string[] | undefined>;
+  body: string;
+}
+
+function call(
+  port: number,
+  path: string,
+  options: { method?: string; headers?: Record<string, string>; body?: string } = {},
+): Promise<Reply> {
+  return new Promise((resolve, reject) => {
+    const req = request(
+      { host: '127.0.0.1', port, path, method: options.method ?? 'GET', headers: options.headers },
+      (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => (body += chunk));
+        res.on('end', () => resolve({ status: res.statusCode!, headers: res.headers, body }));
+      },
+    );
+    req.on('error', reject);
+    req.end(options.body);
+  });
+}
+
+/** Reads server-sent events until `until` returns true. */
+function events<T>(port: number, path: string, token: string, until: (seen: T[]) => boolean) {
+  return new Promise<T[]>((resolve, reject) => {
+    const seen: T[] = [];
+    const req = request(
+      { host: '127.0.0.1', port, path, headers: { authorization: 'Bearer ' + token } },
+      (res) => {
+        let buffer = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => {
+          buffer += chunk;
+          for (let end = buffer.indexOf('\n\n'); end >= 0; end = buffer.indexOf('\n\n')) {
+            const block = buffer.slice(0, end);
+            buffer = buffer.slice(end + 2);
+            const data = block
+              .split('\n')
+              .filter((line) => line.startsWith('data: '))
+              .map((line) => line.slice(6))
+              .join('\n');
+            if (data) seen.push(JSON.parse(data) as T);
+          }
+          if (until(seen)) {
+            req.destroy();
+            resolve(seen);
+          }
+        });
+      },
+    );
+    req.on('error', (error) => {
+      if (!req.destroyed) reject(error);
+    });
+    req.end();
+  });
+}
+
+async function serve(t: TestContext) {
+  const fake = fakeHost();
+  const server = await startWebServer(fake.host);
+  t.after(() => server.close());
+  return { ...fake, server, port: server.port, token: server.token };
+}
+
+test('the local service admits only its own pages and holders of the printed address', async (t) => {
+  const { port, token, server } = await serve(t);
+  const host = `127.0.0.1:${port}`;
+  assert.match(server.loginUrl, new RegExp(`^http://127\\.0\\.0\\.1:${port}/\\?token=`));
+  // DNS rebinding: a foreign host name never reaches the API, even with the token.
+  assert.equal(
+    (
+      await call(port, '/api/state', {
+        headers: { host: 'evil.example', authorization: 'Bearer ' + token },
+      })
+    ).status,
+    421,
+  );
+  assert.equal((await call(port, '/api/state', { headers: { host } })).status, 401);
+  assert.equal((await call(port, '/?token=wrong', { headers: { host } })).status, 403);
+  const login = await call(port, '/?token=' + encodeURIComponent(token), { headers: { host } });
+  assert.equal(login.status, 303);
+  assert.equal(login.headers.location, '/');
+  const cookie = String(login.headers['set-cookie']).split(';')[0]!;
+  assert.match(String(login.headers['set-cookie']), /HttpOnly; SameSite=Strict/);
+  const state = await call(port, '/api/state', { headers: { host, cookie } });
+  assert.equal(state.status, 200);
+  assert.equal(JSON.parse(state.body).mode, 'service');
+  // Another site cannot make the browser change state, even with the cookie attached.
+  const forged = await call(port, '/api/consent', {
+    method: 'POST',
+    headers: { host, cookie, origin: 'https://evil.example', 'content-type': 'application/json' },
+    body: '{"granted":true}',
+  });
+  assert.equal(forged.status, 403);
+  const consent = await call(port, '/api/consent', {
+    method: 'POST',
+    headers: { host, cookie, origin: `http://${host}`, 'content-type': 'application/json' },
+    body: '{"granted":true}',
+  });
+  assert.equal(consent.status, 200);
+  assert.equal(JSON.parse(consent.body).granted, true);
+  const shell = await call(port, '/', { headers: { host } });
+  assert.equal(shell.status, 200);
+  assert.match(String(shell.headers['content-security-policy']), /script-src 'self'/);
+  assert.equal((await call(port, '/app.js', { headers: { host } })).status, 200);
+  const missing = await call(port, '/api/analyses/nope', {
+    headers: { host, authorization: 'Bearer ' + token },
+  });
+  assert.equal(missing.status, 404);
+  assert.match(JSON.parse(missing.body).error.message, /Unknown analysis/);
+});
+
+test('analysis streams start with the committed state and append each new batch', async (t) => {
+  const { port, token, commit } = await serve(t);
+  commit(frame(1, [goal('g1', 'root')]));
+  const received = events<AnalysisEvent>(port, '/api/analyses/x/stream', token, (seen) =>
+    seen.some((e) => e.type === 'frames'),
+  );
+  // The stream subscribes before its first message; commit once it is open.
+  setTimeout(() => commit(frame(2, [goal('g1', 'root'), goal('g2', 'child', 'g1')])), 200);
+  const seen = await received;
+  assert.equal(seen[0]!.type, 'init');
+  const init = seen[0] as Extract<AnalysisEvent, { type: 'init' }>;
+  const first = decodeFrames(init.data.frames);
+  assert.equal(first.length, 1);
+  const update = seen.find((e) => e.type === 'frames') as Extract<
+    AnalysisEvent,
+    { type: 'frames' }
+  >;
+  assert.equal(update.from, 1, 'earlier frames are kept');
+  const [second] = decodeFrames(update.frames, first[0]);
+  assert.deepEqual(
+    second!.snapshot.goals.map((g) => g.id),
+    ['g1', 'g2'],
+  );
+  const global = await events<ServiceEvent>(port, '/api/events', token, (s) => s.length > 0);
+  assert.equal(global[0]!.type, 'state');
+});
