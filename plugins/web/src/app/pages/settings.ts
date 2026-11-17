@@ -100,6 +100,13 @@ const BUDGET_COLUMNS: Record<BudgetField, string> = {
   maxOutputTokens: 'Output tokens',
   maxRepairRounds: 'Repair rounds',
 };
+/** The problem keys each section's fields report, so its link can show a problem. */
+const SECTION_ERRORS: Record<string, readonly string[]> = {
+  'settings-agents': ['agent.', 'stage.'],
+  'settings-budgets': ['budget.'],
+  'settings-models': ['model.'],
+  'settings-providers': ['provider.'],
+};
 const NAME = /^[a-zA-Z][\w-]{0,63}$/;
 const ENV = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -392,6 +399,54 @@ export const settingsPage: Page = (container, ctx) => {
     },
     'Restore defaults',
   );
+  const nav = h('nav', { class: 'settings-nav', 'aria-label': 'Settings sections' });
+  /** Links follow the sections the last render produced. */
+  const buildNav = () => {
+    const sections = [...body.querySelectorAll<HTMLElement>('[data-nav]')];
+    replace(
+      nav,
+      sections.map((section) =>
+        h(
+          'a',
+          {
+            class: 'settings-nav-link',
+            href: '#' + section.id,
+            'data-target': section.id,
+            onclick: (event: Event) => {
+              event.preventDefault();
+              if (section instanceof HTMLDetailsElement) section.open = true;
+              section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              mark(section.id);
+            },
+          },
+          section.dataset.nav!,
+        ),
+      ),
+    );
+    spy();
+  };
+  const mark = (id: string | undefined) => {
+    for (const link of nav.querySelectorAll<HTMLElement>('[data-target]'))
+      link.classList.toggle('on', link.dataset.target === id);
+  };
+  /** The section under the top bar is current; at the bottom of the page, the last one. */
+  const spy = () => {
+    const sections = [...body.querySelectorAll<HTMLElement>('[data-nav]')];
+    const bottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+    const current = bottom
+      ? sections.at(-1)
+      : (sections.filter((s) => s.getBoundingClientRect().top <= 120).at(-1) ?? sections[0]);
+    mark(current?.id);
+  };
+  let frame = 0;
+  const onScroll = () => {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      spy();
+    });
+  };
+  window.addEventListener('scroll', onScroll, { passive: true });
   container.append(
     h(
       'div',
@@ -400,15 +455,24 @@ export const settingsPage: Page = (container, ctx) => {
       h('span', { class: 'grow' }),
       status,
     ),
-    body,
     h(
       'div',
-      { class: 'save-bar' },
-      h('span', { class: 'muted small path-note' }),
-      h('span', { class: 'grow' }),
-      restore,
-      discard,
-      save,
+      { class: 'settings-layout' },
+      nav,
+      h(
+        'div',
+        { class: 'settings-main' },
+        body,
+        h(
+          'div',
+          { class: 'save-bar' },
+          h('span', { class: 'muted small path-note' }),
+          h('span', { class: 'grow' }),
+          restore,
+          discard,
+          save,
+        ),
+      ),
     ),
   );
 
@@ -567,6 +631,12 @@ export const settingsPage: Page = (container, ctx) => {
   function update() {
     if (!draft || !view) return;
     const errors = problems(draft);
+    const keys = [...errors.keys()];
+    for (const [id, prefixes] of Object.entries(SECTION_ERRORS))
+      nav.querySelector(`[data-target="${id}"]`)?.classList.toggle(
+        'has-error',
+        keys.some((k) => prefixes.some((p) => k.startsWith(p))),
+      );
     save.disabled = saving || !dirty() || errors.size > 0;
     discard.disabled = saving || !dirty();
     restore.disabled = saving || isDefault(draft);
@@ -1224,7 +1294,7 @@ export const settingsPage: Page = (container, ctx) => {
       issueList(topIssues),
       h(
         'section',
-        { class: 'card' },
+        { class: 'card', id: 'settings-agents', 'data-nav': 'Analysis agents' },
         h('h2', null, 'Analysis agents'),
         h(
           'p',
@@ -1280,7 +1350,7 @@ export const settingsPage: Page = (container, ctx) => {
       ),
       h(
         'section',
-        { class: 'card' },
+        { class: 'card', id: 'settings-budgets', 'data-nav': 'Budgets' },
         h('h2', null, 'Budgets'),
         h(
           'p',
@@ -1291,7 +1361,7 @@ export const settingsPage: Page = (container, ctx) => {
       ),
       h(
         'section',
-        { class: 'card' },
+        { class: 'card', id: 'settings-models', 'data-nav': 'Models' },
         h('h2', null, 'Models'),
         h(
           'p',
@@ -1315,7 +1385,7 @@ export const settingsPage: Page = (container, ctx) => {
       ),
       h(
         'section',
-        { class: 'card' },
+        { class: 'card', id: 'settings-providers', 'data-nav': 'Providers' },
         h('h2', null, 'Providers'),
         h(
           'p',
@@ -1342,7 +1412,7 @@ export const settingsPage: Page = (container, ctx) => {
       ),
       h(
         'details',
-        { class: 'card preview' },
+        { class: 'card preview', id: 'settings-preview', 'data-nav': 'File preview' },
         h('summary', null, 'File preview'),
         h(
           'p',
@@ -1352,6 +1422,7 @@ export const settingsPage: Page = (container, ctx) => {
         h('pre', { class: 'json-preview' }),
       ),
     );
+    buildNav();
     update();
   }
 
@@ -1366,5 +1437,7 @@ export const settingsPage: Page = (container, ctx) => {
   return () => {
     off();
     window.removeEventListener('beforeunload', beforeUnload);
+    window.removeEventListener('scroll', onScroll);
+    cancelAnimationFrame(frame);
   };
 };
