@@ -44,6 +44,12 @@ follows them until it is edited. Discovered models are listed under the model na
 bar saves everything. **Restore defaults** clears the default agent and model, each stage's
 choices and the engine, and keeps providers and models.
 
+Sessions are grouped by the working directory the agent ran in, the directory with the
+latest session first. A directory folds from its header, whose checkbox selects its sessions;
+**Collapse all** and **Expand all** act on every listed directory, and the folding is kept in
+the browser. A search shows its matches in folded directories too. Analyses shows one block
+per session with its analyses inside, newest first.
+
 A session analyzed before shows **View** (its latest analysis) and **Re-analyze**, which
 starts another, separate analysis after a warning; earlier ones are kept. A session with an
 analysis running or queued links to it instead and cannot be started again, by the page or the

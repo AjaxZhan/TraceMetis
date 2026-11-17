@@ -31,6 +31,10 @@ function blocked(s: SessionEntry): string | undefined {
 
 const basename = (path: string | undefined) => path?.split(/[\\/]/).filter(Boolean).at(-1) ?? '';
 
+const COLLAPSED_KEY = 'tracemetis.sessions.collapsed';
+/** Sessions are grouped by the working directory the agent ran in. */
+const groupKey = (s: SessionEntry) => s.directory ?? '';
+
 function tokens(list: readonly SessionEntry[]) {
   return list.reduce(
     (sum, s) => {
@@ -134,6 +138,31 @@ export const sessionsPage: Page = (container, ctx) => {
     return h('label', { class: 'check', title }, input, label);
   };
   const shown = h('span', { class: 'muted small' });
+  /** Working directories whose sessions are folded away, kept across visits. */
+  const collapsed = new Set<string>(
+    (() => {
+      try {
+        return JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]') as string[];
+      } catch {
+        return [];
+      }
+    })(),
+  );
+  const saveCollapsed = () => {
+    try {
+      localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
+    } catch {
+      // Private windows may refuse storage; folding still works for this visit.
+    }
+  };
+  const foldAll = (fold: boolean) => {
+    for (const s of visible()) {
+      if (fold) collapsed.add(groupKey(s));
+      else collapsed.delete(groupKey(s));
+    }
+    saveCollapsed();
+    renderList();
+  };
   const filters = h(
     'div',
     { class: 'filters' },
@@ -143,6 +172,20 @@ export const sessionsPage: Page = (container, ctx) => {
     toggle('Subagent sessions', 'subagents', 'Include sessions that another agent started'),
     h('span', { class: 'grow' }),
     shown,
+    h(
+      'button',
+      { class: 'button small quiet', onclick: () => foldAll(true), title: 'Fold every directory' },
+      'Collapse all',
+    ),
+    h(
+      'button',
+      {
+        class: 'button small quiet',
+        onclick: () => foldAll(false),
+        title: 'Show the sessions of every directory',
+      },
+      'Expand all',
+    ),
   );
 
   container.append(
@@ -414,7 +457,16 @@ export const sessionsPage: Page = (container, ctx) => {
             h('th', null, ''),
           ),
         ),
-        h('tbody', null, page.map(row)),
+        groups(page).map(([key, items]) => {
+          // A search shows its matches even in folded directories.
+          const folded = collapsed.has(key) && !filter.q;
+          return h(
+            'tbody',
+            { class: `dir-group${folded ? ' folded' : ''}` },
+            groupRow(key, items, folded),
+            !folded && items.map(row),
+          );
+        }),
       ),
       list.length > limit &&
         h(
@@ -430,6 +482,70 @@ export const sessionsPage: Page = (container, ctx) => {
         ),
     );
     renderBar();
+  }
+
+  /** Groups in list order, so the directory with the latest session comes first. */
+  function groups(list: readonly SessionEntry[]): [string, SessionEntry[]][] {
+    const map = new Map<string, SessionEntry[]>();
+    for (const s of list)
+      (map.get(groupKey(s)) ?? map.set(groupKey(s), []).get(groupKey(s))!).push(s);
+    return [...map];
+  }
+
+  function groupRow(key: string, items: readonly SessionEntry[], folded: boolean): HTMLElement {
+    const selectable = items.filter(startable);
+    const check = h('input', {
+      type: 'checkbox',
+      'aria-label': 'Select the sessions of this directory',
+      title: 'Select the sessions of this directory',
+      disabled: !selectable.length,
+      onchange: () => {
+        for (const s of selectable) {
+          if (check.checked) selected.add(s.id);
+          else selected.delete(s.id);
+        }
+        renderList();
+      },
+    });
+    check.checked = selectable.length > 0 && selectable.every((s) => selected.has(s.id));
+    check.indeterminate = !check.checked && selectable.some((s) => selected.has(s.id));
+    const live = items.filter(isActive).length;
+    const toggle = () => {
+      if (collapsed.has(key)) collapsed.delete(key);
+      else collapsed.add(key);
+      saveCollapsed();
+      renderList();
+    };
+    return h(
+      'tr',
+      { class: 'group-row' },
+      h('td', { class: 'c-check' }, check),
+      h(
+        'td',
+        { colspan: '6' },
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'group-toggle',
+            'aria-expanded': String(!folded),
+            title: folded ? 'Show these sessions' : 'Fold these sessions',
+            onclick: toggle,
+          },
+          h('span', { class: 'chevron' }, folded ? '▸' : '▾'),
+          h('b', null, key ? basename(key) : 'No working directory'),
+          key && h('span', { class: 'dir-path', title: key }, key),
+          h('span', { class: 'muted small' }, plural(items.length, 'session')),
+          live > 0 &&
+            h(
+              'span',
+              { class: 'muted small', title: 'Written to in the last 10 minutes' },
+              h('span', { class: 'live-dot' }),
+              `${live} active`,
+            ),
+        ),
+      ),
+    );
   }
 
   function row(s: SessionEntry): HTMLElement {
@@ -453,7 +569,6 @@ export const sessionsPage: Page = (container, ctx) => {
       },
     });
     check.checked = selected.has(s.id);
-    const project = basename(s.directory);
     return h(
       'tr',
       {
@@ -471,7 +586,6 @@ export const sessionsPage: Page = (container, ctx) => {
         h(
           'div',
           { class: 'sub' },
-          project && h('span', { class: 'project', title: s.directory ?? '' }, project),
           h('span', { class: 'path', title: s.path }, basename(s.path)),
           s.parentSession && h('span', { class: 'chip' }, 'subagent'),
           s.origin === 'import' && h('span', { class: 'chip' }, 'added'),

@@ -3,14 +3,7 @@ import { api } from '../api.js';
 import type { Page } from '../app.js';
 import { h, relative, stamp, toast } from '../dom.js';
 import { agentStrip, totalActions } from '../agents.js';
-import {
-  analysisButtons,
-  describe,
-  runChip,
-  runsBySession,
-  showLog,
-  stateBadge,
-} from './common.js';
+import { analysisButtons, describe, runsBySession, showLog, stateBadge } from './common.js';
 
 /** `session` limits the list to the analyses of one library session. */
 export const analysesPage: Page = (container, ctx, session) => {
@@ -63,57 +56,92 @@ export const analysesPage: Page = (container, ctx, session) => {
       );
       return;
     }
+    // One block per session, newest activity first; its analyses newest first.
+    const blocks = new Map<string, AnalysisSummary[]>();
+    for (const s of analyses) {
+      const key = s.session ?? s.source ?? s.id;
+      (blocks.get(key) ?? blocks.set(key, []).get(key)!).push(s);
+    }
     list.replaceChildren(
-      ...analyses.map((s) => {
-        const path = `/api/analyses/${encodeURIComponent(s.id)}`;
-        const total = totalActions(s);
-        const progress = total ? Math.min(1, s.analyzedActions / total) : 0;
+      ...[...blocks.values()].map((items) => {
+        const first = items[0]!;
+        const several = items.length > 1;
+        const all = first.session ? runs.get(first.session) : undefined;
         return h(
-          'article',
-          { class: `analysis-row state-${s.state}` },
+          'section',
+          { class: `session-block${several ? ' several' : ''}` },
           h(
-            'div',
-            { class: 'row-main' },
+            'header',
+            { class: 'session-block-head' },
             h(
               'a',
-              { class: 'row-title', href: `#/analysis/${encodeURIComponent(s.id)}` },
-              s.title ?? s.id,
+              {
+                class: 'row-title',
+                href: `#/analysis/${encodeURIComponent(first.id)}`,
+                title: several ? 'Open the latest analysis' : 'Open the analysis',
+              },
+              first.title ?? first.id,
             ),
             h(
               'div',
               { class: 'row-sub' },
-              runChip(s, runs),
-              s.format && h('span', { class: 'chip agent' }, AGENT_NAMES[s.format]),
-              s.mode === 'live' && h('span', { class: 'chip live' }, 'live session'),
-              h('span', { title: stamp(s.createdAt) }, `started ${relative(s.createdAt)}`),
-              s.source && h('span', { class: 'path', title: s.source }, s.source),
+              first.format && h('span', { class: 'chip agent' }, AGENT_NAMES[first.format]),
+              several && h('span', { class: 'chip' }, `${items.length} analyses`),
+              first.source && h('span', { class: 'path', title: first.source }, first.source),
             ),
-            agentStrip(s),
-            s.error && h('div', { class: 'row-error' }, s.error),
           ),
-          h(
-            'div',
-            { class: 'row-progress' },
-            stateBadge(s),
-            h(
-              'div',
-              { class: 'progress' },
-              h('span', { style: `width:${Math.round(progress * 100)}%` }),
-            ),
-            h('div', { class: 'muted small' }, describe(s)),
-          ),
-          h(
-            'div',
-            { class: 'buttons' },
-            analysisButtons(s, {
-              control: (action) => void control(s.id, action),
-              log: () => showLog(path, s.title ?? s.id),
-              exportHref: `${path}/export`,
-              open: true,
-            }),
-          ),
+          items.map((s) => row(s, all ? all.indexOf(s) + 1 : 0, several)),
         );
       }),
+    );
+  };
+  /** `run` numbers the analyses of a session from its first; 0 when unknown. */
+  const row = (s: AnalysisSummary, run: number, several: boolean) => {
+    const path = `/api/analyses/${encodeURIComponent(s.id)}`;
+    const total = totalActions(s);
+    const progress = total ? Math.min(1, s.analyzedActions / total) : 0;
+    return h(
+      'article',
+      { class: `analysis-row state-${s.state}` },
+      h(
+        'div',
+        { class: 'row-main' },
+        h(
+          'div',
+          { class: 'row-sub run-line' },
+          several &&
+            h(
+              'a',
+              { class: 'run-name', href: `#/analysis/${encodeURIComponent(s.id)}` },
+              run ? `Run ${run}` : 'Analysis',
+            ),
+          s.mode === 'live' && h('span', { class: 'chip live' }, 'live session'),
+          h('span', { title: stamp(s.createdAt) }, `started ${relative(s.createdAt)}`),
+        ),
+        agentStrip(s),
+        s.error && h('div', { class: 'row-error' }, s.error),
+      ),
+      h(
+        'div',
+        { class: 'row-progress' },
+        stateBadge(s),
+        h(
+          'div',
+          { class: 'progress' },
+          h('span', { style: `width:${Math.round(progress * 100)}%` }),
+        ),
+        h('div', { class: 'muted small' }, describe(s)),
+      ),
+      h(
+        'div',
+        { class: 'buttons' },
+        analysisButtons(s, {
+          control: (action) => void control(s.id, action),
+          log: () => showLog(path, s.title ?? s.id),
+          exportHref: `${path}/export`,
+          open: true,
+        }),
+      ),
     );
   };
   const load = () =>
