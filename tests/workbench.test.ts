@@ -341,6 +341,39 @@ test('the configuration editor never returns stored keys and keeps them across e
   assert.equal(await readFile(path, 'utf8'), before, 'a rejected edit leaves the file unchanged');
 });
 
+test('the configuration editor shows, replaces and clears budgets', async (t) => {
+  const path = join(await temporary(t), 'config.json');
+  await writeFile(path, '{"budgets":{"presentation":{"maxInputTokens":9000000}}}');
+  const form = { agent: {}, stages: {}, providers: [], models: [] };
+  let view = await configView(path);
+  assert.deepEqual(view.budgets, { presentation: { maxInputTokens: 9_000_000 } });
+  assert.equal(view.options.budgets.goals?.maxRepairRounds, undefined);
+  assert.equal(view.options.budgets.presentation?.maxRepairRounds, 1);
+
+  view = await saveConfigView(path, {
+    ...form,
+    budgets: { goals: { maxOutputTokens: 800_000 }, presentation: { maxRepairRounds: 0 } },
+  });
+  assert.deepEqual(view.budgets, {
+    goals: { maxOutputTokens: 800_000 },
+    presentation: { maxRepairRounds: 0 },
+  });
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')).budgets, view.budgets);
+
+  const before = await readFile(path, 'utf8');
+  for (const budgets of [
+    { goals: { maxRepairRounds: 2 } },
+    { goals: { maxModelCalls: 0 } },
+    { present: { maxModelCalls: 5 } },
+  ])
+    await assert.rejects(saveConfigView(path, { ...form, budgets }), /budget/i);
+  assert.equal(await readFile(path, 'utf8'), before);
+
+  view = await saveConfigView(path, { ...form, budgets: {} });
+  assert.deepEqual(view.budgets, {});
+  assert.equal(JSON.parse(await readFile(path, 'utf8')).budgets, undefined);
+});
+
 test('old single-service files are migrated into providers, models and the default agent', async (t) => {
   const root = await temporary(t);
   const path = join(root, 'config.json');

@@ -2887,6 +2887,39 @@ body.static .page.page-analysis {
   width: 100%;
 }
 
+.budget-table {
+  display: grid;
+  margin: 8px 0 4px;
+  border-top: 1px solid var(--border);
+}
+
+.budget-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.4fr) repeat(4, minmax(90px, 1fr));
+  gap: 12px;
+  align-items: center;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.budget-row.head-row {
+  padding: 6px 0;
+  font-size: 11px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.budget-row input {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.budget-none {
+  padding-left: 4px;
+}
+
 .inline.tight {
   margin-top: 0;
 }

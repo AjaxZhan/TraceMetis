@@ -347,6 +347,9 @@ the defaults:
 tracemetis config budget.presentation.maxInputTokens 12000000
 ```
 
+The Budgets card in the web service's Settings page edits the same fields; an empty field
+keeps the default.
+
 Budgets are not part of a run's manifest, and a resumed run starts with a fresh budget.
 When the cards stop with "Presentation model budget exhausted", raise the limit and
 resume: accepted cards are reused.

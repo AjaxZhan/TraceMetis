@@ -9,7 +9,9 @@ import {
 } from '@tracemetis/web';
 import { STAGE_LABELS, resolveAgents } from './agents.js';
 import {
+  BUDGETS,
   CONFIG_NAME,
+  DEFAULT_BUDGETS,
   STAGES,
   emptyConfig,
   readConfig,
@@ -20,6 +22,7 @@ import {
 } from './config.js';
 
 const options: ConfigView['options'] = {
+  budgets: DEFAULT_BUDGETS,
   agents: [
     {
       id: 'claude',
@@ -175,6 +178,9 @@ export async function configView(path: string): Promise<ConfigView> {
             : { kind: 'env' as const, name: p.apiKey.env, present: !!process.env[p.apiKey.env] },
     })),
     models: Object.entries(config.models).map(([name, m]) => ({ name, ...m })),
+    budgets: Object.fromEntries(
+      BUDGETS.flatMap((b) => (config.budgets[b] ? [[b, { ...config.budgets[b] }]] : [])),
+    ),
     issues: issues(config),
     options,
   };
@@ -208,8 +214,14 @@ export async function saveConfigView(path: string, input: ConfigInput): Promise<
   )
     throw new HostError('Expected a configuration with providers and models lists');
   await writeConfig(path, (old) => {
-    // The form does not edit budgets; they stay as the file has them.
-    const config = { ...emptyConfig(), budgets: old.budgets };
+    const config = emptyConfig();
+    if (input.budgets === undefined) config.budgets = old.budgets;
+    else if (!input.budgets || typeof input.budgets !== 'object')
+      throw new HostError('budgets: expected an object of limits');
+    else
+      for (const [name, fields] of Object.entries(input.budgets))
+        for (const [field, value] of Object.entries(fields ?? {}))
+          apply(config, `budget.${name}.${field}`, value);
     if (input.engine) apply(config, 'engine', input.engine);
     if (input.prefill) apply(config, 'prefill', input.prefill);
     const providers = new Set<string>();

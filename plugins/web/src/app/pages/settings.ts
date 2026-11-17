@@ -1,6 +1,9 @@
 import type {
   AnalysisStage,
   ApiKeyInput,
+  BudgetField,
+  BudgetName,
+  Budgets,
   ConfigInput,
   ConfigOption,
   ConfigView,
@@ -48,6 +51,8 @@ interface Draft {
   stages: Record<AnalysisStage, DraftAgent>;
   providers: DraftProvider[];
   models: DraftModel[];
+  /** The fields each budget has, as typed; empty means the default. */
+  budgets: Record<BudgetName, Partial<Record<BudgetField, string>>>;
 }
 
 /** What a discovery found for a model card; kept out of the draft so it never marks it dirty. */
@@ -72,8 +77,56 @@ const PREFILL_OPTIONS: readonly ConfigOption[] = [
     description: 'The default and stage choices below, every time.',
   },
 ];
+const BUDGET_NAMES: readonly BudgetName[] = ['goals', 'presentation'];
+const BUDGET_FIELDS: readonly BudgetField[] = [
+  'maxModelCalls',
+  'maxInputTokens',
+  'maxOutputTokens',
+  'maxRepairRounds',
+];
+const BUDGET_ROWS: Record<BudgetName, { label: string; description: string }> = {
+  goals: {
+    label: 'Goal analysis',
+    description: 'Each batch’s labeling, each consolidation and each naming pass.',
+  },
+  presentation: {
+    label: 'Detail cards',
+    description: 'All the cards of one run together.',
+  },
+};
+const BUDGET_COLUMNS: Record<BudgetField, string> = {
+  maxModelCalls: 'Model calls',
+  maxInputTokens: 'Input tokens',
+  maxOutputTokens: 'Output tokens',
+  maxRepairRounds: 'Repair rounds',
+};
 const NAME = /^[a-zA-Z][\w-]{0,63}$/;
 const ENV = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function budgetDraft(view: ConfigView): Draft['budgets'] {
+  return Object.fromEntries(
+    BUDGET_NAMES.map((b) => [
+      b,
+      Object.fromEntries(
+        BUDGET_FIELDS.filter((f) => view.options.budgets[b]?.[f] !== undefined).map((f) => {
+          const value = view.budgets[b]?.[f];
+          return [f, value === undefined ? '' : String(value)];
+        }),
+      ),
+    ]),
+  ) as Draft['budgets'];
+}
+
+function budgetsOf(draft: Draft): Budgets {
+  return Object.fromEntries(
+    BUDGET_NAMES.flatMap((b) => {
+      const set = Object.entries(draft.budgets[b])
+        .filter(([, v]) => v.trim())
+        .map(([f, v]) => [f, Number(v.trim())] as const);
+      return set.length ? [[b, Object.fromEntries(set)]] : [];
+    }),
+  );
+}
 
 function draftOf(view: ConfigView): Draft {
   const agent = (s: { client?: string; model?: string } | undefined): DraftAgent => ({
@@ -105,6 +158,7 @@ function draftOf(view: ConfigView): Draft {
       model: m.model ?? '',
       effort: m.effort ?? '',
     })),
+    budgets: budgetDraft(view),
   };
 }
 
@@ -160,6 +214,7 @@ function inputOf(draft: Draft): ConfigInput {
         ...(effort ? { effort } : {}),
       };
     }),
+    budgets: budgetsOf(draft),
   };
 }
 
@@ -212,6 +267,13 @@ function problems(draft: Draft): Map<string, string> {
   ] as const)
     if (agent.model && !models.has(agent.model))
       errors.set(`${key}.model`, 'Choose a defined model');
+  for (const b of BUDGET_NAMES)
+    for (const [f, value] of Object.entries(draft.budgets[b])) {
+      const least = f === 'maxRepairRounds' ? 0 : 1;
+      const text = value.trim();
+      if (text && (!/^\d+$/.test(text) || !Number.isSafeInteger(Number(text)) || +text < least))
+        errors.set(`budget.${b}.${f}`, `A whole number of at least ${least}`);
+    }
   return errors;
 }
 
@@ -239,6 +301,7 @@ function preview(draft: Draft): string {
     );
   if (input.models.length)
     out.models = Object.fromEntries(input.models.map(({ name, ...rest }) => [name, rest] as const));
+  if (input.budgets && Object.keys(input.budgets).length) out.budgets = input.budgets;
   return JSON.stringify(out, null, 2);
 }
 
@@ -281,7 +344,8 @@ function savingOne(saved: Draft, draft: Draft, kind: Kind, item: Item, remove: b
 const isDefault = (d: Draft) =>
   !d.engine &&
   !d.prefill &&
-  [d.agent, ...STAGES.map((s) => d.stages[s])].every((a) => !a.client && !a.model);
+  [d.agent, ...STAGES.map((s) => d.stages[s])].every((a) => !a.client && !a.model) &&
+  BUDGET_NAMES.every((b) => Object.values(d.budgets[b]).every((v) => !v.trim()));
 
 export const settingsPage: Page = (container, ctx) => {
   let view: ConfigView | undefined;
@@ -314,13 +378,15 @@ export const settingsPage: Page = (container, ctx) => {
     {
       class: 'button quiet',
       title:
-        'Clear what new analyses propose, the default agent and model, each stage’s choices and the engine. Providers and models stay. Save to apply.',
+        'Clear what new analyses propose, the default agent and model, each stage’s choices, the budgets and the engine. Providers and models stay. Save to apply.',
       onclick: () => {
         if (!draft) return;
         draft.engine = '';
         draft.prefill = '';
         draft.agent = { client: '', model: '' };
         for (const s of STAGES) draft.stages[s] = { client: '', model: '' };
+        for (const b of BUDGET_NAMES)
+          for (const f of Object.keys(draft.budgets[b]) as BudgetField[]) draft.budgets[b][f] = '';
         render();
       },
     },
@@ -1090,6 +1156,55 @@ export const settingsPage: Page = (container, ctx) => {
     );
   }
 
+  function budgetTable(): HTMLElement {
+    const d = draft!;
+    const defaults = view!.options.budgets;
+    return h(
+      'div',
+      { class: 'budget-table' },
+      h(
+        'div',
+        { class: 'budget-row head-row' },
+        h('span', null, 'Applies to'),
+        BUDGET_FIELDS.map((f) => h('span', null, BUDGET_COLUMNS[f])),
+      ),
+      BUDGET_NAMES.map((b) =>
+        h(
+          'div',
+          { class: 'budget-row' },
+          h(
+            'div',
+            { class: 'stage-name' },
+            h('b', null, BUDGET_ROWS[b].label),
+            h('span', { class: 'muted small' }, BUDGET_ROWS[b].description),
+          ),
+          BUDGET_FIELDS.map((f) => {
+            const fallback = defaults[b]?.[f];
+            if (fallback === undefined)
+              return h(
+                'span',
+                {
+                  class: 'muted small budget-none',
+                  title: 'Goal analysis takes its repair rounds from --rounds',
+                },
+                '—',
+              );
+            return h(
+              'div',
+              null,
+              text(d.budgets[b][f] ?? '', (v) => (d.budgets[b][f] = v), {
+                inputmode: 'numeric',
+                placeholder: fallback.toLocaleString('en-US'),
+                'aria-label': `${BUDGET_COLUMNS[f]} for ${BUDGET_ROWS[b].label}`,
+              }),
+              error(`budget.${b}.${f}`),
+            );
+          }),
+        ),
+      ),
+    );
+  }
+
   function render() {
     if (!draft || !view) return;
     const d = draft;
@@ -1162,6 +1277,17 @@ export const settingsPage: Page = (container, ctx) => {
             choices(v.options.engines, d.engine, 'anyagent', (x) => (d.engine = x)),
           ),
         ),
+      ),
+      h(
+        'section',
+        { class: 'card' },
+        h('h2', null, 'Budgets'),
+        h(
+          'p',
+          { class: 'muted' },
+          'Limits on model use. A run that reaches one stops with its work saved; raise the limit and resume to finish, since each launch starts a fresh allowance. Empty fields use the default shown.',
+        ),
+        budgetTable(),
       ),
       h(
         'section',

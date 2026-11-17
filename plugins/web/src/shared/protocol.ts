@@ -262,6 +262,14 @@ export interface AgentChoices {
 /** What the start dialog proposes: the choices of the last start, or the saved settings. */
 export type Prefill = 'last' | 'settings';
 
+/** `goals` limits each caller of a goal batch; `presentation` one detail-card run. */
+export type BudgetName = 'goals' | 'presentation';
+export type BudgetField =
+  'maxModelCalls' | 'maxInputTokens' | 'maxOutputTokens' | 'maxRepairRounds';
+export type Budgets = Readonly<
+  Partial<Record<BudgetName, Readonly<Partial<Record<BudgetField, number>>>>>
+>;
+
 export interface ConfigView {
   readonly path: string;
   readonly exists: boolean;
@@ -275,8 +283,12 @@ export interface ConfigView {
   readonly stages: Readonly<Partial<Record<AnalysisStage, AgentSetting>>>;
   readonly providers: readonly ProviderView[];
   readonly models: readonly ModelView[];
+  /** The limits the file sets; the rest use `options.budgets`. */
+  readonly budgets: Budgets;
   readonly issues: readonly ConfigIssue[];
   readonly options: {
+    /** The default limits; a field a budget lacks does not apply to it. */
+    readonly budgets: Budgets;
     readonly engines: readonly ConfigOption[];
     readonly agents: readonly ConfigOption[];
     readonly protocols: readonly ConfigOption[];
@@ -309,6 +321,8 @@ export interface ConfigInput {
   readonly stages: Readonly<Partial<Record<AnalysisStage, AgentSetting>>>;
   readonly providers: readonly ProviderInput[];
   readonly models: readonly ModelInput[];
+  /** Replaces the file's limits; omitted keeps them. */
+  readonly budgets?: Budgets;
 }
 
 /** Lists the models a provider serves, from the form as it is, before it is saved. */
