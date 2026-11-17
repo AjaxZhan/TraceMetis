@@ -1611,8 +1611,7 @@ pre.log {
   line-height: 1;
 }
 
-.node.st-not-attempted > .head .st,
-.node.st-unknown > .head .st {
+.node.st-not-attempted > .head .st {
   background: transparent;
   border: 1.6px solid var(--st);
   color: var(--st);
@@ -1870,10 +1869,8 @@ pre.log {
   flex: none;
 }
 
-.pill.st-unknown .st {
-  background: transparent;
-  border: 1.3px solid var(--st);
-  color: var(--st);
+.pill.st-unknown {
+  padding-left: 9px;
 }
 
 .pill.sel {

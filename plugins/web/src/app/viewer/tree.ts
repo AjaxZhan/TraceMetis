@@ -273,8 +273,9 @@ export class TreeView {
             'aria-label': 'Fold or unfold',
           })
         : h('span', { class: 'twisty-space' }),
-      // Most blocks of a live tree are in progress; only settled ones get a status mark.
+      // Only judged outcomes get a status mark; in-progress and unjudged blocks stay plain.
       goal.status !== 'active' &&
+        goal.status !== 'unknown' &&
         h(
           'span',
           { class: 'st', title: STATUS_LABEL[goal.status] },
@@ -324,9 +325,11 @@ export class TreeView {
           .join(' '),
         'data-act': 'select',
         'data-key': node.key,
-        title: `${STATUS_LABEL[c.status]} constraint${node.result ? ` — ${node.result}` : ''}`,
+        title: `${c.status === 'unknown' ? 'Constraint' : STATUS_LABEL[c.status] + ' constraint'}${
+          node.result ? ` — ${node.result}` : ''
+        }`,
       },
-      h('span', { class: 'st' }, STATUS_ICON[c.status] ?? ''),
+      c.status !== 'unknown' && h('span', { class: 'st' }, STATUS_ICON[c.status] ?? ''),
       h('span', { class: 'title' }, node.title),
     );
     this.register(node.key, element, parent);

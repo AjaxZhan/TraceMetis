@@ -340,7 +340,8 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
         h(
           'header',
           { class: 'd-head' },
-          h('span', { class: `chip st st-${c.status}` }, STATUS_LABEL[c.status]),
+          c.status !== 'unknown' &&
+            h('span', { class: `chip st st-${c.status}` }, STATUS_LABEL[c.status]),
           h('span', { class: 'chip' }, 'constraint'),
           pending,
           h('h2', null, card?.title ?? constraint.title),

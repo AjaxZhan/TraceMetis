@@ -58,8 +58,9 @@ export interface TreeModel {
 export const goalKey = (id: string) => `g:${id}`;
 export const constraintKey = (id: string) => `c:${id}`;
 
+/** The labeling only marks failures, so a finished run leaves every other goal `unknown`. */
 export const STATUS_LABEL: Readonly<Record<GoalStatus | ConstraintStatus, string>> = {
-  unknown: 'Unknown',
+  unknown: 'Ended',
   active: 'In progress',
   achieved: 'Achieved',
   'partially-achieved': 'Partly achieved',

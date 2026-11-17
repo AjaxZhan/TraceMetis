@@ -60,6 +60,9 @@ you folded it yourself.
 
 - A folded box shows `N sub-goals` and one coloured status dot per child (up to 18), so a
   failed child stays visible.
+- Only judged outcomes get a status mark. The labeling marks failures only, so in-progress
+  goals, goals of a finished run (`unknown`, shown as "Ended") and unjudged constraints stay
+  plain.
 - A sibling list longer than eight keeps its first two and last three members plus any that
   matter now (troubled, active, changed, selected), and collapses each gap into a stub.
 - **Collapse all** shows only the top blocks, `1`, `2` and `3` unfold that many levels below
