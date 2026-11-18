@@ -113,19 +113,16 @@ export function continueButton(s: AnalysisSummary, onclick: () => void): HTMLEle
   if (!ended && !pending) return undefined;
   const watch = s.mode === 'live' && s.state !== 'complete';
   const title = [
-    s.state === 'complete'
-      ? 'The log has grown since this analysis finished'
-      : `Continue from the last committed batch${s.state === 'failed' && s.error ? ` (it stopped with: ${s.error})` : ''}`,
     pending
-      ? `${plural(pending, 'action')} in the log ${pending === 1 ? 'is' : 'are'} not analyzed yet; earlier batches are kept`
-      : undefined,
-    s.state === 'complete' ? 'the details and the page are updated afterwards' : undefined,
+      ? `Found ${plural(pending, 'new action')} in the log. Continue adds ${pending === 1 ? 'it' : 'them'} to the existing goal tree instead of starting over; finished batches are kept.`
+      : 'Continue from the last committed batch; finished batches are kept.',
+    s.state === 'failed' && s.error ? `It stopped with: ${s.error}` : undefined,
   ]
     .filter(Boolean)
-    .join('. ');
+    .join('\n');
   return h(
     'button',
-    { class: 'button small primary', title: title + '.', onclick },
+    { class: 'button small primary', title, onclick },
     watch ? 'Resume watching' : 'Continue',
     pending > 0 && h('span', { class: 'new-count' }, `+${pending.toLocaleString()}`),
   );
