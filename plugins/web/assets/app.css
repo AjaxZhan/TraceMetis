@@ -516,6 +516,10 @@ a.chip.run:hover {
   padding: 24px 24px 96px;
 }
 
+.page:has(.library) {
+  max-width: 1640px;
+}
+
 .page-head {
   display: flex;
   align-items: center;
@@ -656,6 +660,7 @@ a.chip.run:hover {
   background: var(--surface);
   box-shadow: var(--shadow);
   overflow: hidden;
+  overflow-x: auto;
 }
 
 .filters {
@@ -782,8 +787,11 @@ table.sessions {
   padding-left: 14px;
 }
 
+/* The title takes the width the other columns leave and shortens itself to fit. */
 .sessions .c-main {
-  max-width: 520px;
+  width: 100%;
+  min-width: 240px;
+  max-width: 0;
 }
 
 .sessions .c-main .title {
