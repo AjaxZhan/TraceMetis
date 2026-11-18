@@ -2110,10 +2110,13 @@ pre.log {
   background: var(--st);
 }
 
-.strip i.st-not-attempted,
-.strip i.st-unknown {
+.strip i.st-not-attempted {
   background: transparent;
   box-shadow: inset 0 0 0 1.3px var(--st);
+}
+
+.strip i.st-unknown {
+  background: color-mix(in srgb, var(--st) 55%, transparent);
 }
 
 .strip i.more {

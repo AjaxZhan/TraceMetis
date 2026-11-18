@@ -43,14 +43,37 @@ export function runChip(s: AnalysisSummary, runs: Map<string, AnalysisSummary[]>
   );
 }
 
+const FAILURE_CAUSES: readonly (readonly [RegExp, string])[] = [
+  [/budget/i, 'budget used up'],
+  [/timed out|timeout/i, 'timed out'],
+  [/rate.?limit|\b429\b/i, 'rate limited'],
+  [/api.?key|unauthori[sz]ed|authenticat|not logged in|\b40[13]\b/i, 'auth error'],
+  [/do not match manifest|input was changed/i, 'inputs changed'],
+  [/identities changed|action boundary|match its predecessor|incomplete trailing/i, 'log changed'],
+  [/no extractable actions/i, 'no actions'],
+];
+
+const FAILURE_PHASES: Readonly<Record<string, string>> = {
+  inputs: 'setup',
+  goals: 'goal analysis',
+  presentation: 'presentation',
+};
+
+/** A word or two on why a failed analysis stopped: a known cause, else the phase it stopped in. */
+export function failureReason(s: AnalysisSummary): string | undefined {
+  if (s.state !== 'failed') return undefined;
+  const cause = s.error && FAILURE_CAUSES.find(([pattern]) => pattern.test(s.error!))?.[1];
+  return cause || (s.phase ? FAILURE_PHASES[s.phase] : undefined);
+}
+
 export function stateBadge(s: AnalysisSummary): HTMLElement {
+  const reason = failureReason(s);
+  const label = reason ? `${STATE_LABEL[s.state]} · ${reason}` : STATE_LABEL[s.state];
   return h(
     'span',
     { class: `badge state-${s.state}`, title: s.error ?? STATE_LABEL[s.state] },
     active(s) && h('span', { class: 'pulse' }),
-    s.mode === 'live' && s.state !== 'complete'
-      ? `Live · ${STATE_LABEL[s.state]}`
-      : STATE_LABEL[s.state],
+    s.mode === 'live' && s.state !== 'complete' ? `Live · ${label}` : label,
   );
 }
 
