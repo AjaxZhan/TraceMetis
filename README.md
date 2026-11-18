@@ -109,6 +109,7 @@ The same operations are available on the command line:
 ```sh
 tracemetis sessions scan                       # running it grants the scan consent
 tracemetis sessions import <session.jsonl>     # one log; --format claude-code|codex|cursor
+tracemetis sessions follow <session-id>        # continue its analysis by itself; unfollow stops
 tracemetis sessions list [--json]
 tracemetis export <analysis-directory> [--out page.html] [--title <title>]
 ```

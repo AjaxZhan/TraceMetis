@@ -66,8 +66,18 @@ export interface WorkbenchOptions {
   /** Complete analyses that run at once; live ones always start. */
   readonly concurrency?: number;
   readonly pollMs?: number;
+  /**
+   * How often followed sessions are checked, and how long a log must stay unchanged before a
+   * tail shorter than a batch is analyzed.
+   */
+  readonly follow?: { readonly pollMs: number; readonly quietMs: number };
   readonly runAnalysis?: AnalysisRunner;
 }
+
+/** A followed session continues at once with this many new actions, the default batch minimum. */
+const FOLLOW_BATCH = 22;
+const FOLLOW_QUIET_MS = 60_000;
+const FOLLOW_POLL_MS = 10_000;
 
 /** `<work>/analyses/registry/<id>.json`: every analysis the service lists. */
 interface AnalysisRecord {
@@ -196,6 +206,8 @@ export class Workbench implements WebHost {
   private timer: NodeJS.Timeout | undefined;
   private polling = false;
   private registryCheckedAt = 0;
+  private followedAt = 0;
+  private following: Promise<void> | undefined;
   private listTimer: NodeJS.Timeout | undefined;
   private closed = false;
   private focus: string | undefined;
@@ -294,6 +306,48 @@ export class Workbench implements WebHost {
 
   importSession(path: string, format?: AgentFormat): Promise<SessionEntry> {
     return this.requireLibrary().import(path, format);
+  }
+
+  async followSession(id: string, follow: boolean): Promise<SessionEntry> {
+    if (this.options.mode === 'viewer')
+      throw new HostError('Following needs the TraceMetis service', 501);
+    const entry = await this.requireLibrary().setFollow(id, follow);
+    if (follow) void this.followUp();
+    return entry;
+  }
+
+  /**
+   * Continues the latest analysis of each followed session once its log has new actions: as
+   * soon as a batch's worth has gathered, or a smaller tail once the log has been quiet. Only a
+   * complete analysis continues, so a failed or stopped one waits for the person.
+   */
+  private followUp(): Promise<void> {
+    if (this.following) return this.following;
+    this.followedAt = Date.now();
+    this.following = (async () => {
+      for (const entry of this.library?.list() ?? []) {
+        if (!entry.follow || this.closed) continue;
+        const latest = [...this.tracked.values()]
+          .filter((t) => t.record.session === entry.id)
+          .sort((a, b) => a.record.createdAt.localeCompare(b.record.createdAt))
+          .at(-1);
+        if (!latest || this.jobs.has(latest.record.id) || latest.files?.active) continue;
+        await this.checkSource(latest, true);
+        const summary = this.summarize(latest);
+        const pending = (summary.sourceActions ?? 0) - summary.analyzedActions;
+        if (summary.state !== 'complete' || pending <= 0) continue;
+        const written = (await stat(entry.path).catch(() => undefined))?.mtimeMs ?? 0;
+        const quiet = this.options.follow?.quietMs ?? FOLLOW_QUIET_MS;
+        if (pending < FOLLOW_BATCH && Date.now() - written < quiet) continue;
+        await this.control(latest.record.id, 'resume').catch((error: unknown) =>
+          this.append(
+            latest,
+            `Following could not continue: ${error instanceof Error ? error.message : String(error)}\n`,
+          ),
+        );
+      }
+    })().finally(() => (this.following = undefined));
+    return this.following;
   }
 
   private get lastUsedPath() {
@@ -510,6 +564,8 @@ export class Workbench implements WebHost {
     this.polling = true;
     try {
       const now = Date.now();
+      if (this.library && now - this.followedAt > (this.options.follow?.pollMs ?? FOLLOW_POLL_MS))
+        void this.followUp();
       if (this.library && now - this.registryCheckedAt > 5000) {
         const before = this.tracked.size;
         await this.loadRegistry();

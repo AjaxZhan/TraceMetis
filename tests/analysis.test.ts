@@ -714,6 +714,7 @@ async function service(f: Awaited<ReturnType<typeof fixture>>) {
     version: 'test',
     mode: 'service',
     pollMs: 30,
+    follow: { pollMs: 60, quietMs: 0 },
     runAnalysis: runner,
   });
   f.closing.push(() => workbench.close());
@@ -840,6 +841,42 @@ test('the service counts actions added to a finished log and continues the analy
   assert.equal(done.state, 'complete', await log());
   assert.equal(done.sourceActions, 13);
   await assert.rejects(workbench.control(id, 'resume'), /no new actions/);
+});
+
+test('a followed session continues its complete analysis by itself until it is unfollowed', async (t) => {
+  const f = await fixture(t, 'claude-code', 9);
+  const { workbench, summary } = await service(f);
+  const entry = await workbench.importSession(f.input);
+  const [started] = await workbench.startAnalyses({ sessions: [entry.id] });
+  const id = started!.id;
+  const log = async () => (await workbench.log(id)).join('\n');
+  const analyzed = (actions: number) =>
+    until(
+      async () => {
+        const s = await summary(id);
+        return (
+          ((s.state === 'complete' && s.analyzedActions === actions) || s.state === 'failed') && s
+        );
+      },
+      `${actions} analyzed actions`,
+      log,
+    );
+  assert.equal((await analyzed(9)).state, 'complete', await log());
+
+  assert.equal((await workbench.followSession(entry.id, true)).follow, true);
+  await appendFile(f.input, jsonl(Array.from({ length: 4 }, (_, i) => message(9 + i))));
+  const done = await analyzed(13);
+  assert.equal(done.state, 'complete', await log());
+  assert.equal((await workbench.sessions())[0]!.follow, true);
+
+  assert.equal((await workbench.followSession(entry.id, false)).follow, undefined);
+  await appendFile(f.input, jsonl([message(13)]));
+  await workbench.analysis(id);
+  await until(async () => (await summary(id)).sourceActions === 14 && true, 'the grown log');
+  await new Promise((r) => setTimeout(r, 300));
+  const idle = await summary(id);
+  assert.equal(idle.state, 'complete');
+  assert.equal(idle.analyzedActions, 13, 'an unfollowed session waits for Continue');
 });
 
 test('a live session grows its tree as the log is written and finishes on request', async (t) => {

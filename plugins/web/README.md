@@ -39,6 +39,12 @@ analysis page is opened), so the total rises as the agent writes. An analysis th
 **Continue** with `+N` for the actions it has not analyzed yet, on its page, in Analyses and in
 the session's row in Sessions. Continuing reuses the batches and cards that are unchanged.
 
+**Follow** in a session's row (or `tracemetis sessions follow <id>`) saves that the session is
+followed: the service checks its log every 10 seconds and continues the latest analysis by
+itself when it is complete and the log has new actions, at once when 22 have gathered and
+otherwise after the log has been quiet for a minute. A failed or stopped analysis waits for
+**Continue**. **Following** turns it off.
+
 The agents table in Settings and in the start dialog has a row for the default and one per
 stage: an agent, a provider (empty is the agent's own login), a model name and a thinking
 effort. Empty fields fall back to the default row, and their labels say to what. A provider

@@ -40,6 +40,8 @@ export interface WebHost {
   /** Starts a scan of the default agent locations and returns at once. */
   scan(): Promise<ScanProgress>;
   importSession(path: string, format?: AgentFormat): Promise<SessionEntry>;
+  /** A followed session's latest complete analysis continues by itself when its log grows. */
+  followSession(id: string, follow: boolean): Promise<SessionEntry>;
   analyses(): Promise<readonly AnalysisSummary[]>;
   startAnalyses(request: StartAnalysesRequest): Promise<readonly AnalysisSummary[]>;
   /** Shows an analysis that another process runs in `directory`. */

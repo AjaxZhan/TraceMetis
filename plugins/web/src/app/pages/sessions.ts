@@ -642,6 +642,24 @@ export const sessionsPage: Page = (container, ctx) => {
                 'View',
               ),
         next,
+        latestId &&
+          h(
+            'button',
+            {
+              class: `button small ${s.follow ? 'following' : 'quiet'}`,
+              'aria-pressed': String(!!s.follow),
+              title: s.follow
+                ? 'Following: new actions are added to the latest analysis by themselves, at once when 22 have gathered, otherwise once the log has been quiet for a minute. Click to stop following.'
+                : 'Follow this session: whenever new actions appear, continue the latest analysis by itself instead of waiting for Continue.',
+              onclick: () =>
+                void api
+                  .post(`/api/sessions/${encodeURIComponent(s.id)}/follow`, { follow: !s.follow })
+                  .then(() => load())
+                  .catch((error: Error) => toast(error.message, 'error')),
+            },
+            s.follow && h('span', { class: 'live-dot' }),
+            s.follow ? 'Following' : 'Follow',
+          ),
         count > 1 &&
           h(
             'a',

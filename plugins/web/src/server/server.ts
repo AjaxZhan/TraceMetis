@@ -286,7 +286,7 @@ export async function startWebServer(
     const [resource, id, sub, arg] = path;
     const route = `${method} ${[
       resource,
-      id && (resource === 'analyses' ? ':id' : id),
+      id && (resource === 'analyses' || (resource === 'sessions' && sub) ? ':id' : id),
       sub,
       arg && ':n',
     ]
@@ -315,6 +315,11 @@ export async function startWebServer(
           200,
           await host.importSession(input.path.trim(), input.format as AgentFormat | undefined),
         );
+      }
+      case 'POST sessions/:id/follow': {
+        const { follow } = record(await body(req));
+        if (typeof follow !== 'boolean') throw new HostError('follow must be a boolean');
+        return json(res, 200, await host.followSession(id!, follow));
       }
       case 'GET analyses':
         return json(res, 200, await host.analyses());

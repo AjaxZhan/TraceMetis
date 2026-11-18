@@ -181,6 +181,7 @@ function fakeHost() {
     },
     scan: unsupported,
     importSession: unsupported,
+    followSession: unsupported,
     async analyses() {
       return [summary('x')];
     },

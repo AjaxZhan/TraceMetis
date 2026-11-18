@@ -42,6 +42,8 @@ export interface SessionEntry {
   readonly error?: string;
   /** Analyses of this session, newest first. */
   readonly analyses: readonly string[];
+  /** Its latest complete analysis continues by itself when the log grows. */
+  readonly follow?: boolean;
 }
 
 export interface ConsentState {

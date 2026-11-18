@@ -217,6 +217,12 @@ a:focus-visible,
   color: var(--live);
 }
 
+.button.following {
+  border-color: color-mix(in srgb, var(--live) 50%, transparent);
+  background: color-mix(in srgb, var(--live) 12%, transparent);
+  color: var(--live);
+}
+
 .icon-button {
   width: 30px;
   height: 30px;

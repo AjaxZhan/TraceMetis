@@ -324,6 +324,7 @@ export class SessionLibrary {
       path,
       origin: old?.origin ?? origin,
       analyses: old?.analyses ?? [],
+      ...(old?.follow ? { follow: true } : {}),
       ...(old?.conversion ? { conversion: old.conversion } : {}),
       ...(old?.error && old.sizeBytes === trace.sizeBytes ? { error: old.error } : {}),
       ...(trace.title ? { title: trace.title } : {}),
@@ -422,6 +423,16 @@ export class SessionLibrary {
     await this.save();
     this.options.onChange('sessions');
     return converted;
+  }
+
+  async setFollow(id: string, follow: boolean): Promise<SessionEntry> {
+    const entry = this.entries.get(id);
+    if (!entry) throw new HostError('Unknown session ' + id, 404);
+    const next: SessionEntry = follow ? { ...entry, follow: true } : without(entry, 'follow');
+    this.entries.set(id, next);
+    await this.save();
+    this.options.onChange('sessions');
+    return next;
   }
 
   async linkAnalysis(id: string, analysis: string): Promise<void> {

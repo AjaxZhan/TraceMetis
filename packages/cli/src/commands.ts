@@ -17,10 +17,13 @@ import { FORMAT_USAGE, defaultWorkDirectory } from './trajectory.js';
 const sessionsUsage = `Usage: tracemetis sessions list [--json] [--work_dir <directory>]
        tracemetis sessions scan [--work_dir <directory>]
        tracemetis sessions import <file.jsonl> [--format ${FORMAT_USAGE}] [--work_dir <directory>]
+       tracemetis sessions follow|unfollow <session-id> [--work_dir <directory>]
 
 scan finds the Claude Code, Codex and Cursor sessions on this computer and converts them into
 TraceMetis events and actions under the work directory; nothing is uploaded. import converts
 one log only. A running "tracemetis serve" does the work, so its web app shows the result.
+follow makes the service continue a session's latest complete analysis by itself when the log
+gains new actions; unfollow stops that.
 `;
 
 async function call<T>(service: ServiceFile, method: string, path: string, body?: unknown) {
@@ -48,9 +51,10 @@ function table(entries: readonly SessionEntry[]): string {
     AGENT_NAMES[e.format],
     e.updatedAt?.slice(0, 16).replace('T', ' ') ?? '',
     e.error ? 'error' : String(e.conversion?.actions ?? '–'),
+    e.follow ? 'yes' : '',
     (e.title ?? e.path).replace(/\s+/g, ' ').slice(0, 70),
   ]);
-  const header = ['ID', 'Agent', 'Updated', 'Actions', 'Title'];
+  const header = ['ID', 'Agent', 'Updated', 'Actions', 'Follow', 'Title'];
   const widths = header.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i]!.length)));
   return [header, ...rows]
     .map((row) =>
@@ -83,9 +87,9 @@ export async function runSessions(args: readonly string[], output: CliOutput): P
     return 0;
   }
   if (
-    !['list', 'scan', 'import'].includes(command ?? '') ||
+    !['list', 'scan', 'import', 'follow', 'unfollow'].includes(command ?? '') ||
     extra.length ||
-    (command === 'import') !== !!file ||
+    ['import', 'follow', 'unfollow'].includes(command!) !== !!file ||
     (v.format !== undefined && (command !== 'import' || !(v.format in AGENT_NAMES))) ||
     (v.json && command !== 'list')
   ) {
@@ -118,6 +122,23 @@ export async function runSessions(args: readonly string[], output: CliOutput): P
       if (entry.error) throw new Error(entry.error);
       output.stdout(
         `Imported ${AGENT_NAMES[entry.format]} session ${entry.id}: ${entry.conversion?.actions ?? 0} actions.\n`,
+      );
+      return 0;
+    }
+    if (command === 'follow' || command === 'unfollow') {
+      const follow = command === 'follow';
+      const entry = service
+        ? await call<SessionEntry>(
+            service,
+            'POST',
+            `sessions/${encodeURIComponent(file!)}/follow`,
+            { follow },
+          )
+        : await library!.setFollow(file!, follow);
+      output.stdout(
+        `${follow ? 'Following' : 'No longer following'} ${entry.title ?? entry.id}` +
+          (follow && !service ? '; it continues while "tracemetis serve" runs' : '') +
+          '.\n',
       );
       return 0;
     }
