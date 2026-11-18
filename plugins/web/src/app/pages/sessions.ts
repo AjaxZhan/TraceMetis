@@ -646,7 +646,7 @@ export const sessionsPage: Page = (container, ctx) => {
           h(
             'button',
             {
-              class: `button small ${s.follow ? 'following' : 'quiet'}`,
+              class: `button small${s.follow ? ' following' : ''}`,
               'aria-pressed': String(!!s.follow),
               title: s.follow
                 ? 'Following: new actions are added to the latest analysis by themselves, at once when 22 have gathered, otherwise once the log has been quiet for a minute. Click to stop following.'
@@ -664,7 +664,7 @@ export const sessionsPage: Page = (container, ctx) => {
           h(
             'a',
             {
-              class: 'button small quiet',
+              class: 'button small',
               href: sessionRunsHref(s.id),
               title: 'All analyses of this session',
             },
@@ -675,7 +675,7 @@ export const sessionsPage: Page = (container, ctx) => {
           h(
             'button',
             {
-              class: `button small${count ? ' quiet' : ''}`,
+              class: 'button small',
               onclick: () => confirmStart([s], false),
               title: count
                 ? 'Start another analysis from the beginning; earlier ones are kept'
