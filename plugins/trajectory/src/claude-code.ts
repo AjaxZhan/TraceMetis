@@ -3,6 +3,7 @@ import { discoverClaudeCode } from './discover.js';
 import { contentText, object, string } from './json.js';
 import { jsonlSource, recordSourceDirectory, type Decode, type Observation } from './jsonl.js';
 import { sourcePlugin } from './plugin.js';
+import { workbuddyRecords } from './workbuddy-log.js';
 
 function internalText(text: unknown): boolean {
   return (
@@ -21,6 +22,8 @@ const decode: Decode = (row, state, { offset, filename }) => {
   ) {
     throw new Error('Expected a Claude Code transcript, found a Codex record');
   }
+  if (workbuddyRecords.has(row.type))
+    throw new Error('Expected a Claude Code transcript, found a WorkBuddy record');
   recordSourceDirectory(state, row.cwd);
   const session = string(row.sessionId);
   if (session && session !== state.session) {

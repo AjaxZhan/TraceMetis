@@ -24,6 +24,8 @@ import {
   cursorSource,
   documentFacts,
   groupActions,
+  workbuddySource,
+  type TrajectoryFormat,
 } from '@tracemetis/trajectory';
 
 export async function writeJson(path: string, value: unknown): Promise<void> {
@@ -97,7 +99,7 @@ export interface GoalProgress {
 export interface GoalRunOptions {
   readonly directory: string;
   readonly input: string;
-  readonly format: 'claude-code' | 'codex' | 'cursor';
+  readonly format: TrajectoryFormat;
   readonly context: SessionStageContext;
   readonly models: (
     directory: string,
@@ -422,6 +424,7 @@ export class GoalRun {
         'claude-code': claudeCodeSource,
         codex: codexSource,
         cursor: cursorSource,
+        workbuddy: workbuddySource,
       }[this.options.format];
       for await (const read of source.read(
         { uri: pathToFileURL(this.options.input).href, locator: 'file' },

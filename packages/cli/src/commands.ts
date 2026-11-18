@@ -19,7 +19,7 @@ const sessionsUsage = `Usage: tracemetis sessions list [--json] [--work_dir <dir
        tracemetis sessions import <file.jsonl> [--format ${FORMAT_USAGE}] [--work_dir <directory>]
        tracemetis sessions follow|unfollow <session-id> [--work_dir <directory>]
 
-scan finds the Claude Code, Codex and Cursor sessions on this computer and converts them into
+scan finds the Claude Code, Codex, Cursor and WorkBuddy sessions on this computer and converts them into
 TraceMetis events and actions under the work directory; nothing is uploaded. import converts
 one log only. A running "tracemetis serve" does the work, so its web app shows the result.
 follow makes the service continue a session's latest complete analysis by itself when the log

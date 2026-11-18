@@ -16,6 +16,16 @@ export function record(value: unknown): JsonObject {
   return value;
 }
 
+/** Tool arguments arrive as a JSON string; keep the text when it does not parse. */
+export function toolArguments(value: JsonValue | undefined): JsonValue {
+  if (typeof value !== 'string') return value ?? null;
+  try {
+    return JSON.parse(value) as JsonValue;
+  } catch {
+    return value;
+  }
+}
+
 export function contentText(content: JsonValue | undefined): string | undefined {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return undefined;

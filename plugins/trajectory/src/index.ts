@@ -1,6 +1,7 @@
 export { claudeCodeSource } from './claude-code.js';
 export { codexSource } from './codex.js';
 export { cursorSource } from './cursor.js';
+export { workbuddySource } from './workbuddy.js';
 export { cursorIncidental, originFile } from './cursor-log.js';
 export { groupActions } from './actions.js';
 export { bashReads, bashWrites, documentFacts, heredocWrites, outlineOf } from './documents.js';
@@ -11,6 +12,8 @@ export {
   codexRoots,
   cursorHead,
   cursorRoots,
+  workbuddyHead,
+  workbuddyRoots,
   type TraceHead,
 } from './discover.js';
 export {

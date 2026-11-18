@@ -7,14 +7,14 @@ inspectable goal structures, evidence-backed summaries, and readable views.
 
 ## Current status
 
-This branch supports a local web app that finds Claude Code, Codex and Cursor sessions,
+This branch supports a local web app that finds Claude Code, Codex, Cursor and WorkBuddy sessions,
 analyzes completed or still-running ones and shows each goal tree as it is built,
 plus a complete command from a raw log to an offline page with timeline replay.
 Model analysis uses AnyAgent. The general plugin host is still under development.
 
 - Implemented infrastructure: npm workspaces, strict TypeScript builds, a small
   explicit plugin registry, CLI help/version, and architecture checks.
-- Implemented trajectory processing: Claude Code, Codex and Cursor JSONL source plugins,
+- Implemented trajectory processing: Claude Code, Codex, Cursor and WorkBuddy JSONL source plugins,
   deterministic action grouping, intent excerpts for independent checks, and
   a persistent work directory with file-based checkpoints for automatic resume.
   See the [usage example](plugins/README.md).
@@ -85,8 +85,8 @@ npm run serve -- --port 9000 --open
 The command prints a local address; open it in a browser. Press `Ctrl+C` to stop
 the service. On the first visit, the Sessions page asks before scanning and names
 the folders it reads. The scan runs on this computer, makes no model calls and
-uploads nothing; it converts every Claude Code, Codex and Cursor session into TraceMetis
-events and actions under `~/.tracemetis/sessions`. To convert one log instead,
+uploads nothing; it converts every Claude Code, Codex, Cursor and WorkBuddy session into
+TraceMetis events and actions under `~/.tracemetis/sessions`. To convert one log instead,
 enter its path under **Add one session file**.
 
 Cursor agent transcripts (`~/.cursor/projects/<workspace>/agent-transcripts/`) record
@@ -95,6 +95,12 @@ actions therefore carry no results, user requests are timed to the minute from t
 harness's stamp, and the workspace is recovered from the project folder name. A side chat
 under `subagents/` starts with a copy of its parent's conversation; that copy is skipped,
 so a side chat shows only its own requests.
+
+WorkBuddy keeps each conversation in `~/.workbuddy/projects/<project>/<id>.jsonl`
+(`WORKBUDDY_CONFIG_DIR` moves the folder). The request is the text inside `<user_query>`;
+reminders, task notices and compaction summaries sent as user messages are kept as
+context, and a tool counts as failed when it reports an error or a nonzero exit code.
+Subagent logs under `<id>/subagents/` are not listed; import one by path to see it alone.
 
 Select one, several or all sessions, then choose **Analyze** for completed logs or
 **Watch live** for an agent that is still running; a session that already has a tree goes on
@@ -558,23 +564,23 @@ original snapshot and attribution remain unchanged. See the
 
 ## Structure
 
-| Location               | Responsibility                                                    |
-| ---------------------- | ----------------------------------------------------------------- |
-| `packages/contracts`   | Framework-independent data and wire-format types                  |
-| `packages/core`        | Stage graph, ports and pipeline contracts                         |
-| `packages/plugin-sdk`  | Extension points, configuration and lifecycle contracts           |
-| `packages/runtime`     | Explicit registration and composition boundaries                  |
-| `packages/cli`         | The `tracemetis` executable                                       |
-| `plugins/template`     | Independently packaged, compile-checked authoring template        |
-| `plugins/trajectory`   | Claude Code, Codex and Cursor sources, actions and document facts |
-| `plugins/local-store`  | Local file storage and revision-checked commits                   |
-| `plugins/presentation` | Display text from names and three-turn node details               |
-| `plugins/web`          | Local web app, live tree viewer and offline page export           |
-| `viewer`               | Viewer requirements; implemented in `plugins/web`                 |
-| `schemas`              | Plan for runtime validation of external data                      |
-| `evals`                | Separate model-quality and reader-task evaluation plan            |
-| `tests`                | Package boundaries, registry behavior and type contracts          |
-| `tooling`              | Package dependency rules shared by tests and lint                 |
+| Location               | Responsibility                                                               |
+| ---------------------- | ---------------------------------------------------------------------------- |
+| `packages/contracts`   | Framework-independent data and wire-format types                             |
+| `packages/core`        | Stage graph, ports and pipeline contracts                                    |
+| `packages/plugin-sdk`  | Extension points, configuration and lifecycle contracts                      |
+| `packages/runtime`     | Explicit registration and composition boundaries                             |
+| `packages/cli`         | The `tracemetis` executable                                                  |
+| `plugins/template`     | Independently packaged, compile-checked authoring template                   |
+| `plugins/trajectory`   | Claude Code, Codex, Cursor and WorkBuddy sources, actions and document facts |
+| `plugins/local-store`  | Local file storage and revision-checked commits                              |
+| `plugins/presentation` | Display text from names and three-turn node details                          |
+| `plugins/web`          | Local web app, live tree viewer and offline page export                      |
+| `viewer`               | Viewer requirements; implemented in `plugins/web`                            |
+| `schemas`              | Plan for runtime validation of external data                                 |
+| `evals`                | Separate model-quality and reader-task evaluation plan                       |
+| `tests`                | Package boundaries, registry behavior and type contracts                     |
+| `tooling`              | Package dependency rules shared by tests and lint                            |
 
 Dependency direction:
 

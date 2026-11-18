@@ -14,6 +14,7 @@ import { acceptedDetails } from '@tracemetis/presentation';
 import {
   renderStaticPage,
   viewAnalysis,
+  type AgentFormat,
   type AgentUsage,
   type AnalysisStage,
   type AnalysisSummary,
@@ -44,7 +45,7 @@ interface AgentRecord {
 const STAGE_ORDER: readonly AnalysisStage[] = ['label', 'organize', 'name', 'present'];
 
 export interface AnalysisManifest {
-  readonly format?: 'claude-code' | 'codex' | 'cursor';
+  readonly format?: AgentFormat;
   readonly sourcePath?: string;
   readonly mode?: 'live';
   /** Absent in analyses from before the choice existed, which are Chinese. */

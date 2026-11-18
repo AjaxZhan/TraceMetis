@@ -15,11 +15,13 @@ import claude, { claudeCodeSource } from './claude-code.js';
 import codex, { codexSource } from './codex.js';
 import cursor, { cursorSource } from './cursor.js';
 import { TraceRewrittenError } from './jsonl.js';
+import workbuddy, { workbuddySource } from './workbuddy.js';
 
 const formats = {
   'claude-code': { source: claudeCodeSource, manifest: claude.manifest },
   codex: { source: codexSource, manifest: codex.manifest },
   cursor: { source: cursorSource, manifest: cursor.manifest },
+  workbuddy: { source: workbuddySource, manifest: workbuddy.manifest },
 };
 export type TrajectoryFormat = keyof typeof formats;
 

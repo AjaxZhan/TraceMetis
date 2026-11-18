@@ -8,18 +8,18 @@ const HELP = `TraceMetis — make sense of every agent run.
 Usage: tracemetis [--help | --version]
        tracemetis serve [--port 8765] [--open]
          Start the local web app: find sessions, run analyses, watch trees grow, edit settings.
-       tracemetis sessions list | scan | import <file.jsonl> [--format claude-code|codex]
+       tracemetis sessions list | scan | import <file.jsonl> [--format <format>]
        tracemetis config [--global] <key> [<value>]
        tracemetis config --help
-       tracemetis trajectory <claude-code|codex> <file.jsonl> [--work_dir <directory>]
-       tracemetis analyze <claude-code|codex> <trace.jsonl> --out <directory>
+       tracemetis trajectory <format> <file.jsonl> [--work_dir <directory>]
+       tracemetis analyze <format> <trace.jsonl> --out <directory>
          [--agent <agent>] [--model <model>] [--<stage>_agent <agent>] [--<stage>_model <model>]
          [--material <file>] [--resume] [--watch | --finish] [--no_serve]
          Run the complete AnyAgent pipeline; see analyze --help for all options.
        tracemetis export <analysis-directory> [--out <page.html>] [--title <title>]
          Write an offline page with the tree, its details and timeline replay.
 
-       tracemetis analyze-goals <claude-code|codex> <trace.jsonl> --out <session.goals.json>
+       tracemetis analyze-goals <format> <trace.jsonl> --out <session.goals.json>
          [--standards_dir <repo>] [--engine cli|anyagent] [--rounds 3] [--watch | --finish] [--material <path>]
          [--agent claude|codex|pi|cursor] [--model <model>] [--<stage>_agent <agent>] [--<stage>_model <model>]
          [--no_names] [--run_dir <directory>] [--resume]
@@ -28,6 +28,7 @@ Usage: tracemetis [--help | --version]
          --out <presentation.json> --run_dir <directory> [--html <session.html>]
          [--model <model>] [--agent claude|codex|pi|cursor] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--resume]
 
+<format> is claude-code, codex, cursor or workbuddy.
 Analyze trajectories in incremental batches. Use --finish when the run has ended,
 --watch for continuous reads, and --resume --run_dir <directory> to continue.
 The trajectory command extracts actions and resumes automatically after an append.

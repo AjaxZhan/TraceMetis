@@ -14,6 +14,9 @@ import {
   cursorHead,
   cursorRoots,
   cursorSource,
+  workbuddyHead,
+  workbuddyRoots,
+  workbuddySource,
   type TraceHead,
 } from '@tracemetis/trajectory';
 import {
@@ -33,17 +36,20 @@ const sources = {
   'claude-code': claudeCodeSource,
   codex: codexSource,
   cursor: cursorSource,
+  workbuddy: workbuddySource,
 } as const satisfies Record<AgentFormat, unknown>;
 const formats = AGENT_FORMATS;
 const defaultRoots = {
   'claude-code': claudeCodeRoots,
   codex: codexRoots,
   cursor: cursorRoots,
+  workbuddy: workbuddyRoots,
 } as const satisfies Record<AgentFormat, unknown>;
 const heads = {
   'claude-code': claudeHead,
   codex: codexHead,
   cursor: cursorHead,
+  workbuddy: workbuddyHead,
 } as const satisfies Record<AgentFormat, (path: string, signal: AbortSignal) => unknown>;
 
 export interface LibraryOptions {
@@ -161,7 +167,12 @@ export class SessionLibrary {
   get scanRoots(): Readonly<Record<AgentFormat, readonly string[]>> {
     const roots = (format: AgentFormat) =>
       this.options.roots?.[format]?.map((root) => resolve(root)) ?? defaultRoots[format]();
-    return { 'claude-code': roots('claude-code'), codex: roots('codex'), cursor: roots('cursor') };
+    return {
+      'claude-code': roots('claude-code'),
+      codex: roots('codex'),
+      cursor: roots('cursor'),
+      workbuddy: roots('workbuddy'),
+    };
   }
 
   list(): SessionEntry[] {

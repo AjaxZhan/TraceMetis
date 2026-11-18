@@ -13,6 +13,7 @@ import {
 } from '@tracemetis/runtime';
 import { parseConfig as presentationConfig } from '@tracemetis/presentation';
 import { cursorIncidental, originFile } from '@tracemetis/trajectory';
+import type { AgentFormat } from '@tracemetis/web';
 import { readConfig, type UserConfig } from './config.js';
 import {
   agentFlags,
@@ -65,7 +66,7 @@ setting by default, else English. A resumed analysis keeps the language it start
 
 export interface AnalysisStart {
   readonly directory: string;
-  readonly format: 'claude-code' | 'codex' | 'cursor';
+  readonly format: AgentFormat;
   readonly source: string;
   readonly mode: 'complete' | 'live';
   readonly serve: boolean;

@@ -326,6 +326,11 @@ a:focus-visible,
   color: var(--text);
 }
 
+.chip.agent.workbuddy {
+  background: var(--run-soft);
+  color: color-mix(in srgb, var(--run) 75%, var(--text));
+}
+
 .chip.live {
   background: color-mix(in srgb, var(--live) 14%, transparent);
   color: var(--live);
