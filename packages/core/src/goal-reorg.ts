@@ -11,6 +11,7 @@ import {
   type WorkingLabels,
   type WorkingState,
 } from './goal-ops.js';
+import { languageRule } from './language.js';
 import { modelCaller } from './model-calls.js';
 import { buildConsolidationPack, type ActionRow, type DocumentSnapshot } from './working-brief.js';
 
@@ -665,16 +666,17 @@ export async function runReorg(
     const x = /^g(\d+)$/u.exec(id);
     if (x) maxGoal = Math.max(maxGoal, Number(x[1]));
   }
-  const system = reorgSystem(
-    top,
-    m.goals.get(top)!.parent == null,
-    mode,
-    maxGoal + 1,
-    lo,
-    hi,
-    options.definition,
-    options.ops,
-  );
+  const system =
+    reorgSystem(
+      top,
+      m.goals.get(top)!.parent == null,
+      mode,
+      maxGoal + 1,
+      lo,
+      hi,
+      options.definition,
+      options.ops,
+    ) + languageRule(context.locale);
   const prompt =
     `触发原因：${plan.reason}。\n\n` +
     `<file name="top_down_context.md">\n${pack.text.trimEnd()}\n</file>\n\n` +

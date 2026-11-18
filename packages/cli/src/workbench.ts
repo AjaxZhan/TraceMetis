@@ -37,11 +37,13 @@ import {
 } from './analysis-files.js';
 import { resolveAgents } from './agents.js';
 import {
+  LANGUAGES,
   STAGES,
   inlineModel,
   readConfig,
   readLegacyModels,
   type AgentSetting as SavedAgent,
+  type Language,
   type UserConfig,
 } from './config.js';
 import { configView, discoverModels, saveConfigView } from './config-editor.js';
@@ -94,6 +96,8 @@ interface AnalysisRecord {
   readonly error?: string;
   /** Agent and model flags chosen when it was started; a resume reads them from its manifest. */
   readonly agentArgs?: readonly string[];
+  /** Chosen when it was started; a resume reads it from its manifest. */
+  readonly language?: Language;
 }
 
 /** Flags of `tracemetis analyze` for choices made in the start dialog. */
@@ -489,6 +493,11 @@ export class Workbench implements WebHost {
           }
         : {}),
       ...(files && agentUsage(files).length ? { agents: agentUsage(files) } : {}),
+      ...(files?.manifest
+        ? { language: files.manifest.language ?? 'zh' }
+        : record.language
+          ? { language: record.language }
+          : {}),
       managed: !!job,
       ...(error ? { error } : {}),
       ...(state === 'complete' && files?.page
@@ -638,7 +647,11 @@ export class Workbench implements WebHost {
     if (new Set(entries).size !== entries.length)
       throw new HostError('A session is listed more than once', 409);
     const live = request.live === true;
-    const chosen = agentArgs(await readConfig(this.options.configPath), request.agents);
+    if (request.language !== undefined && !LANGUAGES.includes(request.language))
+      throw new HostError('language must be ' + LANGUAGES.join(' or '));
+    const config = await readConfig(this.options.configPath);
+    const chosen = agentArgs(config, request.agents);
+    const language = request.language ?? config.language ?? 'en';
     const started: AnalysisSummary[] = [];
     for (const entry of entries) {
       const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
@@ -655,6 +668,7 @@ export class Workbench implements WebHost {
         createdAt: new Date().toISOString(),
         origin: 'service',
         ...(chosen.length ? { agentArgs: chosen } : {}),
+        language,
       };
       await this.saveRecord(record);
       await library.linkAnalysis(entry.id, record.id);
@@ -712,9 +726,13 @@ export class Workbench implements WebHost {
     const source = files?.manifest?.sourcePath ?? record.source;
     if (!format || !source) throw new HostError('The analysis does not record its source log', 409);
     const args = [format, source, '--out', record.directory];
-    if (step === 'start') return [...args, ...(record.agentArgs ?? [])];
-    if (step === 'watch' && !files?.manifest)
-      return [...args, ...(record.agentArgs ?? []), '--watch'];
+    const first = [
+      ...args,
+      ...(record.agentArgs ?? []),
+      ...(record.language ? ['--language', record.language] : []),
+    ];
+    if (step === 'start') return first;
+    if (step === 'watch' && !files?.manifest) return [...first, '--watch'];
     const manifest = files?.manifest;
     // Resume with the models and inputs the analysis started with, not today's settings.
     const extra: string[] = [];

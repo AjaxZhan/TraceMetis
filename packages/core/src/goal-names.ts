@@ -2,6 +2,7 @@ import type { SessionStageContext } from './context.js';
 import type { ModelProvider } from './ports.js';
 import type { Row, WorkingLabels, WorkingState } from './goal-ops.js';
 import { jsonAnswer } from './incremental-goals.js';
+import { languageOf, languageRule, widthLimit } from './language.js';
 import { modelCaller } from './model-calls.js';
 
 /** display.json: the text shown in each box, by local id. */
@@ -63,6 +64,13 @@ const numbers = (s: string) => s.replace(THOUSANDS, '').replace(RATIO, ' ');
 const ZOOM_ABOVE = 22;
 const width = (s: string) =>
   Array.from(s).reduce((w, c) => w + (c.codePointAt(0)! < 128 ? 0.5 : 1), 0);
+/** Width limits in 字 for Chinese; English states them as ASCII characters. */
+const overLimit = (limit: number, locale: string) =>
+  languageOf(locale) === 'zh'
+    ? `超过 ${limit} 个字`
+    : `超过 ${widthLimit(limit, locale) * 2} 个英文字符`;
+const ENGLISH_LIMITS =
+  'Write names and conclusions in English. Names: 2–4 words, at most 24 characters. Goal conclusions: at most 36 characters; constraint conclusions: at most 48 characters.';
 const oneLine = (s: unknown) =>
   typeof s === 'string' ? s.split(/\s+/u).filter(Boolean).join(' ') : '';
 
@@ -248,6 +256,7 @@ export function checkNames(
   D: Display,
   why: ReturnType<typeof namingTodo>,
   S?: WorkingState,
+  locale = 'zh-CN',
 ): { issues: string[]; display: Display } {
   if (!R) return { issues: ['names.json 不存在或不是合法 JSON'], display: D };
   const N = nodes(L, S);
@@ -257,8 +266,9 @@ export function checkNames(
   ].join('\n');
   const have = new Set([...(source.match(NUM) ?? []), ...(numbers(source).match(NUM) ?? [])]);
   const issues: string[] = [];
+  const tooWide = (s: string, limit: number) => width(s) > widthLimit(limit, locale);
   const plain = (s: string, what: string, limit: number) => {
-    if (width(s) > limit) issues.push(`${what}超过 ${limit} 个字：${s}`);
+    if (tooWide(s, limit)) issues.push(`${what}${overLimit(limit, locale)}：${s}`);
     if (/[。.]$/u.test(s.trimEnd())) issues.push(`${what}不加句号：${s}`);
     if (PATH.test(s)) issues.push(`${what}里有路径或文件名：${s}`);
     for (const x of numbers(s).match(NUM) ?? [])
@@ -276,7 +286,7 @@ export function checkNames(
     if (!(got[gid] ?? '').trim()) issues.push(`${gid}（${w}）没有名字`);
   for (const [gid, s] of Object.entries(got)) {
     if (!N.has(gid)) issues.push(`树里没有 ${gid}`);
-    else if (width(s) > 8) issues.push(`${gid} 的名字超过 8 个字：${s}`);
+    else if (tooWide(s, 8)) issues.push(`${gid} 的名字${overLimit(8, locale)}：${s}`);
     else if (/[。.]$/u.test(s.trimEnd())) issues.push(`${gid} 的名字不加句号：${s}`);
   }
   const names: Record<string, string> = {};
@@ -363,13 +373,21 @@ export async function nameBatch(
     maxOutputTokens: options.maxOutputTokens,
     effort: 'low',
     messages: [
-      { role: 'system', content: SYSTEM.replace('{spec}', options.spec.trimEnd()) },
-      { role: 'user', content: PROMPT.replace('{tree}', tree.trimEnd()) },
+      {
+        role: 'system',
+        content: SYSTEM.replace('{spec}', options.spec.trimEnd()) + languageRule(context.locale),
+      },
+      {
+        role: 'user',
+        content:
+          PROMPT.replace('{tree}', tree.trimEnd()) +
+          (languageOf(context.locale) === 'zh' ? '' : '\n\n' + ENGLISH_LIMITS),
+      },
     ],
   });
   try {
     let answer = jsonAnswer(conversation.answer);
-    let { issues, display } = checkNames(answer, labels, D, todo, batch.state);
+    let { issues, display } = checkNames(answer, labels, D, todo, batch.state, context.locale);
     let fixRound = false;
     if (issues.length) {
       fixRound = true;
@@ -378,7 +396,7 @@ export async function nameBatch(
         'medium',
       );
       if (next !== undefined) answer = jsonAnswer(next) ?? answer;
-      ({ issues, display } = checkNames(answer, labels, D, todo, batch.state));
+      ({ issues, display } = checkNames(answer, labels, D, todo, batch.state, context.locale));
     }
     return { display, todo, fixRound, issues, tree };
   } finally {

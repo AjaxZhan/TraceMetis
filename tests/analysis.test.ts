@@ -472,6 +472,48 @@ test('resuming a complete analysis after its log grew analyzes only the new acti
   const html = await readFile(join(f.out, 'session.html'), 'utf8');
   assert.equal(embedded(html).analyses[0]!.actions.length, 19);
 });
+test('analyses are written in English by default or in the chosen language, which a resume keeps', async (t) => {
+  const english = await fixture(t, 'claude-code', 9);
+  assert.equal(await english.run(), 0, english.errors());
+  assert.equal((await json(join(english.out, 'analysis.manifest.json'))).language, 'en');
+  assert.match(
+    await readFile(join(english.out, 'goals', 'system.md'), 'utf8'),
+    /Output language: English/,
+  );
+  const names = english.model.calls.find((c) => c.phase === 'name')!;
+  assert.match(names.prompt, /Names: 2–4 words, at most 24 characters/);
+  const cards = await json(join(english.out, 'session.presentation.json'));
+  assert.equal(cards.locale, 'en');
+  assert.equal(cards.nodes[0].sections[0].heading, 'Conclusion');
+
+  const chinese = await fixture(t, 'claude-code', 9);
+  assert.equal(await chinese.run(['--language', 'zh']), 0, chinese.errors());
+  assert.doesNotMatch(
+    await readFile(join(chinese.out, 'goals', 'system.md'), 'utf8'),
+    /Output language/,
+  );
+  const zh = await json(join(chinese.out, 'session.presentation.json'));
+  assert.equal(zh.locale, 'zh-CN');
+  assert.equal(zh.nodes[0].sections[0].heading, '结论');
+
+  // Analyses from before the choice record no language; they are Chinese and resume as such.
+  const manifestPath = join(chinese.out, 'analysis.manifest.json');
+  const manifest = await json(manifestPath);
+  delete manifest.language;
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  await appendFile(chinese.input, jsonl(Array.from({ length: 4 }, (_, i) => message(9 + i))));
+  assert.equal(await chinese.run(['--resume']), 0, chinese.errors());
+  assert.equal(
+    (await json(join(chinese.out, 'session.presentation.json'))).locale,
+    'zh-CN',
+    'the resumed analysis stays Chinese',
+  );
+  const before = chinese.model.calls.length;
+  assert.equal(await chinese.run(['--resume', '--language', 'en']), 1);
+  assert.match(chinese.errors(), /differ from the saved analysis/);
+  assert.equal(chinese.model.calls.length, before);
+});
+
 test('system defaults flow through all stages and resume without injecting model overrides', async (t) => {
   const f = await fixture(t);
   delete f.configuration.agent.model;

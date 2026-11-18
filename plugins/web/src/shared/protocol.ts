@@ -143,6 +143,8 @@ export interface AnalysisSummary {
   readonly details?: { readonly done: number; readonly total: number; readonly failed: number };
   /** Agents and models of the stages this analysis runs. */
   readonly agents?: readonly AgentUsage[];
+  /** Language of its reader text; analyses from before the choice existed are Chinese. */
+  readonly language?: Language;
   /** This service process runs it and can stop it. */
   readonly managed: boolean;
   readonly error?: string;
@@ -184,7 +186,12 @@ export interface StartAnalysesRequest {
   readonly live?: boolean;
   /** Agents and models for these analyses instead of the saved settings. */
   readonly agents?: AgentChoices;
+  /** Language of the names, conclusions and detail cards; the saved default when omitted. */
+  readonly language?: Language;
 }
+
+/** Languages the reader text of an analysis is written in. */
+export type Language = 'en' | 'zh';
 
 /** `watch` resumes a started analysis live, keeping its tree, also when it was complete. */
 export type AnalysisControl = 'cancel' | 'resume' | 'finish' | 'watch';
@@ -278,6 +285,8 @@ export interface ConfigView {
   readonly engine?: string;
   /** Unset means `last`. */
   readonly prefill?: Prefill;
+  /** Default language of new analyses; unset means English. */
+  readonly language?: Language;
   /** The choices of the last analysis started from this service, if any. */
   readonly lastUsed?: AgentChoices;
   /** Default for every stage. */
@@ -311,6 +320,7 @@ export interface ProviderInput {
 export interface ConfigInput {
   readonly engine?: string;
   readonly prefill?: Prefill;
+  readonly language?: Language;
   readonly agent: AgentSetting;
   readonly stages: Readonly<Partial<Record<AnalysisStage, AgentSetting>>>;
   readonly providers: readonly ProviderInput[];

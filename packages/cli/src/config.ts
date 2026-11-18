@@ -58,11 +58,16 @@ export const DEFAULT_BUDGETS = {
 
 export const PREFILLS = ['last', 'settings'] as const;
 export type Prefill = (typeof PREFILLS)[number];
+/** Languages of the reader text an analysis writes; `en` when unset. */
+export const LANGUAGES = ['en', 'zh'] as const;
+export type Language = (typeof LANGUAGES)[number];
 
 export type UserConfig = {
   engine?: 'anyagent' | 'cli';
   /** What the web service's start dialog proposes: the last start's choices (default) or these settings. */
   prefill?: Prefill;
+  /** Language of names, conclusions and detail cards in new analyses. */
+  language?: Language;
   agent: AgentSetting;
   stages: Partial<Record<Stage, AgentSetting>>;
   providers: Record<string, ProviderConfig>;
@@ -99,6 +104,7 @@ const usage = `Usage: tracemetis config [--global] <key> [<value>]
        tracemetis config [--global] get <key> | set [--stdin] <key> [<value>] | unset <key> | list
 Keys: engine
       prefill                               ${PREFILLS.join('|')}: what the web start dialog proposes
+      language                              ${LANGUAGES.join('|')}: language of new analyses (default en)
       agent.{${agentFields.join(',')}}    default agent, provider, model and effort
       stage.<${STAGES.join('|')}>.{${agentFields.join(',')}}
       provider.<name>.{${providerFields.join(',')}}
@@ -111,6 +117,7 @@ List masks API keys. An explicit get prints the selected value.
 type Path =
   | { readonly kind: 'engine' }
   | { readonly kind: 'prefill' }
+  | { readonly kind: 'language' }
   | { readonly kind: 'agent'; readonly field: (typeof agentFields)[number] }
   | { readonly kind: 'stage'; readonly stage: Stage; readonly field: (typeof agentFields)[number] }
   | {
@@ -128,6 +135,7 @@ function keyPath(key: string): Path {
   const section = parts[0]!.toLowerCase();
   if (parts.length === 1 && section === 'engine') return { kind: 'engine' };
   if (parts.length === 1 && section === 'prefill') return { kind: 'prefill' };
+  if (parts.length === 1 && section === 'language') return { kind: 'language' };
   if (parts.length === 2 && section === 'agent') {
     const field = pick(agentFields, parts[1]);
     if (field) return { kind: 'agent', field };
@@ -159,7 +167,7 @@ function keyPath(key: string): Path {
 }
 
 const label = (path: Path) =>
-  path.kind === 'engine' || path.kind === 'prefill'
+  path.kind === 'engine' || path.kind === 'prefill' || path.kind === 'language'
     ? path.kind
     : path.kind === 'agent'
       ? `agent.${path.field}`
@@ -172,7 +180,10 @@ function check(path: Path, value: unknown): asserts value is string {
   if (typeof value !== 'string' || !value.trim() || /[\r\n\0]/u.test(value))
     throw new Error(`Expected a non-empty single-line value for ${key}`);
   const field =
-    path.kind === 'engine' || path.kind === 'prefill' || path.kind === 'budget'
+    path.kind === 'engine' ||
+    path.kind === 'prefill' ||
+    path.kind === 'language' ||
+    path.kind === 'budget'
       ? path.kind
       : path.field;
   switch (field) {
@@ -182,6 +193,10 @@ function check(path: Path, value: unknown): asserts value is string {
     case 'prefill':
       if (!PREFILLS.some((p) => p === value))
         throw new Error('prefill must be ' + PREFILLS.join(' or '));
+      break;
+    case 'language':
+      if (!LANGUAGES.some((l) => l === value))
+        throw new Error('language must be ' + LANGUAGES.join(' or '));
       break;
     case 'client':
       if (!AGENT_CLIENTS.some((c) => c === value))
@@ -240,6 +255,9 @@ function setPath(config: UserConfig, path: Path, value: unknown) {
     case 'prefill':
       config.prefill = value as Prefill;
       return;
+    case 'language':
+      config.language = value as Language;
+      return;
     case 'agent':
       setAgent(config.agent, path.field, value);
       return;
@@ -273,6 +291,8 @@ function unsetPath(config: UserConfig, path: Path): boolean {
       return drop(config, 'engine');
     case 'prefill':
       return drop(config, 'prefill');
+    case 'language':
+      return drop(config, 'language');
     case 'agent':
       return drop(config.agent, path.field);
     case 'stage': {
@@ -442,6 +462,7 @@ export async function readConfig(path = defaultConfigPath()): Promise<UserConfig
       switch (k) {
         case 'engine':
         case 'prefill':
+        case 'language':
           setPath(config, { kind: k }, v);
           break;
         case 'agent':
@@ -509,6 +530,7 @@ export function serializeConfig(config: UserConfig): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (config.engine) out.engine = config.engine;
   if (config.prefill) out.prefill = config.prefill;
+  if (config.language) out.language = config.language;
   if (Object.keys(config.agent).length) out.agent = { ...config.agent };
   const stages = STAGES.filter((s) => config.stages[s] && Object.keys(config.stages[s]).length);
   if (stages.length) out.stages = Object.fromEntries(stages.map((s) => [s, config.stages[s]]));
@@ -522,6 +544,7 @@ function entries(config: UserConfig) {
   const result = new Map<string, string>();
   if (config.engine) result.set('engine', config.engine);
   if (config.prefill) result.set('prefill', config.prefill);
+  if (config.language) result.set('language', config.language);
   for (const field of agentFields) {
     const value = config.agent[field];
     if (value) result.set('agent.' + field, value);

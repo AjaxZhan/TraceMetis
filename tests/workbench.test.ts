@@ -546,6 +546,10 @@ test('start dialog choices become analysis flags, are validated and are remember
     }),
     /Unsupported agent/,
   );
+  await assert.rejects(
+    workbench.startAnalyses({ sessions: [entry.id], language: 'fr' as 'en' }),
+    /language must be en or zh/,
+  );
   assert.equal(calls.length, 0);
 
   const agents = {
@@ -555,7 +559,12 @@ test('start dialog choices become analysis flags, are validated and are remember
       present: { client: 'claude' },
     },
   };
-  const [started] = await workbench.startAnalyses({ sessions: [entry.id], agents });
+  const [started] = await workbench.startAnalyses({
+    sessions: [entry.id],
+    agents,
+    language: 'zh',
+  });
+  assert.equal(started!.language, 'zh');
   const deadline = Date.now() + 10_000;
   while (!calls.length && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
   const args = calls[0]!;
@@ -568,6 +577,7 @@ test('start dialog choices become analysis flags, are validated and are remember
   assert.equal(flag('--name_effort'), 'low');
   assert.equal(flag('--present_agent'), 'claude');
   assert.ok(!args.includes('--label_agent'), 'stages without a choice follow the default');
+  assert.equal(flag('--language'), 'zh');
   assert.deepEqual((await workbench.config()).lastUsed, agents);
 
   // A run that failed before writing anything starts again with the same choices.
@@ -589,4 +599,20 @@ test('start dialog choices become analysis flags, are validated and are remember
   const settled = { agent: { provider: 'gw', model: 'opus-x', effort: 'high' }, stages: {} };
   assert.deepEqual((await workbench.config()).lastUsed, settled);
   assert.deepEqual(JSON.parse(await readFile(lastPath, 'utf8')), settled);
+
+  // Without a choice, an analysis is written in the saved language, else in English.
+  const languageOf = async () => {
+    while ((await workbench.analyses()).some((a) => a.managed) && Date.now() < deadline)
+      await new Promise((r) => setTimeout(r, 20));
+    const count = calls.length;
+    const [next] = await workbench.startAnalyses({ sessions: [entry.id] });
+    while (calls.length === count && Date.now() < deadline)
+      await new Promise((r) => setTimeout(r, 20));
+    const last = calls.at(-1)!;
+    return [next!.language, last[last.indexOf('--language') + 1]];
+  };
+  assert.deepEqual(await languageOf(), ['en', 'en']);
+  await writeFile(configPath, JSON.stringify({ ...config, language: 'zh' }));
+  assert.equal((await workbench.config()).language, 'zh');
+  assert.deepEqual(await languageOf(), ['zh', 'zh']);
 });

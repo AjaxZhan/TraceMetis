@@ -145,6 +145,11 @@ agent, provider, model and effort (`--label_agent`, `--present_model`, …; `--a
 user’s Agent configuration unless a provider is chosen. The command validates every stage's agent, model and
 provider before starting model calls.
 
+Goal names, conclusions and detail cards are written in English by default. `--language zh`
+writes them in Chinese, and `tracemetis config language zh` makes Chinese the default. A
+resumed analysis keeps the language it started with; analyses made before this option
+existed are Chinese.
+
 The output directory must be new. To continue an interrupted run, repeat the
 same command with `--resume`. Accepted goal batches and completed cards are
 reused; an incomplete card starts a fresh three-turn conversation. `--rounds`
@@ -311,6 +316,7 @@ tracemetis config model.quick.effort low
 tracemetis config agent.model opus
 tracemetis config stage.name.model quick
 tracemetis config stage.present.client codex
+tracemetis config language zh                         # en (default) or zh
 tracemetis config --list
 ```
 

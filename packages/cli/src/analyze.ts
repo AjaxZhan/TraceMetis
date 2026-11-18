@@ -4,7 +4,13 @@ import { dirname, basename, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { GoalRun, writeJson, writeText, type GoalProgress, type GoalRunView } from './goal-run.js';
 import { parseArgs } from 'node:util';
-import { type SessionStageContext } from '@tracemetis/runtime';
+import {
+  isLanguage,
+  languageRule,
+  localeOf,
+  type Language,
+  type SessionStageContext,
+} from '@tracemetis/runtime';
 import { AnyAgentModelProvider } from '@tracemetis/model-anyagent';
 import { CliModelProvider } from '@tracemetis/model-cli';
 import { budgetOf, readConfig, type UserConfig } from './config.js';
@@ -117,6 +123,7 @@ export async function runGoalAnalysis(
         compact_window: { type: 'string', default: '36' },
         batch_min: { type: 'string', default: '22' },
         batch_max: { type: 'string', default: '34' },
+        language: { type: 'string' },
       },
     });
     const [format, input] = parsed.positionals;
@@ -149,10 +156,11 @@ export async function runGoalAnalysis(
       !Number.isSafeInteger(batch.min) ||
       !Number.isSafeInteger(batch.max) ||
       batch.min < 1 ||
-      batch.max < batch.min
+      batch.max < batch.min ||
+      (flags.language !== undefined && !isLanguage(flags.language))
     ) {
       output.stderr(
-        `Usage: tracemetis analyze-goals <${FORMAT_USAGE}> <trace.jsonl> --out <session.goals.json> [--standards_dir <repo>] [--engine cli|anyagent] [--agent claude|codex|pi|cursor] [--provider <name>] [--model <model>] [--effort low|medium|high] [--<label|organize|name>_{agent,provider,model,effort} <value>] [--watch | --finish] [--material <reference.md>] [--rounds 3] [--no_names] [--no_reorg] [--compact_window 36] [--batch_min 22] [--batch_max 34] [--run_dir <directory>] [--state_dir <directory>] [--resume]\n`,
+        `Usage: tracemetis analyze-goals <${FORMAT_USAGE}> <trace.jsonl> --out <session.goals.json> [--standards_dir <repo>] [--engine cli|anyagent] [--agent claude|codex|pi|cursor] [--provider <name>] [--model <model>] [--effort low|medium|high] [--<label|organize|name>_{agent,provider,model,effort} <value>] [--watch | --finish] [--language en|zh] [--material <reference.md>] [--rounds 3] [--no_names] [--no_reorg] [--compact_window 36] [--batch_min 22] [--batch_max 34] [--run_dir <directory>] [--state_dir <directory>] [--resume]\n`,
       );
       return 2;
     }
@@ -186,17 +194,27 @@ export async function runGoalAnalysis(
         throw new Error('Duplicate reference document name ' + name);
       materials[name] = await readFile(path, 'utf8');
     }
-    const { system, names, definition, ops } = goalStandards(
-      await readStandards(flags.standards_dir),
-      materials,
-    );
+    // A resumed run keeps its language; runs from before the choice existed are Chinese.
+    const savedLanguage = flags.resume
+      ? (
+          (await savedJson(join(runDirectory, 'manifest.json'))) as
+            { language?: Language } | undefined
+        )?.language
+      : undefined;
+    const language: Language =
+      (flags.language as Language | undefined) ??
+      (flags.resume ? (savedLanguage ?? 'zh') : (config.language ?? 'en'));
+    const locale = localeOf(language);
+    const standards = goalStandards(await readStandards(flags.standards_dir), materials);
+    const { names, definition, ops } = standards;
+    const system = standards.system + languageRule(locale);
     const naming = !flags.no_names;
     // Each budget applies to one caller: the user-turn and labeler calls of a batch, or its naming.
     const context: SessionStageContext = {
       runId: 'goals/' + stamp,
       sessionId: '',
       revision: 1,
-      locale: 'zh-CN',
+      locale,
       signal,
       budget: { ...budgetOf(config, 'goals'), maxRepairRounds: rounds - 1 },
     };
@@ -307,6 +325,7 @@ export async function runGoalAnalysis(
       ),
       systemHash: digest(system),
       namesHash: digest(names),
+      ...(language === 'zh' ? {} : { language }),
     };
     if (flags.resume) {
       const saved = (await savedJson(join(runDirectory, 'manifest.json'))) as

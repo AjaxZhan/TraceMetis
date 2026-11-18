@@ -27,6 +27,7 @@ import {
   type WorkingState,
 } from './goal-ops.js';
 import { planReorgs, runReorg, type ReorgRecord, type ReorganizerOptions } from './goal-reorg.js';
+import { languageRule } from './language.js';
 import { modelCaller, type ModelCaller } from './model-calls.js';
 import {
   actionRows,
@@ -662,7 +663,15 @@ export async function analyzeGoalBatch(
     viewInput,
     tree,
     async (system, prompt) =>
-      (await calls.once(request(system, [{ role: 'user', content: prompt }], 'low'))).content,
+      (
+        await calls.once(
+          request(
+            system + languageRule(context.locale),
+            [{ role: 'user', content: prompt }],
+            'low',
+          ),
+        )
+      ).content,
   );
   const view = batchView(viewInput, tree, notes);
   await options.onView?.(view);

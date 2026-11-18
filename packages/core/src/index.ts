@@ -75,3 +75,13 @@ export {
   type NamingResult,
 } from './goal-names.js';
 export { modelCaller, type ModelCaller } from './model-calls.js';
+export {
+  LANGUAGES,
+  isLanguage,
+  languageOf,
+  languageRule,
+  localeOf,
+  widthLimit,
+  widthScale,
+  type Language,
+} from './language.js';

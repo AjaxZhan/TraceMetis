@@ -25,6 +25,7 @@ import {
 import { api } from '../api.js';
 import type { Page } from '../app.js';
 import { h, modal, replace, toast, type Child } from '../dom.js';
+import { LANGUAGE_OPTIONS } from './start.js';
 
 interface DraftProvider {
   name: string;
@@ -46,6 +47,8 @@ interface Draft extends AgentRows {
   engine: string;
   /** Empty means `last`, the default. */
   prefill: string;
+  /** Empty means English, the default. */
+  language: string;
   providers: DraftProvider[];
   /** The fields each budget has, as typed; empty means the default. */
   budgets: Record<BudgetName, Partial<Record<BudgetField, string>>>;
@@ -136,6 +139,7 @@ function draftOf(view: ConfigView): Draft {
   return {
     engine: view.engine ?? '',
     prefill: view.prefill ?? '',
+    language: view.language ?? '',
     ...rowsOf(view.agent, view.stages),
     providers: view.providers.map((p) => ({
       name: p.name,
@@ -179,9 +183,11 @@ function providerInput(p: DraftProvider): ProviderInput {
 function inputOf(draft: Draft): ConfigInput {
   const engine = opt(draft.engine);
   const prefill = draft.prefill === 'last' || draft.prefill === 'settings' ? draft.prefill : '';
+  const language = draft.language === 'en' || draft.language === 'zh' ? draft.language : '';
   return {
     ...(engine ? { engine } : {}),
     ...(prefill ? { prefill } : {}),
+    ...(language ? { language } : {}),
     agent: settingOf(draft.agent),
     stages: Object.fromEntries(
       STAGES.flatMap((s) => (isEmpty(draft.stages[s]) ? [] : [[s, settingOf(draft.stages[s])]])),
@@ -240,6 +246,7 @@ function preview(draft: Draft): string {
   const out: Record<string, unknown> = {};
   if (input.engine) out.engine = input.engine;
   if (input.prefill) out.prefill = input.prefill;
+  if (input.language) out.language = input.language;
   if (Object.keys(input.agent).length) out.agent = input.agent;
   if (Object.keys(input.stages).length) out.stages = input.stages;
   if (input.providers.length)
@@ -291,6 +298,7 @@ function savingOne(saved: Draft, draft: Draft, kind: Kind, item: Item, remove: b
 const isDefault = (d: Draft) =>
   !d.engine &&
   !d.prefill &&
+  !d.language &&
   rowsIn(d).every(isEmpty) &&
   BUDGET_NAMES.every((b) => Object.values(d.budgets[b]).every((v) => !v.trim()));
 
@@ -337,11 +345,12 @@ export const settingsPage: Page = (container, ctx) => {
     {
       class: 'button quiet',
       title:
-        'Clear what new analyses propose, the default and each stage’s agent, provider, model and effort, the budgets and the engine. Providers stay. Save to apply.',
+        'Clear what new analyses propose, their language, the default and each stage’s agent, provider, model and effort, the budgets and the engine. Providers stay. Save to apply.',
       onclick: () => {
         if (!draft) return;
         draft.engine = '';
         draft.prefill = '';
+        draft.language = '';
         draft.agent = rowOf(undefined);
         for (const s of STAGES) draft.stages[s] = rowOf(undefined);
         for (const b of BUDGET_NAMES)
@@ -1045,6 +1054,11 @@ export const settingsPage: Page = (container, ctx) => {
           'New analyses propose',
           'Starting an analysis always shows these choices for confirmation first.',
           choices(PREFILL_OPTIONS, d.prefill, 'last', (x) => (d.prefill = x)),
+        ),
+        field(
+          'Language of analyses',
+          'The language of box names, conclusions and detail cards. The start dialog proposes the language of the session’s last analysis, else this one.',
+          choices(LANGUAGE_OPTIONS, d.language, 'en', (x) => (d.language = x)),
         ),
         agentsHolder,
         h(

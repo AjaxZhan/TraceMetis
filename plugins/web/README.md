@@ -27,7 +27,10 @@ Select one or more sessions and choose **Analyze** (a completed log) or **Watch 
 thinking effort of the default and of each stage for confirmation, in the same table as
 Settings. It proposes the choices of the last analysis started here,
 or the saved settings when **New analyses propose** in Settings says so (`prefill` in the
-file). An empty choice keeps what Settings say. **Manage providers** opens Settings
+file). An empty choice keeps what Settings say. The dialog also asks for the language of
+the names, conclusions and cards, English or Chinese. It proposes the language of the
+session's last analysis, else **Language of analyses** in Settings (`language` in the file),
+else English. **Manage providers** opens Settings
 in another tab, and what is saved there appears in the open dialog. Live analyses start at once; completed ones run two at a
 time. A watched analysis can be finished from its page once the agent has ended, which runs
 the final batch and the detail cards.

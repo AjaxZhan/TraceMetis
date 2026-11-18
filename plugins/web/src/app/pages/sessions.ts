@@ -16,9 +16,11 @@ import {
   blocked,
   followButton,
   isActive,
+  lastLanguage,
   startAnalyses,
   tokens,
   watchButton,
+  type StartOptions,
 } from './start.js';
 
 const PAGE = 200;
@@ -33,6 +35,10 @@ export const sessionsPage: Page = (container, ctx) => {
   /** The analysis running or queued for a session; a second one is not started. */
   const busy = (s: SessionEntry) => runs.get(s.id)?.find(active);
   const startable = (s: SessionEntry) => !blocked(s) && !busy(s);
+  const startOptions: StartOptions = {
+    runCount: (s) => Math.max(runs.get(s.id)?.length ?? 0, s.analyses.length),
+    lastLanguage: (s) => lastLanguage(runs.get(s.id)),
+  };
   let loaded = false;
   let limit = PAGE;
   const selected = new Set<string>();
@@ -672,12 +678,7 @@ export const sessionsPage: Page = (container, ctx) => {
             },
             count ? 'Re-analyze' : 'Analyze',
           ),
-        !reason &&
-          !running &&
-          live &&
-          watchButton(ctx, s, latest, {
-            runCount: (e) => Math.max(runs.get(e.id)?.length ?? 0, e.analyses.length),
-          }),
+        !reason && !running && live && watchButton(ctx, s, latest, startOptions),
       ),
     );
   }
@@ -721,7 +722,7 @@ export const sessionsPage: Page = (container, ctx) => {
 
   function confirmStart(chosen: readonly SessionEntry[], live: boolean) {
     startAnalyses(ctx, chosen, live, {
-      runCount: (s) => Math.max(runs.get(s.id)?.length ?? 0, s.analyses.length),
+      ...startOptions,
       started: () => {
         for (const s of chosen) selected.delete(s.id);
       },

@@ -7,6 +7,8 @@ import {
   parseEvents,
   parseGoalSnapshot,
   parsePresentation,
+  isLanguage,
+  type Language,
   type StageProgress,
 } from '@tracemetis/runtime';
 import { parseConfig as presentationConfig } from '@tracemetis/presentation';
@@ -35,7 +37,7 @@ const usage = `Usage: tracemetis analyze <${FORMAT_USAGE}> <trace.jsonl> --out <
   [--material <file>] [--standards_dir <directory>] [--rounds 3]
   [--no_reorg] [--compact_window 36] [--batch_min 22] [--batch_max 34]
   [--concurrency 3] [--state_dir <directory>] [--resume] [--retry_output_tokens <limit>]
-  [--watch [--poll_ms 1000] | --finish] [--no_serve] [--port <port>]
+  [--watch [--poll_ms 1000] | --finish] [--language en|zh] [--no_serve] [--port <port>]
 
 Analyze one completed log through AnyAgent. Each batch of 22–34 actions is labeled with one ops
 call, checked by the program and fixed in the same conversation; the labeler sees recent
@@ -57,6 +59,8 @@ the flags without a stage, else the stage's saved setting, else the saved defaul
 "tracemetis config"). A provider and its model are chosen together: a model given without a
 provider runs on the agent's own login. A provider is one saved in the settings.
 Use --resume with the same input and model settings to continue an interrupted run.
+--language sets the language of names, conclusions and detail cards: the saved "language"
+setting by default, else English. A resumed analysis keeps the language it started with.
 `;
 
 export interface AnalysisStart {
@@ -248,6 +252,7 @@ export async function runAnalysis(
           retry_output_tokens: { type: 'string' },
           watch: { type: 'boolean' },
           finish: { type: 'boolean' },
+          language: { type: 'string' },
           poll_ms: { type: 'string' },
           no_serve: { type: 'boolean' },
           port: { type: 'string' },
@@ -266,6 +271,7 @@ export async function runAnalysis(
       !v.out ||
       !isFormat(format) ||
       (v.watch && v.finish) ||
+      (v.language !== undefined && !isLanguage(v.language)) ||
       (v.poll_ms !== undefined && !v.watch) ||
       (port !== undefined && (!Number.isSafeInteger(port) || port < 0 || port > 65535))
     ) {
@@ -275,18 +281,22 @@ export async function runAnalysis(
     // Following a growing log, and finishing one, read the original file instead of a copy.
     live = !!(v.watch || v.finish);
     watching = !!v.watch;
-    if (v.resume && !live) {
-      const saved = await readFile(join(resolve(v.out), 'analysis.manifest.json'), 'utf8').then(
-        (text) => JSON.parse(text) as { mode?: string },
-        () => undefined,
+    const savedManifest = v.resume
+      ? await readFile(join(resolve(v.out), 'analysis.manifest.json'), 'utf8').then(
+          (text) => JSON.parse(text) as { mode?: string; language?: Language },
+          () => undefined,
+        )
+      : undefined;
+    if (!live && savedManifest?.mode === 'live')
+      throw new Error(
+        'This analysis follows a live log; resume it with --watch, or with --finish once the agent has ended',
       );
-      if (saved?.mode === 'live')
-        throw new Error(
-          'This analysis follows a live log; resume it with --watch, or with --finish once the agent has ended',
-        );
-    }
     signal.throwIfAborted();
     const config = host.configuration ?? (await readConfig());
+    // A resumed analysis keeps its language; analyses from before the choice existed are Chinese.
+    const language: Language =
+      (v.language as Language | undefined) ??
+      (savedManifest ? (savedManifest.language ?? 'zh') : (config.language ?? 'en'));
     const agents = resolveAgents(config, {
       ...agentOverrides(v),
       present: agentOverride(v, 'present_'),
@@ -340,6 +350,7 @@ export async function runAnalysis(
       format,
       sourcePath: inputPath,
       ...(live ? { mode: 'live' } : {}),
+      language,
       engine: 'anyagent',
       agents: used,
       goals: { batch, compactWindow, reorg: !v.no_reorg },
@@ -390,11 +401,12 @@ export async function runAnalysis(
       const savedHashes = { ...saved.inputHashes };
       delete savedHashes[SNAPSHOT];
       // A complete analysis may go on as a live one; a live one is never resumed as complete.
-      const comparable = (m: typeof manifest) => ({
+      const comparable = ({ language, ...m }: typeof manifest) => ({
         ...m,
         mode: undefined,
         agents: agentIdentity(m.agents, m.serviceBindings),
         serviceBindings: undefined,
+        language: (language as Language | undefined) ?? 'zh',
       });
       if (
         identity(comparable({ ...saved, inputHashes: savedHashes })) !==
@@ -461,6 +473,8 @@ export async function runAnalysis(
         join(directory, 'inputs/standards'),
         '--engine',
         'anyagent',
+        '--language',
+        language,
         ...(watching ? ['--watch', ...(v.poll_ms ? ['--poll_ms', v.poll_ms] : [])] : ['--finish']),
         '--rounds',
         String(rounds),
@@ -524,6 +538,8 @@ export async function runAnalysis(
         presentationDirectory,
         '--concurrency',
         v.concurrency!,
+        '--language',
+        language,
         ...stateArgs,
         ...materialArgs,
         ...(v.retry_output_tokens ? ['--retry_output_tokens', v.retry_output_tokens] : []),

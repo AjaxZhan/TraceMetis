@@ -1,4 +1,5 @@
 import type { Claim, DetailSection, NodePresentation, Presentation } from '@tracemetis/core';
+import { languageOf, widthLimit } from '@tracemetis/core';
 import type { PresentationContext } from './context.js';
 
 export function record(v: unknown): Record<string, unknown> {
@@ -64,11 +65,12 @@ export function display(value: unknown, ctx: PresentationContext, locale: string
     rows.map((r) => string(r.id)),
     [...ctx.aliases.values()],
   );
+  const limit = (max: number) => widthLimit(max, locale);
   const nodes: NodePresentation[] = ctx.entities.map((entity) => {
     const r = rows.find((n) => n.id === ctx.aliases.get(entity.id))!;
     const isGoal = 'parentId' in entity;
     const result = claim(r.result, ctx);
-    short(result.text, isGoal ? 12 : 16);
+    short(result.text, limit(isGoal ? 12 : 16));
     // Numerical provenance is a syntactic guard, not a semantic fact review.
     for (const number of result.text.match(/\d+(?:\.\d+)?/g) ?? [])
       if (!Array.from(ctx.sourceText.matchAll(/\d+(?:\.\d+)?/g), (m) => m[0]).includes(number))
@@ -81,14 +83,18 @@ export function display(value: unknown, ctx: PresentationContext, locale: string
     );
     return {
       target: { kind: isGoal ? 'goal' : 'constraint', id: entity.id },
-      title: short(r.title, 8),
+      title: short(r.title, limit(8)),
       summary: materialize(result, ctx),
       versions: expected.map((v) => {
         const row = versions.find((r) => r.version === v.version);
         if (!row) throw new Error('Expected numeric version ' + v.version);
         const line = claim(row.line, ctx);
-        short(line.text, 20);
-        return { version: v.version, title: short(row.title, 8), line: materialize(line, ctx) };
+        short(line.text, limit(20));
+        return {
+          version: v.version,
+          title: short(row.title, limit(8)),
+          line: materialize(line, ctx),
+        };
       }),
       sections: [],
     };
@@ -177,9 +183,31 @@ export function layout(value: unknown, draft: Card): Layout {
   if (sections.length !== draft.sections.length) throw new Error('Layout dropped a section');
   return { lead: 'summary', sections };
 }
-export function sections(draft: Card, plan: Layout, ctx: PresentationContext): DetailSection[] {
+/** Fixed words of a detail card, in the language of its text. */
+const CARD_WORDS = {
+  zh: {
+    summary: '结论',
+    columns: ['项目', '说明', '依据性质'],
+    basis: { observed: '日志可见', reported: 'Agent 自述', inferred: '推断' },
+    colon: '：',
+  },
+  en: {
+    summary: 'Conclusion',
+    columns: ['Item', 'Details', 'Basis'],
+    basis: { observed: 'Seen in the log', reported: 'Reported by the agent', inferred: 'Inferred' },
+    colon: ': ',
+  },
+} as const;
+
+export function sections(
+  draft: Card,
+  plan: Layout,
+  ctx: PresentationContext,
+  locale = 'zh-CN',
+): DetailSection[] {
+  const words = CARD_WORDS[languageOf(locale)];
   return [
-    { heading: '结论', blocks: [{ kind: 'text', claim: materialize(draft.summary, ctx) }] },
+    { heading: words.summary, blocks: [{ kind: 'text', claim: materialize(draft.summary, ctx) }] },
     ...plan.sections.map((p, i): DetailSection => {
       const original = draft.sections[i]!,
         facts = p.facts.map((id) => original.facts.find((f) => f.id === id)!);
@@ -189,12 +217,8 @@ export function sections(draft: Card, plan: Layout, ctx: PresentationContext): D
           blocks: [
             {
               kind: 'table',
-              columns: ['项目', '说明', '依据性质'],
-              rows: facts.map((f) => [
-                f.label,
-                f.text,
-                { observed: '日志可见', reported: 'Agent 自述', inferred: '推断' }[f.basis],
-              ]),
+              columns: [...words.columns],
+              rows: facts.map((f) => [f.label, f.text, words.basis[f.basis]]),
               evidence: [...new Set(facts.flatMap((f) => f.refs))].map((r) => ctx.sources.get(r)!),
             },
           ],
@@ -216,7 +240,10 @@ export function sections(draft: Card, plan: Layout, ctx: PresentationContext): D
             {
               kind: 'list',
               ordered: false,
-              items: facts.map((f) => ({ ...materialize(f, ctx), text: f.label + '：' + f.text })),
+              items: facts.map((f) => ({
+                ...materialize(f, ctx),
+                text: f.label + words.colon + f.text,
+              })),
             },
           ],
         };
@@ -224,7 +251,7 @@ export function sections(draft: Card, plan: Layout, ctx: PresentationContext): D
         heading: original.heading,
         blocks: facts.map((f) => ({
           kind: 'text',
-          claim: { ...materialize(f, ctx), text: f.label + '：' + f.text },
+          claim: { ...materialize(f, ctx), text: f.label + words.colon + f.text },
         })),
       };
     }),

@@ -10,6 +10,9 @@ import {
   parseGoalSnapshot,
   parsePresentation,
   validateSessionView,
+  isLanguage,
+  localeOf,
+  type Language,
   type SessionStageContext,
   type StageProgress,
 } from '@tracemetis/runtime';
@@ -30,7 +33,7 @@ import { resolveAgents, type AgentChoice } from './agents.js';
 import type { CliOutput } from './index.js';
 
 const usage =
-  'Usage: tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl> --out <presentation.json> --run_dir <directory> [--html <session.html>] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--agent claude|codex|pi|cursor] [--provider <name>] [--model <model>] [--effort low|medium|high] [--concurrency 3] [--state_dir <directory>] [--resume] [--retry_output_tokens <limit>]\n';
+  'Usage: tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl> --out <presentation.json> --run_dir <directory> [--html <session.html>] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--agent claude|codex|pi|cursor] [--provider <name>] [--model <model>] [--effort low|medium|high] [--concurrency 3] [--language en|zh] [--state_dir <directory>] [--resume] [--retry_output_tokens <limit>]\n';
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 async function jsonl(path: string): Promise<unknown[]> {
   return (await readFile(path, 'utf8'))
@@ -78,6 +81,7 @@ export async function runPresentation(
           concurrency: { type: 'string', default: '3' },
           retry_output_tokens: { type: 'string' },
           resume: { type: 'boolean' },
+          language: { type: 'string' },
           help: { type: 'boolean', short: 'h' },
         },
       }),
@@ -93,7 +97,8 @@ export async function runPresentation(
       !v.actions ||
       !v.out ||
       v.html === '' ||
-      !v.run_dir
+      !v.run_dir ||
+      (v.language !== undefined && !isLanguage(v.language))
     ) {
       output.stderr(usage);
       return 2;
@@ -162,6 +167,14 @@ export async function runPresentation(
     } finally {
       await handle.close();
     }
+    const manifestPath = join(directory, 'manifest.json');
+    // A resumed run keeps its language; runs from before the choice existed are Chinese.
+    const saved = v.resume
+      ? (JSON.parse(await readFile(manifestPath, 'utf8')) as { language?: Language })
+      : undefined;
+    const language: Language =
+      (v.language as Language | undefined) ??
+      (saved ? (saved.language ?? 'zh') : (config.language ?? 'en'));
     const binding = service ? services[service]! : undefined;
     const manifest = {
       version: 1,
@@ -182,8 +195,8 @@ export async function runPresentation(
       stages: named
         ? [detailsPlugin.manifest.id]
         : [displayPlugin.manifest.id, detailsPlugin.manifest.id],
+      ...(language === 'zh' ? {} : { language }),
     };
-    const manifestPath = join(directory, 'manifest.json');
     // A tree that grew since keeps the cards whose inputs did not change; only the settings
     // must match.
     const settings = (value: typeof manifest) => {
@@ -192,11 +205,7 @@ export async function runPresentation(
       delete rest.displayHash;
       return hash(rest);
     };
-    if (
-      v.resume &&
-      settings(JSON.parse(await readFile(manifestPath, 'utf8')) as typeof manifest) !==
-        settings(manifest)
-    )
+    if (saved && settings(saved as typeof manifest) !== settings(manifest))
       throw new Error('Resume models, service binding or sources differ from saved manifest');
     await writeJson(manifestPath, manifest);
     await mkdir(join(directory, 'agent-calls'), { recursive: true });
@@ -227,7 +236,7 @@ export async function runPresentation(
       runId: snapshot.runId,
       sessionId: snapshot.sessionId,
       revision: snapshot.revision,
-      locale: 'zh-CN',
+      locale: localeOf(language),
       signal,
       ...(host.onProgress ? { onProgress: host.onProgress } : {}),
       budget: budgetOf(config, 'presentation'),

@@ -1,7 +1,9 @@
 import {
   estimateTokens,
   type AnalysisSummary,
+  type ConfigOption,
   type ConfigView,
+  type Language,
   type SessionEntry,
 } from '../../shared/protocol.js';
 import { api } from '../api.js';
@@ -101,9 +103,28 @@ export function watchButton(
   );
 }
 
+export const LANGUAGE_OPTIONS: readonly ConfigOption[] = [
+  {
+    id: 'en',
+    label: 'English',
+    description: 'Names, conclusions and detail cards in English.',
+  },
+  {
+    id: 'zh',
+    label: '中文',
+    description: 'Names, conclusions and detail cards in Chinese.',
+  },
+];
+
+/** The language of the latest analysis that records one, from analyses oldest first. */
+export const lastLanguage = (analyses: readonly AnalysisSummary[] | undefined) =>
+  analyses?.findLast((a) => a.language)?.language;
+
 export interface StartOptions {
   /** Analyses each session already has; a repeat is confirmed first. */
   readonly runCount: (s: SessionEntry) => number;
+  /** The language of the session's last analysis, proposed before the saved default. */
+  readonly lastLanguage?: (s: SessionEntry) => Language | undefined;
   readonly started?: (started: readonly AnalysisSummary[]) => void;
 }
 
@@ -201,6 +222,33 @@ function chooseAgents(
   let picker: ReturnType<typeof agentPicker> | undefined;
   const agents = h('div', { class: 'agents-choice' }, h('p', { class: 'muted' }, 'Loading…'));
   const note = h('span', { class: 'muted small' });
+  // The sessions' last language when they agree, else the saved default, else English.
+  const previous = chosen.map((s) => options.lastLanguage?.(s));
+  const agreed = previous.every((l) => l === previous[0]) ? previous[0] : undefined;
+  let language: Language | undefined;
+  const languageNote = h('span', { class: 'muted small' });
+  const languageChoices = h('div', { class: 'choices', role: 'radiogroup' });
+  const showLanguage = () =>
+    languageChoices.replaceChildren(
+      ...LANGUAGE_OPTIONS.map((o) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            role: 'radio',
+            class: `choice${language === o.id ? ' on' : ''}`,
+            'aria-checked': String(language === o.id),
+            title: `Write this analysis in ${o.label}`,
+            onclick: () => {
+              language = o.id as Language;
+              showLanguage();
+            },
+          },
+          h('b', null, o.label),
+          h('span', null, o.description),
+        ),
+      ),
+    );
   const checked = () => {
     const problem = picker?.problem();
     start.disabled = !picker || !!problem;
@@ -219,6 +267,17 @@ function chooseAgents(
           ? 'Prefilled with the choices of your last analysis.'
           : 'Prefilled from Settings.';
       agents.replaceChildren(picker.element);
+    }
+    if (!language) {
+      language = agreed ?? view.language ?? 'en';
+      languageNote.textContent = agreed
+        ? chosen.length === 1
+          ? 'Prefilled with the language of this session’s last analysis.'
+          : 'Prefilled with the language of these sessions’ last analyses.'
+        : view.language
+          ? 'Prefilled with the default from Settings.'
+          : 'English is the default; Settings can change it.';
+      showLanguage();
     }
     picker.show(view);
     checked();
@@ -273,6 +332,13 @@ function chooseAgents(
       h(
         'section',
         { class: 'agents-section' },
+        h('div', { class: 'agents-head' }, h('h3', null, 'Language')),
+        languageNote,
+        languageChoices,
+      ),
+      h(
+        'section',
+        { class: 'agents-section' },
         h(
           'div',
           { class: 'agents-head' },
@@ -317,6 +383,7 @@ function chooseAgents(
       const started = await api.post<AnalysisSummary[]>('/api/analyses', {
         sessions: chosen.map((s) => s.id),
         ...(live ? { live: true } : {}),
+        ...(language ? { language } : {}),
         agents: picker.value(),
       });
       dialog.close();

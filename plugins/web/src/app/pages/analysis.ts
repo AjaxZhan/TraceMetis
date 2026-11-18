@@ -22,7 +22,14 @@ import {
   showLog,
   stateBadge,
 } from './common.js';
-import { blocked, followButton, isActive, startAnalyses, watchButton } from './start.js';
+import {
+  blocked,
+  followButton,
+  isActive,
+  lastLanguage,
+  startAnalyses,
+  watchButton,
+} from './start.js';
 
 export const analysisPage: Page = (container, ctx, id) => {
   if (!id) {
@@ -129,8 +136,11 @@ export const analysisPage: Page = (container, ctx, id) => {
     const own = runsBySession(all).get(s.id) ?? [];
     const idle = !own.some(active) && !(current && active(current));
     const startable = idle && !blocked(s);
-    const runCount = (e: SessionEntry) =>
-      Math.max(runsBySession(all).get(e.id)?.length ?? 0, e.analyses.length);
+    const options = {
+      runCount: (e: SessionEntry) =>
+        Math.max(runsBySession(all).get(e.id)?.length ?? 0, e.analyses.length),
+      lastLanguage: (e: SessionEntry) => lastLanguage(runsBySession(all).get(e.id)),
+    };
     return [
       followButton(s, loadSession),
       startable &&
@@ -138,12 +148,12 @@ export const analysisPage: Page = (container, ctx, id) => {
           'button',
           {
             class: 'button small',
-            onclick: () => startAnalyses(ctx, [s], false, { runCount }),
+            onclick: () => startAnalyses(ctx, [s], false, options),
             title: 'Start another analysis of this session from the beginning; this one is kept',
           },
           'Re-analyze',
         ),
-      startable && isActive(s) && watchButton(ctx, s, current, { runCount }),
+      startable && isActive(s) && watchButton(ctx, s, current, options),
     ];
   };
   const showButtons = () => {

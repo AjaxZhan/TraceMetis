@@ -13,6 +13,7 @@ export {
   validateSessionView,
 } from '@tracemetis/core';
 export type { Action, GoalSnapshot, SessionStageContext, StageProgress } from '@tracemetis/core';
+export { isLanguage, languageOf, languageRule, localeOf, type Language } from '@tracemetis/core';
 export type {
   DiscoveredTrace,
   ExportInput,

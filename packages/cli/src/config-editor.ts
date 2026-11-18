@@ -149,6 +149,7 @@ export async function configView(path: string): Promise<ConfigView> {
     exists: await exists(path),
     ...(config.engine ? { engine: config.engine } : {}),
     ...(config.prefill ? { prefill: config.prefill } : {}),
+    ...(config.language ? { language: config.language } : {}),
     agent: { ...config.agent },
     stages: Object.fromEntries(
       STAGES.flatMap((s) => (config.stages[s] ? [[s, { ...config.stages[s] }]] : [])),
@@ -205,6 +206,7 @@ export async function saveConfigView(path: string, input: ConfigInput): Promise<
           apply(config, `budget.${name}.${field}`, value);
     if (input.engine) apply(config, 'engine', input.engine);
     if (input.prefill) apply(config, 'prefill', input.prefill);
+    if (input.language) apply(config, 'language', input.language);
     const providers = new Set<string>();
     for (const provider of input.providers) {
       const name = unique('Provider', providers, provider?.name);

@@ -47,6 +47,8 @@ export interface AnalysisManifest {
   readonly format?: 'claude-code' | 'codex' | 'cursor';
   readonly sourcePath?: string;
   readonly mode?: 'live';
+  /** Absent in analyses from before the choice existed, which are Chinese. */
+  readonly language?: 'en' | 'zh';
   /** A stage the analysis skips is null. */
   readonly agents?: Readonly<Partial<Record<AnalysisStage, AgentRecord | null>>>;
   /** Archived inputs by path inside the analysis directory. */
