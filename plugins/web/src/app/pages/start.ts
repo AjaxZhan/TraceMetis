@@ -50,7 +50,7 @@ export function followButton(s: SessionEntry, changed: () => void): HTMLElement 
   return h(
     'button',
     {
-      class: `button small${s.follow ? ' following' : ''}`,
+      class: `button small follow${s.follow ? ' following' : ''}`,
       'aria-pressed': String(!!s.follow),
       title: s.follow
         ? 'Following: new actions are added to the latest analysis by themselves, at once when 22 have gathered, otherwise once the log has been quiet for a minute. Click to stop following.'

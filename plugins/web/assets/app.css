@@ -208,8 +208,38 @@ a:focus-visible,
   font-size: 12.5px;
 }
 
+/*
+ * Button roles: primary (filled) is the next step, such as Continue or Finish; soft opens a
+ * result or starts a first analysis; running, live and follow carry their state colors;
+ * plain white is secondary and quiet is for utilities such as Log.
+ */
+.button.soft {
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.button.soft:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+}
+
+.button.running {
+  border-color: color-mix(in srgb, var(--run) 40%, transparent);
+  background: var(--run-soft);
+  color: var(--run);
+}
+
+.button.running:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--run) 22%, var(--surface));
+}
+
 .button.danger {
   color: var(--bad);
+}
+
+.button.danger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--bad) 45%, transparent);
+  background: var(--bad-soft);
 }
 
 .button.live {
@@ -217,10 +247,25 @@ a:focus-visible,
   color: var(--live);
 }
 
-.button.following {
-  border-color: color-mix(in srgb, var(--live) 50%, transparent);
-  background: color-mix(in srgb, var(--live) 12%, transparent);
-  color: var(--live);
+.button.live:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--live) 10%, var(--surface));
+}
+
+.button.follow {
+  border-color: color-mix(in srgb, var(--ok) 50%, transparent);
+  color: var(--ok);
+}
+
+.button.follow:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ok) 10%, var(--surface));
+}
+
+.button.follow.following {
+  background: var(--ok-soft);
+}
+
+.button.follow.following:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ok) 22%, var(--surface));
 }
 
 .icon-button {
@@ -1007,6 +1052,10 @@ table.sessions {
 
 .analysis-row .buttons {
   justify-content: flex-start;
+}
+
+.analysis-head .buttons > :last-child {
+  margin-left: 8px;
 }
 
 /* Log is always last; it sits at the right edge, apart from the actions. */

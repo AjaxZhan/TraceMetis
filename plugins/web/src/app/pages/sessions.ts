@@ -620,7 +620,7 @@ export const sessionsPage: Page = (container, ctx) => {
           ? h(
               'a',
               {
-                class: 'button small primary',
+                class: 'button small running',
                 href: `#/analysis/${encodeURIComponent(running.id)}`,
                 title: 'Open the analysis in progress',
               },
@@ -631,7 +631,7 @@ export const sessionsPage: Page = (container, ctx) => {
               h(
                 'a',
                 {
-                  class: `button small${next ? '' : ' primary'}`,
+                  class: 'button small soft',
                   href: `#/analysis/${encodeURIComponent(latestId)}`,
                   title: latest
                     ? `Latest analysis · ${STATE_LABEL[latest.state]} · ${stamp(latest.createdAt)}`
@@ -656,7 +656,7 @@ export const sessionsPage: Page = (container, ctx) => {
           h(
             'button',
             {
-              class: 'button small',
+              class: count ? 'button small' : 'button small soft',
               onclick: () => confirmStart([s], false),
               title: count
                 ? 'Start another analysis from the beginning; earlier ones are kept'

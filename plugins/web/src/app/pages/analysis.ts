@@ -166,10 +166,11 @@ export const analysisPage: Page = (container, ctx, id) => {
         log: () => showLog(path, summary.title ?? summary.id),
         exportHref: `${path}/export`,
         open: false,
+        extra:
+          session && session.id === summary.session
+            ? sessionButtons(session).filter((b) => b !== false)
+            : [],
       }),
-      ...(session && session.id === summary.session
-        ? sessionButtons(session).filter((b) => b !== false)
-        : []),
     );
   };
   const showSummary = (summary: AnalysisSummary) => {

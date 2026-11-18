@@ -101,6 +101,8 @@ export interface ButtonOptions {
   readonly exportHref: string;
   /** Include a link to the viewer. */
   readonly open: boolean;
+  /** More buttons, placed before Log so that Log stays last. */
+  readonly extra?: readonly HTMLElement[];
 }
 
 /**
@@ -138,7 +140,7 @@ export function analysisButtons(s: AnalysisSummary, options: ButtonOptions): HTM
       h(
         'a',
         {
-          class: `button small${next ? '' : ' primary'}`,
+          class: 'button small soft',
           href: `#/analysis/${encodeURIComponent(s.id)}`,
           title: 'Open the goal tree, the details and the timeline',
         },
@@ -151,6 +153,7 @@ export function analysisButtons(s: AnalysisSummary, options: ButtonOptions): HTM
         s.mode === 'live' ? 'Stop watching' : 'Stop',
         'Stop after saving the committed batches; you can resume later',
         () => options.control('cancel'),
+        'danger',
       ),
     );
   // An ended run has no job here, but any process may resume or finish it.
@@ -182,6 +185,7 @@ export function analysisButtons(s: AnalysisSummary, options: ButtonOptions): HTM
         'Export HTML',
       ),
     );
+  result.push(...(options.extra ?? []));
   result.push(button('Log', 'Show the analysis log', options.log, 'quiet'));
   return result;
 }
