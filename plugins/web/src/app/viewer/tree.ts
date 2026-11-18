@@ -14,7 +14,14 @@ export interface TreeHandlers {
   toggle(key: string, open: boolean): void;
   focus(key: string): void;
   expandList(key: string): void;
+  /** The scale changed, by the wheel or a button. */
+  zoomed(scale: number): void;
 }
+
+const MIN_ZOOM = 0.2;
+const MAX_ZOOM = 2;
+/** Pointer travel before a press on the canvas becomes a pan instead of a click. */
+const PAN_THRESHOLD = 4;
 
 export interface TreeRender {
   readonly model: TreeModel;
@@ -79,6 +86,60 @@ export class TreeView {
     });
     new ResizeObserver(() => this.fitSizer()).observe(this.content);
     new ResizeObserver(() => this.fitSizer()).observe(this.element);
+    this.element.addEventListener('wheel', (event) => this.wheel(event), { passive: false });
+    this.element.addEventListener('pointerdown', (event) => this.pan(event));
+  }
+
+  /** The wheel zooms around the pointer; Shift+wheel and sideways swipes still scroll. */
+  private wheel(event: WheelEvent) {
+    if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+    event.preventDefault();
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.element.clientHeight : 1;
+    const delta = Math.max(-100, Math.min(100, event.deltaY * unit));
+    this.zoomTo(this.zoom * Math.exp(-delta * 0.0015), event.clientX, event.clientY);
+  }
+
+  /** Dragging the canvas, or a block, moves the view; a press that does not move is a click. */
+  private pan(event: PointerEvent) {
+    if (event.button !== 0 || event.pointerType === 'touch') return;
+    if ((event.target as Element).closest('[data-act], a, button, input, textarea, select')) return;
+    const view = this.element;
+    const start = {
+      x: event.clientX,
+      y: event.clientY,
+      left: view.scrollLeft,
+      top: view.scrollTop,
+    };
+    let moved = false;
+    const move = (e: PointerEvent) => {
+      const dx = e.clientX - start.x;
+      const dy = e.clientY - start.y;
+      if (!moved) {
+        if (Math.hypot(dx, dy) < PAN_THRESHOLD) return;
+        moved = true;
+        view.setPointerCapture(e.pointerId);
+        view.classList.add('panning');
+      }
+      view.scrollLeft = start.left - dx;
+      view.scrollTop = start.top - dy;
+    };
+    const swallow = (e: Event) => {
+      e.stopPropagation();
+      e.preventDefault();
+    };
+    const end = () => {
+      view.removeEventListener('pointermove', move);
+      view.removeEventListener('pointerup', end);
+      view.removeEventListener('pointercancel', end);
+      if (!moved) return;
+      view.classList.remove('panning');
+      // The click that ends a pan must not select the block under the pointer.
+      view.addEventListener('click', swallow, { capture: true, once: true });
+      setTimeout(() => view.removeEventListener('click', swallow, { capture: true }), 0);
+    };
+    view.addEventListener('pointermove', move);
+    view.addEventListener('pointerup', end);
+    view.addEventListener('pointercancel', end);
   }
 
   private click(event: Event) {
@@ -103,9 +164,24 @@ export class TreeView {
   }
 
   setZoom(zoom: number) {
-    this.zoom = Math.max(0.3, Math.min(1.6, zoom));
+    this.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
+    if (Math.abs(this.zoom - 1) < 0.001) this.zoom = 1;
     this.content.style.transform = this.zoom === 1 ? '' : `scale(${this.zoom})`;
     this.fitSizer();
+    this.handlers.zoomed(this.zoom);
+  }
+
+  /** Zooms keeping the point under (clientX, clientY), or the middle of the canvas, in place. */
+  zoomTo(zoom: number, clientX?: number, clientY?: number) {
+    const view = this.element;
+    const rect = view.getBoundingClientRect();
+    const ox = clientX === undefined ? view.clientWidth / 2 : clientX - rect.left;
+    const oy = clientY === undefined ? view.clientHeight / 2 : clientY - rect.top;
+    const x = (view.scrollLeft + ox) / this.zoom;
+    const y = (view.scrollTop + oy) / this.zoom;
+    this.setZoom(zoom);
+    view.scrollLeft = x * this.zoom - ox;
+    view.scrollTop = y * this.zoom - oy;
   }
 
   /** Scale so the whole tree width fits the canvas, without enlarging it. */
