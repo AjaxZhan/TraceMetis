@@ -702,7 +702,10 @@ export class Workbench implements WebHost {
     return t.summary!;
   }
 
-  /** Arguments of `tracemetis analyze` for a new run, a resume, or finishing a live one. */
+  /**
+   * Arguments of `tracemetis analyze` for a new run, a resume, or finishing a live one.
+   * Watching a started analysis resumes it live, also when it was a complete one.
+   */
   private arguments(t: Tracked, step: 'start' | 'watch' | 'resume' | 'finish'): string[] {
     const { record, files } = t;
     const format = files?.manifest?.format ?? record.format;
@@ -710,7 +713,8 @@ export class Workbench implements WebHost {
     if (!format || !source) throw new HostError('The analysis does not record its source log', 409);
     const args = [format, source, '--out', record.directory];
     if (step === 'start') return [...args, ...(record.agentArgs ?? [])];
-    if (step === 'watch') return [...args, ...(record.agentArgs ?? []), '--watch'];
+    if (step === 'watch' && !files?.manifest)
+      return [...args, ...(record.agentArgs ?? []), '--watch'];
     const manifest = files?.manifest;
     // Resume with the models and inputs the analysis started with, not today's settings.
     const extra: string[] = [];
@@ -731,7 +735,8 @@ export class Workbench implements WebHost {
         extra.push('--material', join(record.directory, name));
     const resume = files?.manifest ? ['--resume'] : [];
     if (step === 'finish') return [...args, ...resume, ...extra, '--finish'];
-    return [...args, ...resume, ...extra, ...(t.summary?.mode === 'live' ? ['--watch'] : [])];
+    const live = step === 'watch' || t.summary?.mode === 'live';
+    return [...args, ...resume, ...extra, ...(live ? ['--watch'] : [])];
   }
 
   private enqueue(t: Tracked, args: readonly string[]) {
@@ -847,6 +852,27 @@ export class Workbench implements WebHost {
           ),
         );
         break;
+      case 'watch': {
+        if (job || foreign) throw new HostError('The analysis is already running', 409);
+        if (!t.files?.manifest)
+          throw new HostError('The analysis never started; start a new one instead', 409);
+        const session = t.record.session;
+        const busy = [...this.tracked.values()].some(
+          (o) =>
+            o !== t &&
+            session !== undefined &&
+            o.record.session === session &&
+            (this.jobs.has(o.record.id) || o.files?.active),
+        );
+        if (busy) throw new HostError('Another analysis of this session is running', 409);
+        // Keep the tree and go on live: new batches as the agent writes, Finish to complete it.
+        if (t.record.mode !== 'live') {
+          t.record = { ...t.record, mode: 'live' };
+          await this.saveRecord(t.record).catch(() => {});
+        }
+        this.enqueue(t, this.arguments(t, 'watch'));
+        break;
+      }
       case 'finish':
         if ((t.files?.manifest?.mode ?? t.record.mode) !== 'live')
           throw new HostError('Only live analyses are finished by hand', 409);

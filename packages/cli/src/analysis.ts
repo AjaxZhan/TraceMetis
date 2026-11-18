@@ -389,8 +389,10 @@ export async function runAnalysis(
       // Older analyses recorded a hash of the copy; it is checked against the original instead.
       const savedHashes = { ...saved.inputHashes };
       delete savedHashes[SNAPSHOT];
+      // A complete analysis may go on as a live one; a live one is never resumed as complete.
       const comparable = (m: typeof manifest) => ({
         ...m,
+        mode: undefined,
         agents: agentIdentity(m.agents, m.serviceBindings),
         serviceBindings: undefined,
       });
@@ -404,6 +406,8 @@ export async function runAnalysis(
       for (const [name, expected] of Object.entries(manifest.inputHashes))
         if (digest(await readFile(join(directory, name))) !== expected)
           throw new Error('Archived input was changed: ' + name);
+      if (watching && saved.mode !== 'live')
+        await writeJson(manifestPath, { ...saved, mode: 'live' });
       if (copied) await refresh();
     } else {
       for (const [name, bytes] of Object.entries(inputs)) {

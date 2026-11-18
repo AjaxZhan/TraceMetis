@@ -66,6 +66,41 @@ export function followButton(s: SessionEntry, changed: () => void): HTMLElement 
   );
 }
 
+/**
+ * Watch live for a session the agent still writes to. It goes on with `target`, the analysis
+ * shown or the latest one, keeping its tree; a session without a usable tree starts a new one.
+ * A stopped live analysis already offers Resume watching, so it gets no second button.
+ */
+export function watchButton(
+  ctx: AppContext,
+  s: SessionEntry,
+  target: AnalysisSummary | undefined,
+  options: StartOptions,
+): HTMLElement | undefined {
+  if (target?.mode === 'live' && target.state !== 'complete') return undefined;
+  const keep = !!target && target.batches > 0;
+  return h(
+    'button',
+    {
+      class: 'button small live',
+      title: keep
+        ? 'The agent wrote to this session in the last 10 minutes: keep this goal tree and add batches to it while the agent works; finished batches are kept. Finish completes it again.'
+        : 'The agent wrote to this session in the last 10 minutes: build the tree while it keeps working',
+      onclick: () => {
+        if (!keep) return startAnalyses(ctx, [s], true, options);
+        void api
+          .post<AnalysisSummary>(`/api/analyses/${encodeURIComponent(target.id)}/watch`)
+          .then((summary) => {
+            options.started?.([summary]);
+            ctx.navigate(`#/analysis/${encodeURIComponent(summary.id)}`);
+          })
+          .catch((error: Error) => toast(error.message, 'error'));
+      },
+    },
+    'Watch live',
+  );
+}
+
 export interface StartOptions {
   /** Analyses each session already has; a repeat is confirmed first. */
   readonly runCount: (s: SessionEntry) => number;

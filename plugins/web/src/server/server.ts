@@ -217,7 +217,7 @@ class AnalysisStream {
 }
 
 const formats = new Set<AgentFormat>(AGENT_FORMATS);
-const controls = new Set<AnalysisControl>(['cancel', 'resume', 'finish']);
+const controls = new Set<AnalysisControl>(['cancel', 'resume', 'finish', 'watch']);
 
 /**
  * Serves the app and its API to the local browser. Every API request needs the access token,

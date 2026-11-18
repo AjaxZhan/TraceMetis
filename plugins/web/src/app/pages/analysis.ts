@@ -22,7 +22,7 @@ import {
   showLog,
   stateBadge,
 } from './common.js';
-import { blocked, followButton, isActive, startAnalyses } from './start.js';
+import { blocked, followButton, isActive, startAnalyses, watchButton } from './start.js';
 
 export const analysisPage: Page = (container, ctx, id) => {
   if (!id) {
@@ -143,18 +143,7 @@ export const analysisPage: Page = (container, ctx, id) => {
           },
           'Re-analyze',
         ),
-      startable &&
-        isActive(s) &&
-        h(
-          'button',
-          {
-            class: 'button small live',
-            onclick: () => startAnalyses(ctx, [s], true, { runCount }),
-            title:
-              'The agent wrote to this session in the last 10 minutes: start a new analysis that builds the tree while it keeps working',
-          },
-          'Watch live',
-        ),
+      startable && isActive(s) && watchButton(ctx, s, current, { runCount }),
     ];
   };
   const showButtons = () => {
@@ -168,7 +157,7 @@ export const analysisPage: Page = (container, ctx, id) => {
         open: false,
         extra:
           session && session.id === summary.session
-            ? sessionButtons(session).filter((b) => b !== false)
+            ? sessionButtons(session).filter((b) => b instanceof HTMLElement)
             : [],
       }),
     );

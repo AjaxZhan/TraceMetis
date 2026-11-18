@@ -186,7 +186,8 @@ export interface StartAnalysesRequest {
   readonly agents?: AgentChoices;
 }
 
-export type AnalysisControl = 'cancel' | 'resume' | 'finish';
+/** `watch` resumes a started analysis live, keeping its tree, also when it was complete. */
+export type AnalysisControl = 'cancel' | 'resume' | 'finish' | 'watch';
 
 /** Messages on `/api/events`. */
 export type ServiceEvent =

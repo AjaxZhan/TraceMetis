@@ -11,7 +11,15 @@ import { api } from '../api.js';
 import type { Page } from '../app.js';
 import { bytes, compact, h, plural, relative, replace, stamp, toast } from '../dom.js';
 import { STATE_LABEL, active, continueButton, runsBySession, sessionRunsHref } from './common.js';
-import { basename, blocked, followButton, isActive, startAnalyses, tokens } from './start.js';
+import {
+  basename,
+  blocked,
+  followButton,
+  isActive,
+  startAnalyses,
+  tokens,
+  watchButton,
+} from './start.js';
 
 const PAGE = 200;
 
@@ -667,15 +675,9 @@ export const sessionsPage: Page = (container, ctx) => {
         !reason &&
           !running &&
           live &&
-          h(
-            'button',
-            {
-              class: 'button small live',
-              onclick: () => confirmStart([s], true),
-              title: 'Build the tree while the agent keeps working',
-            },
-            'Watch live',
-          ),
+          watchButton(ctx, s, latest, {
+            runCount: (e) => Math.max(runs.get(e.id)?.length ?? 0, e.analyses.length),
+          }),
       ),
     );
   }

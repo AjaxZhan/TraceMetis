@@ -97,7 +97,8 @@ under `subagents/` starts with a copy of its parent's conversation; that copy is
 so a side chat shows only its own requests.
 
 Select one, several or all sessions, then choose **Analyze** for completed logs or
-**Watch live** for an agent that is still running. Each block appears when its batch
+**Watch live** for an agent that is still running; a session that already has a tree goes on
+from it instead of starting over. Each block appears when its batch
 is committed; changed, moved and removed blocks are marked briefly, and large trees
 fold to fit the canvas. A finished analysis replays batch by batch and exports as
 one HTML file. **Settings** edits `~/.tracemetis/config.json` without showing stored

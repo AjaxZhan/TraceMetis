@@ -918,6 +918,48 @@ test('a live session grows its tree as the log is written and finishes on reques
   assert.equal(manifest.inputHashes['inputs/session.jsonl'], undefined, 'live logs are not frozen');
 });
 
+test('watching a complete analysis keeps its tree and goes on live until finished', async (t) => {
+  const f = await fixture(t, 'claude-code', 9);
+  const { workbench, summary } = await service(f);
+  const entry = await workbench.importSession(f.input);
+  const [started] = await workbench.startAnalyses({ sessions: [entry.id] });
+  const id = started!.id;
+  const log = async () => (await workbench.log(id)).join('\n');
+  const complete = await until(
+    async () => {
+      const s = await summary(id);
+      return ['complete', 'failed'].includes(s.state) && !s.managed && s;
+    },
+    'the complete analysis',
+    log,
+  );
+  assert.equal(complete.state, 'complete', await log());
+  const before = (await workbench.analysis(id)).frames.map((frame) => frame.actions);
+
+  await workbench.control(id, 'watch');
+  await assert.rejects(workbench.control(id, 'watch'), /already running/);
+  await until(async () => (await summary(id)).state === 'watching' && true, 'watching', log);
+  assert.equal((await summary(id)).mode, 'live');
+  await appendFile(f.input, jsonl(Array.from({ length: 8 }, (_, i) => message(9 + i))));
+  await until(async () => (await summary(id)).observedActions === 17, 'the appended actions', log);
+  await workbench.control(id, 'finish');
+  const done = await until(
+    async () => {
+      const s = await summary(id);
+      return ['complete', 'failed'].includes(s.state) && !s.managed && s;
+    },
+    'the finished analysis',
+    log,
+  );
+  assert.equal(done.state, 'complete', await log());
+  assert.equal(done.analyzedActions, 17);
+  const after = (await workbench.analysis(id)).frames.map((frame) => frame.actions);
+  assert.deepEqual(after.slice(0, before.length), before, 'earlier batches are kept');
+  assert.equal(after.at(-1)!.to, 17);
+  const manifest = await json(join(done.directory, 'analysis.manifest.json'));
+  assert.equal(manifest.mode, 'live');
+});
+
 test('a command-line analysis shows its tree in a temporary viewer that closes with the run', async (t) => {
   const f = await fixture(t, 'claude-code', 9);
   const work = join(f.root, 'work');

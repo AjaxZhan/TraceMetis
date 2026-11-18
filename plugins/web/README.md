@@ -49,6 +49,12 @@ An analysis page has the same session buttons in its header: **Follow**, **Re-an
 while the session was written in the last 10 minutes, **Watch live**. Re-analyze and Watch live
 are hidden while an analysis of the session runs.
 
+Watch live on a session that already has a tree keeps it: the analysis shown, or in Sessions
+the latest one, goes on as a live analysis from its last committed batch, and **Finish**
+completes it again. Only a session without a usable tree starts a new analysis; Re-analyze
+always does. On the command line, `tracemetis analyze … --out <dir> --resume --watch` does the
+same for a complete analysis.
+
 The agents table in Settings and in the start dialog has a row for the default and one per
 stage: an agent, a provider (empty is the agent's own login), a model name and a thinking
 effort. Empty fields fall back to the default row, and their labels say to what. A provider
