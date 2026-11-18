@@ -161,7 +161,7 @@ export async function runGoalAnalysis(
       (flags.language !== undefined && !isLanguage(flags.language))
     ) {
       output.stderr(
-        `Usage: tracemetis analyze-goals <${FORMAT_USAGE}> <trace.jsonl> --out <session.goals.json> [--standards_dir <repo>] [--engine cli|anyagent] [--agent claude|codex|pi|cursor] [--provider <name>] [--model <model>] [--effort low|medium|high] [--<label|organize|name>_{agent,provider,model,effort} <value>] [--watch | --finish] [--language en|zh] [--material <reference.md>] [--rounds 3] [--no_names] [--no_reorg] [--compact_window 36] [--batch_min 22] [--batch_max 34] [--run_dir <directory>] [--state_dir <directory>] [--resume]\n`,
+        `Usage: tracemetis analyze-goals <${FORMAT_USAGE}> <trace.jsonl> --out <session.goals.json> [--standards_dir <repo>] [--engine cli|anyagent] [--agent claude|codex|pi|cursor|codebuddy] [--provider <name>] [--model <model>] [--effort low|medium|high] [--<label|organize|name>_{agent,provider,model,effort} <value>] [--watch | --finish] [--language en|zh] [--material <reference.md>] [--rounds 3] [--no_names] [--no_reorg] [--compact_window 36] [--batch_min 22] [--batch_max 34] [--run_dir <directory>] [--state_dir <directory>] [--resume]\n`,
       );
       return 2;
     }

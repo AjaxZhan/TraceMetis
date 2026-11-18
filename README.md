@@ -472,18 +472,23 @@ artifact layout, EOF behavior and validation procedure.
 
 ### Agent backends and persistent sessions
 
-`--engine anyagent` supports the agents `claude`, `codex`, `pi` and
-`cursor`. Each batch starts a labeler; fix rounds continue its session. Naming
+`--engine anyagent` supports the agents `claude`, `codex`, `pi`, `cursor` and
+`codebuddy`. Each batch starts a labeler; fix rounds continue its session. Naming
 and each consolidation run in their own sessions with their stage's agent and
 model. Each request carries a reasoning effort (see [stages](#stages-agents-and-models)).
-Claude applies it through the SDK and the CLI's `--effort`, and the Codex CLI
-through `model_reasoning_effort`; the other SDK backends keep their configured
-effort. With Claude on user settings, the SDK system prompt is
-not delivered, so the instructions are placed in a `<system>` block at the top
-of the first prompt instead (`inlineInstructions`). The SDK profile disables tools,
-interactive requests and project context. Claude, Pi and Cursor SDKs are installed
-with the plugin. Codex needs `codex` on PATH with environment-free App Server
-threads (tested with 0.167.2).
+Claude applies it through the SDK and the CLI's `--effort`, CodeBuddy through the
+`--effort` of each turn's session, and the Codex CLI through `model_reasoning_effort`;
+the other SDK backends keep their configured effort. With Claude on user settings,
+the SDK system prompt is not delivered, so the instructions are placed in a `<system>`
+block at the top of the first prompt instead (`inlineInstructions`). The SDK profile
+disables tools, interactive requests and project context. Claude, Pi, Cursor and
+CodeBuddy SDKs are installed with the plugin. Codex needs `codex` on PATH with
+environment-free App Server threads (tested with 0.167.2).
+
+CodeBuddy runs the CodeBuddy Code SDK (`@tencent-ai/agent-sdk`) with your CodeBuddy
+login and `CODEBUDDY_CONFIG_DIR` (default `~/.codebuddy`), where its transcripts stay.
+The instructions replace its system prompt; no tools, MCP servers, settings or
+`CODEBUDDY.md` memory reach the session.
 
 AnyAgent records and workspaces use `~/.tracemetis/agents/<backend>/`:
 
@@ -507,16 +512,16 @@ provider disables Claude user settings for that call and uses the provider's
 credentials. Child environment overrides never mutate the host's `process.env`.
 
 Providers come from the saved configuration. Claude uses Anthropic
-Messages, Codex uses Responses, and Pi supports Chat Completions and Anthropic
-Messages. Cursor does not support custom endpoints.
+Messages, Codex uses Responses, CodeBuddy uses Chat Completions, and Pi supports
+Chat Completions and Anthropic Messages. Cursor does not support custom endpoints.
 
 The default engine is AnyAgent. The optional `--engine cli` supports Claude and
 Codex and also inherits user configuration. Every call starts an independent
 process and supplies the request context again. AnyAgent provides conversation
 continuation during labeler fix rounds.
 
-Reported usage is required. Claude requests an output-token limit; all four
-SDK backends and both CLI backends check output usage at completion. Input
+Reported usage is required. Claude and CodeBuddy request an output-token limit; all
+five SDK backends and both CLI backends check output usage at completion. Input
 usage is accounted after each response. The run budget covers labeling, user-turn
 decisions, consolidation and naming. A call that takes longer than 240 seconds
 fails and is retried. SDK metadata records run/session IDs and requested/reported model

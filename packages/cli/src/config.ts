@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { CliOutput } from './index.js';
 
-export const AGENT_CLIENTS = ['claude', 'codex', 'pi', 'cursor'] as const;
+export const AGENT_CLIENTS = ['claude', 'codex', 'pi', 'cursor', 'codebuddy'] as const;
 /**
  * Model-driven stages of tree building. Turning the log into actions is mechanical and has no
  * agent: `label` groups actions into goal blocks, `organize` consolidates blocks, `name`

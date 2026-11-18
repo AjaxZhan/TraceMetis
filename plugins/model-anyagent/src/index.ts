@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import {
   AnyAgent,
   ClaudeAdapter,
+  CodeBuddyAdapter,
   CodexAdapter,
   CursorAdapter,
   PiAdapter,
@@ -21,8 +22,9 @@ import type {
   RunContext,
 } from '@tracemetis/core';
 import { claudeAdapter } from './claude.js';
+import { codebuddyAdapter } from './codebuddy.js';
 
-export type AgentClient = 'claude' | 'codex' | 'pi' | 'cursor';
+export type AgentClient = 'claude' | 'codex' | 'pi' | 'cursor' | 'codebuddy';
 export type Services = Record<string, LlmServiceConfig>;
 
 /** The SDK validates URLs, service names and compatible protocols before opening a session. */
@@ -50,7 +52,13 @@ export function validateServiceBindings(
 ): void {
   const runtime = new AnyAgent({
     services,
-    adapters: [new ClaudeAdapter(), new CodexAdapter(), new PiAdapter(), new CursorAdapter()],
+    adapters: [
+      new ClaudeAdapter(),
+      new CodexAdapter(),
+      new PiAdapter(),
+      new CursorAdapter(),
+      new CodeBuddyAdapter(),
+    ],
   });
   const available = runtime.modelServices();
   for (const { client, service } of bindings) {
@@ -175,7 +183,7 @@ export class AnyAgentModelProvider implements ModelProvider {
   private labeler?: Session;
   private busy = false;
   private readonly conversations = new Set<ModelConversation>();
-  /** Effort of the call in progress; only the Claude backend applies it. */
+  /** Effort of the call in progress; the Claude and CodeBuddy backends apply it. */
   private effort: Effort | undefined;
 
   private resumeId: string | undefined;
@@ -205,6 +213,7 @@ export class AnyAgentModelProvider implements ModelProvider {
       codex: () => new CodexAdapter(),
       pi: () => new PiAdapter(),
       cursor: () => new CursorAdapter(),
+      codebuddy: () => codebuddyAdapter(undefined, effort),
     };
     const runtime = new AnyAgent({
       adapters: [typeof adapter === 'function' ? adapter(effort) : (adapter ?? adapters[client]())],

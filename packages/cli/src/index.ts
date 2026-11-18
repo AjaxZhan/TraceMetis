@@ -21,12 +21,12 @@ Usage: tracemetis [--help | --version]
 
        tracemetis analyze-goals <format> <trace.jsonl> --out <session.goals.json>
          [--standards_dir <repo>] [--engine cli|anyagent] [--rounds 3] [--watch | --finish] [--material <path>]
-         [--agent claude|codex|pi|cursor] [--model <model>] [--<stage>_agent <agent>] [--<stage>_model <model>]
+         [--agent claude|codex|pi|cursor|codebuddy] [--model <model>] [--<stage>_agent <agent>] [--<stage>_model <model>]
          [--no_names] [--run_dir <directory>] [--resume]
        tracemetis goals <actions.jsonl> --candidate <snapshot.json> --out <session.goals.json>
        tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl>
          --out <presentation.json> --run_dir <directory> [--html <session.html>]
-         [--model <model>] [--agent claude|codex|pi|cursor] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--resume]
+         [--model <model>] [--agent claude|codex|pi|cursor|codebuddy] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--resume]
 
 <format> is claude-code, codex, cursor or workbuddy.
 Analyze trajectories in incremental batches. Use --finish when the run has ended,

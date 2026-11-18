@@ -31,7 +31,7 @@ import type { CliOutput } from './index.js';
 import { FORMAT_USAGE, isFormat } from './trajectory.js';
 
 const usage = `Usage: tracemetis analyze <${FORMAT_USAGE}> <trace.jsonl> --out <directory>
-  [--agent claude|codex|pi|cursor] [--provider <name>] [--model <model>]
+  [--agent claude|codex|pi|cursor|codebuddy] [--provider <name>] [--model <model>]
   [--effort low|medium|high]
   [--<stage>_agent <agent>] [--<stage>_provider <name>] [--<stage>_model <model>]
   [--<stage>_effort <effort>]   with <stage> label, organize, name or present
