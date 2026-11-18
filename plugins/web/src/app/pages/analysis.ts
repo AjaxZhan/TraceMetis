@@ -4,6 +4,7 @@ import type {
   AnalysisControl,
   AnalysisEvent,
   AnalysisSummary,
+  SessionEntry,
 } from '../../shared/protocol.js';
 import { decodeFrames } from '../../shared/timeline.js';
 import { api, listen } from '../api.js';
@@ -17,9 +18,11 @@ import {
   describe,
   runsBySession,
   sessionRunsHref,
+  active,
   showLog,
   stateBadge,
 } from './common.js';
+import { blocked, followButton, isActive, startAnalyses } from './start.js';
 
 export const analysisPage: Page = (container, ctx, id) => {
   if (!id) {
@@ -63,19 +66,39 @@ export const analysisPage: Page = (container, ctx, id) => {
       ),
     );
   };
+  /** The library entry of the analyzed session, known only in service mode. */
+  let session: SessionEntry | undefined;
+  const loadSession = () => {
+    const sid = current?.session;
+    if (ctx.state.mode !== 'service' || !sid) return;
+    void api.get<SessionEntry[]>('/api/sessions').then(
+      (list) => {
+        session = list.find((s) => s.id === sid);
+        showButtons();
+      },
+      () => {},
+    );
+  };
   if (ctx.state.mode === 'service') {
     void api.get<AnalysisSummary[]>('/api/analyses').then(
       (items) => {
         all = items;
         showRuns();
+        showButtons();
       },
       () => {},
     );
   }
-  const offAnalyses = ctx.on((event) => {
-    if (event.type !== 'analyses') return;
-    all = event.analyses;
-    showRuns();
+  let reload: ReturnType<typeof setTimeout> | undefined;
+  const offEvents = ctx.on((event) => {
+    if (event.type === 'analyses') {
+      all = event.analyses;
+      showRuns();
+      showButtons();
+    } else if (event.type === 'sessions') {
+      clearTimeout(reload);
+      reload = setTimeout(loadSession, 400);
+    }
   });
   container.append(
     h(
@@ -101,7 +124,56 @@ export const analysisPage: Page = (container, ctx, id) => {
       toast((error as Error).message, 'error');
     }
   };
+  /** Follow, Re-analyze and Watch live act on the session, as on the Sessions page. */
+  const sessionButtons = (s: SessionEntry) => {
+    const own = runsBySession(all).get(s.id) ?? [];
+    const idle = !own.some(active) && !(current && active(current));
+    const startable = idle && !blocked(s);
+    const runCount = (e: SessionEntry) =>
+      Math.max(runsBySession(all).get(e.id)?.length ?? 0, e.analyses.length);
+    return [
+      followButton(s, loadSession),
+      startable &&
+        h(
+          'button',
+          {
+            class: 'button small',
+            onclick: () => startAnalyses(ctx, [s], false, { runCount }),
+            title: 'Start another analysis of this session from the beginning; this one is kept',
+          },
+          'Re-analyze',
+        ),
+      startable &&
+        isActive(s) &&
+        h(
+          'button',
+          {
+            class: 'button small live',
+            onclick: () => startAnalyses(ctx, [s], true, { runCount }),
+            title:
+              'The agent wrote to this session in the last 10 minutes: start a new analysis that builds the tree while it keeps working',
+          },
+          'Watch live',
+        ),
+    ];
+  };
+  const showButtons = () => {
+    if (!current) return;
+    const summary = current;
+    buttons.replaceChildren(
+      ...analysisButtons(summary, {
+        control,
+        log: () => showLog(path, summary.title ?? summary.id),
+        exportHref: `${path}/export`,
+        open: false,
+      }),
+      ...(session && session.id === summary.session
+        ? sessionButtons(session).filter((b) => b !== false)
+        : []),
+    );
+  };
   const showSummary = (summary: AnalysisSummary) => {
+    const first = !current;
     current = summary;
     showRuns();
     title.textContent = summary.title ?? summary.id;
@@ -111,15 +183,9 @@ export const analysisPage: Page = (container, ctx, id) => {
     const strip = agentStrip(summary);
     agents.replaceChildren(...(strip ? [strip] : []));
     agents.hidden = !strip;
-    buttons.replaceChildren(
-      ...analysisButtons(summary, {
-        control,
-        log: () => showLog(path, summary.title ?? summary.id),
-        exportHref: `${path}/export`,
-        open: false,
-      }),
-    );
+    showButtons();
     viewer.setSummary(summary);
+    if (first) loadSession();
   };
 
   let frames: TimelineFrame[] = [];
@@ -155,7 +221,8 @@ export const analysisPage: Page = (container, ctx, id) => {
   });
   viewer.element.focus();
   return () => {
-    offAnalyses();
+    offEvents();
+    clearTimeout(reload);
     close();
     viewer.destroy();
     document.title = 'TraceMetis';

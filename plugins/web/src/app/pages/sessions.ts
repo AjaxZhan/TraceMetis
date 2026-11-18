@@ -1,57 +1,23 @@
 import {
   AGENT_FORMATS,
   AGENT_NAMES,
-  estimateTokens,
   type AgentFormat,
   type AnalysisSummary,
-  type ConfigView,
   type ConsentState,
   type ScanProgress,
   type SessionEntry,
 } from '../../shared/protocol.js';
 import { api } from '../api.js';
 import type { Page } from '../app.js';
-import { bytes, compact, h, modal, plural, relative, replace, stamp, toast } from '../dom.js';
-import { agentPicker, prefilled } from './agent-picker.js';
+import { bytes, compact, h, plural, relative, replace, stamp, toast } from '../dom.js';
 import { STATE_LABEL, active, continueButton, runsBySession, sessionRunsHref } from './common.js';
+import { basename, blocked, followButton, isActive, startAnalyses, tokens } from './start.js';
 
-const ACTIVE_MS = 10 * 60 * 1000;
 const PAGE = 200;
-
-const isActive = (s: SessionEntry) =>
-  !!s.updatedAt && Date.now() - Date.parse(s.updatedAt) < ACTIVE_MS;
-
-function blocked(s: SessionEntry): string | undefined {
-  if (s.error) return s.error;
-  if (!s.conversion) return 'Not converted yet';
-  if (s.conversion.sessions > 1) return 'The file contains several sessions';
-  if (!s.conversion.actions) return 'The session has no actions';
-  return undefined;
-}
-
-const basename = (path: string | undefined) => path?.split(/[\\/]/).filter(Boolean).at(-1) ?? '';
 
 const COLLAPSED_KEY = 'tracemetis.sessions.collapsed';
 /** Sessions are grouped by the working directory the agent ran in. */
 const groupKey = (s: SessionEntry) => s.directory ?? '';
-
-function tokens(list: readonly SessionEntry[]) {
-  return list.reduce(
-    (sum, s) => {
-      const e = estimateTokens(s.conversion);
-      return { input: sum.input + e.input, output: sum.output + e.output };
-    },
-    { input: 0, output: 0 },
-  );
-}
-
-const estimateNote = (t: { input: number; output: number }) =>
-  h(
-    'p',
-    { class: 'estimate' },
-    h('b', null, `About ${compact(t.input)} input and ${compact(t.output)} output tokens.`),
-    ' This is a rough formula over the session size, for reference only; actual usage depends on the model and can differ a lot.',
-  );
 
 export const sessionsPage: Page = (container, ctx) => {
   let sessions: readonly SessionEntry[] = [];
@@ -674,24 +640,7 @@ export const sessionsPage: Page = (container, ctx) => {
                 'View',
               ),
         next,
-        latestId &&
-          h(
-            'button',
-            {
-              class: `button small${s.follow ? ' following' : ''}`,
-              'aria-pressed': String(!!s.follow),
-              title: s.follow
-                ? 'Following: new actions are added to the latest analysis by themselves, at once when 22 have gathered, otherwise once the log has been quiet for a minute. Click to stop following.'
-                : 'Follow this session: whenever new actions appear, continue the latest analysis by itself instead of waiting for Continue.',
-              onclick: () =>
-                void api
-                  .post(`/api/sessions/${encodeURIComponent(s.id)}/follow`, { follow: !s.follow })
-                  .then(() => load())
-                  .catch((error: Error) => toast(error.message, 'error')),
-            },
-            s.follow && h('span', { class: 'live-dot' }),
-            s.follow ? 'Following' : 'Follow',
-          ),
+        latestId && followButton(s, () => void load()),
         count > 1 &&
           h(
             'a',
@@ -769,216 +718,11 @@ export const sessionsPage: Page = (container, ctx) => {
   }
 
   function confirmStart(chosen: readonly SessionEntry[], live: boolean) {
-    const runCount = (s: SessionEntry) => Math.max(runs.get(s.id)?.length ?? 0, s.analyses.length);
-    const again = chosen.filter((s) => runCount(s) > 0);
-    const repeat = chosen.length === 1 && again.length === 1;
-    const title = live
-      ? 'Watch a running session'
-      : repeat
-        ? 'Re-analyze this session'
-        : chosen.length === 1
-          ? 'Analyze this session'
-          : `Analyze ${chosen.length} sessions`;
-    if (!again.length) {
-      chooseAgents(chosen, live, title, repeat);
-      return;
-    }
-    const proceed = h(
-      'button',
-      {
-        class: 'button primary',
-        title: 'Go on to choose the agents; the earlier analyses are kept',
-      },
-      'Continue',
-    );
-    const warning = modal(
-      h(
-        'div',
-        { class: 'confirm' },
-        h(
-          'p',
-          { class: 'warn-note' },
-          h(
-            'b',
-            null,
-            repeat
-              ? `This session was analyzed ${runCount(chosen[0]!) === 1 ? 'once' : `${runCount(chosen[0]!)} times`} before. `
-              : `${again.length} of these sessions were analyzed before. `,
-          ),
-          'Starting creates another, separate analysis and repeats every model call; earlier analyses are kept and stay available.',
-        ),
-        h(
-          'div',
-          { class: 'modal-actions' },
-          h(
-            'button',
-            {
-              class: 'button quiet',
-              title: 'Close without starting anything',
-              onclick: () => warning.close(),
-            },
-            'Cancel',
-          ),
-          proceed,
-        ),
-      ),
-      { title },
-    );
-    proceed.addEventListener('click', () => {
-      warning.close();
-      chooseAgents(chosen, live, title, repeat);
-    });
-  }
-
-  /** Confirms the sessions with the agents and models to use, prefilled as Settings ask. */
-  function chooseAgents(
-    chosen: readonly SessionEntry[],
-    live: boolean,
-    title: string,
-    repeat: boolean,
-  ) {
-    const t = tokens(chosen);
-    const start = h(
-      'button',
-      { class: 'button primary', disabled: true, title: 'Loading the agents…' },
-      live
-        ? 'Start watching'
-        : repeat
-          ? 'Start a new analysis'
-          : chosen.length === 1
-            ? 'Start analysis'
-            : `Start ${chosen.length} analyses`,
-    );
-    let picker: ReturnType<typeof agentPicker> | undefined;
-    const agents = h('div', { class: 'agents-choice' }, h('p', { class: 'muted' }, 'Loading…'));
-    const note = h('span', { class: 'muted small' });
-    const checked = () => {
-      const problem = picker?.problem();
-      start.disabled = !picker || !!problem;
-      start.title =
-        problem ??
-        (live
-          ? 'Start building the tree now and keep adding to it while the agent works'
-          : 'Start the analysis with these agents; it runs in the background');
-    };
-    const show = (view: ConfigView) => {
-      if (!picker) {
-        const { choices, from } = prefilled(view);
-        picker = agentPicker(choices, checked);
-        note.textContent =
-          from === 'last'
-            ? 'Prefilled with the choices of your last analysis.'
-            : 'Prefilled from Settings.';
-        agents.replaceChildren(picker.element);
-      }
-      picker.show(view);
-      checked();
-    };
-    const load = () =>
-      api.get<ConfigView>('/api/config').then(show, (error: unknown) => {
-        agents.replaceChildren(h('p', { class: 'warn' }, (error as Error).message));
-      });
-    // Providers and models added in Settings, in another tab, show up here.
-    const off = ctx.on((event) => {
-      if (event.type === 'config') void load();
-    });
-    void load();
-    const dialog = modal(
-      h(
-        'div',
-        { class: 'confirm' },
-        live
-          ? [
-              h(
-                'p',
-                null,
-                'TraceMetis re-reads this session every few seconds and adds a batch to the tree whenever enough new actions arrive. The agent’s session is only read, never changed.',
-              ),
-              h(
-                'p',
-                null,
-                'Stop watching at any time. Choose Finish when the agent is done to complete the tree and write the details.',
-              ),
-            ]
-          : h(
-              'p',
-              null,
-              `Each session is analyzed separately with the agents and models below. Analyses run two at a time, and you can watch every tree being built.`,
-            ),
-        h(
-          'ul',
-          { class: 'confirm-list' },
-          chosen
-            .slice(0, 12)
-            .map((s) =>
-              h(
-                'li',
-                null,
-                h('span', { class: 'title' }, s.title ?? basename(s.path)),
-                h('span', { class: 'muted' }, ` · ${plural(s.conversion?.actions ?? 0, 'action')}`),
-              ),
-            ),
-          chosen.length > 12 && h('li', { class: 'muted' }, `and ${chosen.length - 12} more`),
-        ),
-        estimateNote(t),
-        h(
-          'section',
-          { class: 'agents-section' },
-          h(
-            'div',
-            { class: 'agents-head' },
-            h('h3', null, 'Agents and models'),
-            h('span', { class: 'grow' }),
-            h(
-              'a',
-              {
-                class: 'button small quiet',
-                href: '#/settings',
-                target: '_blank',
-                rel: 'opener',
-                title: 'Opens Settings in a new tab; saved changes show up here',
-              },
-              'Manage providers',
-            ),
-          ),
-          note,
-          agents,
-        ),
-        h(
-          'div',
-          { class: 'modal-actions' },
-          h(
-            'button',
-            {
-              class: 'button quiet',
-              title: 'Close without starting anything',
-              onclick: () => dialog.close(),
-            },
-            'Cancel',
-          ),
-          start,
-        ),
-      ),
-      { title, wide: true, onClose: off },
-    );
-    start.addEventListener('click', async () => {
-      if (!picker) return;
-      start.disabled = true;
-      try {
-        const started = await api.post<AnalysisSummary[]>('/api/analyses', {
-          sessions: chosen.map((s) => s.id),
-          ...(live ? { live: true } : {}),
-          agents: picker.value(),
-        });
-        dialog.close();
+    startAnalyses(ctx, chosen, live, {
+      runCount: (s) => Math.max(runs.get(s.id)?.length ?? 0, s.analyses.length),
+      started: () => {
         for (const s of chosen) selected.delete(s.id);
-        ctx.navigate(
-          started.length === 1 ? `#/analysis/${encodeURIComponent(started[0]!.id)}` : '#/analyses',
-        );
-      } catch (error) {
-        checked();
-        toast((error as Error).message, 'error');
-      }
+      },
     });
   }
 

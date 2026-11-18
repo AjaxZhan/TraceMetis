@@ -45,6 +45,10 @@ itself when it is complete and the log has new actions, at once when 22 have gat
 otherwise after the log has been quiet for a minute. A failed or stopped analysis waits for
 **Continue**. **Following** turns it off.
 
+An analysis page has the same session buttons in its header: **Follow**, **Re-analyze** and,
+while the session was written in the last 10 minutes, **Watch live**. Re-analyze and Watch live
+are hidden while an analysis of the session runs.
+
 The agents table in Settings and in the start dialog has a row for the default and one per
 stage: an agent, a provider (empty is the agent's own login), a model name and a thinking
 effort. Empty fields fall back to the default row, and their labels say to what. A provider
