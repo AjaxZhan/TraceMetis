@@ -333,9 +333,19 @@ export async function startWebServer(
           throw new HostError('sessions must be a non-empty list of session IDs');
         if (input.live !== undefined && typeof input.live !== 'boolean')
           throw new HostError('live must be a boolean');
+        if (input.agents !== undefined && (!input.agents || typeof input.agents !== 'object'))
+          throw new HostError('agents must describe the agent choices');
+        if (input.language !== undefined && typeof input.language !== 'string')
+          throw new HostError('language must be a string');
         const request: StartAnalysesRequest = {
           sessions: input.sessions as string[],
           ...(input.live !== undefined ? { live: input.live } : {}),
+          ...(input.agents !== undefined
+            ? { agents: input.agents as NonNullable<StartAnalysesRequest['agents']> }
+            : {}),
+          ...(input.language !== undefined
+            ? { language: input.language as NonNullable<StartAnalysesRequest['language']> }
+            : {}),
         };
         return json(res, 202, await host.startAnalyses(request));
       }
@@ -388,6 +398,14 @@ export async function startWebServer(
           200,
           await host.discoverModels({ provider } as unknown as DiscoverModelsRequest),
         );
+      }
+      case 'POST health': {
+        const input = (await body(req)) ?? {};
+        const { kind, id } = record(input);
+        if (kind === undefined && id === undefined) return json(res, 200, await host.checkHealth());
+        if ((kind !== 'agent' && kind !== 'provider') || typeof id !== 'string' || !id)
+          throw new HostError('Expected an agent or provider to check');
+        return json(res, 200, await host.checkHealth({ kind, id }));
       }
       case 'GET events':
         return events(req, res);

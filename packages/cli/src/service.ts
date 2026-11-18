@@ -7,6 +7,7 @@ import { startWebServer, type AnalysisSummary } from '@tracemetis/web';
 import { alive } from './analysis-files.js';
 import type { AnalysisStart } from './analysis.js';
 import { defaultConfigPath } from './config.js';
+import { defaultHealthProbes } from './health.js';
 import type { CliOutput } from './index.js';
 import { defaultWorkDirectory } from './trajectory.js';
 import { Workbench, analysisId } from './workbench.js';
@@ -114,6 +115,7 @@ export async function runServe(
     configPath: defaultConfigPath(),
     version,
     mode: 'service',
+    health: defaultHealthProbes,
   });
   let server;
   try {

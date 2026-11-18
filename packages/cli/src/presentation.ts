@@ -17,6 +17,7 @@ import {
   type StageProgress,
 } from '@tracemetis/runtime';
 import { AnyAgentModelProvider, type Services } from '@tracemetis/model-anyagent';
+import { reportModelCall } from './health.js';
 import {
   displayPlugin,
   detailsPlugin,
@@ -217,6 +218,12 @@ export async function runPresentation(
       ...(effort ? { effort } : {}),
       ...(v.state_dir ? { stateDirectory: resolve(v.state_dir) } : {}),
       onResult: async (call) => {
+        reportModelCall({
+          client: call.client,
+          provider: agent.choice.provider,
+          status: call.status,
+          failure: call.failure?.code,
+        });
         await writeJson(join(directory, 'agent-calls', call.runId + '.json'), call);
         output.stderr(
           `${call.client} ${call.reportedModel ?? call.requestedModel ?? '(backend default; model not reported)'} ${call.status} ${Math.round(call.elapsedMs / 1000)}s input=${call.inputTokens ?? 0} output=${call.outputTokens ?? 0}\n`,

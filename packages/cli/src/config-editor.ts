@@ -18,6 +18,7 @@ import {
   setConfigValue,
   writeConfig,
   type ApiKeySetting,
+  type Protocol,
   type UserConfig,
 } from './config.js';
 
@@ -298,12 +299,28 @@ export async function discoverModels(
       key = (await readConfig(path)).providers[provider.previousName ?? provider.name]?.apiKey;
       break;
   }
-  let secret = typeof key === 'string' ? key : key ? process.env[key.env] : undefined;
+  const secret = typeof key === 'string' ? key : key ? process.env[key.env] : undefined;
   if (key && typeof key === 'object' && !secret)
     throw new HostError(`The environment variable ${key.env} is not set`);
-  secret = secret?.trim();
-  const base = scratch.providers.discover!.baseURL!.replace(/\/+$/, '');
-  const anthropic = scratch.providers.discover!.protocol === 'anthropic-compatible';
+  const { baseURL, protocol } = scratch.providers.discover!;
+  try {
+    return { models: await listModels(baseURL!, protocol, secret?.trim(), fetcher) };
+  } catch (error) {
+    if (error instanceof HostError)
+      throw new HostError(error.message + '. Type the model name instead.');
+    throw error;
+  }
+}
+
+/** Model names a provider lists; a HostError names the address and what went wrong. */
+export async function listModels(
+  baseURL: string,
+  protocol: Protocol | undefined,
+  secret: string | undefined,
+  fetcher: typeof fetch = fetch,
+): Promise<string[]> {
+  const base = baseURL.replace(/\/+$/, '');
+  const anthropic = protocol === 'anthropic-compatible';
   const versioned = /\/v\d+$/.test(base);
   const urls = anthropic
     ? [`${versioned ? base : base + '/v1'}/models?limit=1000`]
@@ -339,8 +356,8 @@ export async function discoverModels(
       continue;
     }
     const names = modelNames(await response.json().catch(() => undefined));
-    if (names?.length) return { models: names };
+    if (names?.length) return names;
     failure = `${shown} returned no model list`;
   }
-  throw new HostError(failure + '. Type the model name instead.');
+  throw new HostError(failure);
 }

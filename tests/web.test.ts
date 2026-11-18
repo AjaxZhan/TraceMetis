@@ -11,8 +11,10 @@ import {
   type AnalysisEvent,
   type AnalysisSnapshot,
   type AnalysisSummary,
+  type HealthTarget,
   type HostEvent,
   type ServiceEvent,
+  type StartAnalysesRequest,
   type WebHost,
 } from '@tracemetis/web';
 
@@ -157,7 +159,12 @@ function fakeHost() {
       description: 'go',
     },
   ];
-  const state: { frames: TimelineFrame[]; consent: boolean } = { frames: [], consent: false };
+  const state: {
+    frames: TimelineFrame[];
+    consent: boolean;
+    started: StartAnalysesRequest[];
+    checked: (HealthTarget | undefined)[];
+  } = { frames: [], consent: false, started: [], checked: [] };
   const unsupported = async (): Promise<never> => {
     throw new HostError('not in this test', 501);
   };
@@ -170,6 +177,7 @@ function fakeHost() {
         consent: { decided: state.consent, granted: state.consent },
         scan: { state: 'idle', found: 0, converted: 0, failed: 0, pending: 0 },
         scanRoots: {},
+        health: [],
       };
     },
     async setConsent(granted) {
@@ -185,7 +193,10 @@ function fakeHost() {
     async analyses() {
       return [summary('x')];
     },
-    startAnalyses: unsupported,
+    async startAnalyses(request) {
+      state.started.push(request);
+      return [];
+    },
     attach: unsupported,
     control: unsupported,
     async analysis(id): Promise<AnalysisSnapshot> {
@@ -202,6 +213,10 @@ function fakeHost() {
     config: unsupported,
     saveConfig: unsupported,
     discoverModels: unsupported,
+    async checkHealth(target) {
+      state.checked.push(target);
+      return [];
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -209,6 +224,7 @@ function fakeHost() {
   };
   return {
     host,
+    state,
     commit(next: TimelineFrame) {
       state.frames = [...state.frames, next];
       for (const listener of listeners) listener({ type: 'analysis', id: 'x' });
@@ -330,6 +346,26 @@ test('the local service admits only its own pages and holders of the printed add
   });
   assert.equal(missing.status, 404);
   assert.match(JSON.parse(missing.body).error.message, /Unknown analysis/);
+});
+
+test('start choices and health checks reach the host as sent', async (t) => {
+  const { port, token, state } = await serve(t);
+  const post = (path: string, value: unknown) =>
+    call(port, path, {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      body: JSON.stringify(value),
+    });
+  const agents = { agent: { client: 'codex' }, stages: { name: { model: 'quick' } } };
+  const started = await post('/api/analyses', { sessions: ['s1'], agents, language: 'zh' });
+  assert.equal(started.status, 202);
+  assert.deepEqual(state.started, [{ sessions: ['s1'], agents, language: 'zh' }]);
+  assert.equal((await post('/api/analyses', { sessions: ['s1'], agents: 'x' })).status, 400);
+
+  assert.equal((await post('/api/health', { kind: 'provider', id: 'gw' })).status, 200);
+  assert.equal((await post('/api/health', {})).status, 200);
+  assert.equal((await post('/api/health', { kind: 'disk', id: 'x' })).status, 400);
+  assert.deepEqual(state.checked, [{ kind: 'provider', id: 'gw' }, undefined]);
 });
 
 test('analysis streams start with the committed state and append each new batch', async (t) => {

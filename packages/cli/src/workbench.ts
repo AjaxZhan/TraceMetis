@@ -18,6 +18,8 @@ import {
   type DiscoverModelsResult,
   type ConfigView,
   type ConsentState,
+  type HealthEntry,
+  type HealthTarget,
   type HostEvent,
   type ScanProgress,
   type ServiceState,
@@ -47,6 +49,13 @@ import {
   type UserConfig,
 } from './config.js';
 import { configView, discoverModels, saveConfigView } from './config-editor.js';
+import {
+  HEALTH_AGENTS,
+  observeModelCalls,
+  type CallOutcome,
+  type HealthAgent,
+  type HealthProbes,
+} from './health.js';
 import { RunReader } from './frames.js';
 import { writeJson } from './goal-run.js';
 import type { CliOutput } from './index.js';
@@ -74,6 +83,12 @@ export interface WorkbenchOptions {
    */
   readonly follow?: { readonly pollMs: number; readonly quietMs: number };
   readonly runAnalysis?: AnalysisRunner;
+  /**
+   * Checks agent logins and providers when the service starts, when a provider is saved and
+   * when asked; model calls of analyses keep them current in between. Without probes nothing is
+   * checked.
+   */
+  readonly health?: HealthProbes;
 }
 
 /** A followed session continues at once with this many new actions, the default batch minimum. */
@@ -217,6 +232,10 @@ export class Workbench implements WebHost {
   private focus: string | undefined;
 
   private library: SessionLibrary | undefined;
+  /** By `kind:id`; agents first, then providers in the order of the configuration. */
+  private readonly health = new Map<string, HealthEntry>();
+  private readonly checks = new Map<string, Promise<void>>();
+  private stopObserving: (() => void) | undefined;
 
   private constructor(private readonly options: WorkbenchOptions) {
     this.registry = join(options.workDirectory, 'analyses', 'registry');
@@ -234,12 +253,17 @@ export class Workbench implements WebHost {
     if (workbench.library) await workbench.loadRegistry();
     workbench.timer = setInterval(() => void workbench.poll(), options.pollMs ?? 500);
     workbench.timer.unref();
+    if (workbench.library && options.health) {
+      workbench.stopObserving = observeModelCalls((outcome) => workbench.observed(outcome));
+      void workbench.checkHealth().catch(() => {});
+    }
     return workbench;
   }
 
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.stopObserving?.();
     clearInterval(this.timer);
     clearTimeout(this.listTimer);
     this.queue.length = 0;
@@ -247,6 +271,7 @@ export class Workbench implements WebHost {
     await Promise.allSettled([...this.running]);
     await this.library?.close();
     await Promise.allSettled([...this.sourceChecks.values()]);
+    await Promise.allSettled([...this.checks.values()]);
     this.listeners.clear();
   }
 
@@ -293,7 +318,123 @@ export class Workbench implements WebHost {
       },
       scanRoots: this.library?.scanRoots ?? {},
       ...(this.focus ? { focus: this.focus } : {}),
+      health: this.healthList(),
     };
+  }
+
+  /* Agent logins and providers */
+
+  private healthList(): HealthEntry[] {
+    return [...this.health.values()];
+  }
+
+  private setHealth(target: HealthTarget, change: Omit<HealthEntry, 'kind' | 'id'>) {
+    const key = target.kind + ':' + target.id;
+    const before = this.health.get(key);
+    const next: HealthEntry = { kind: target.kind, id: target.id, ...change };
+    this.health.set(key, next);
+    if (before?.state !== next.state || before.detail !== next.detail)
+      this.emit({ type: 'health', health: this.healthList() });
+  }
+
+  async checkHealth(target?: HealthTarget): Promise<readonly HealthEntry[]> {
+    this.requireLibrary();
+    const probes = this.options.health;
+    if (!probes) return this.healthList();
+    const providers = (await readConfig(this.options.configPath)).providers;
+    const targets: HealthTarget[] = target
+      ? [target]
+      : [
+          ...HEALTH_AGENTS.map((id) => ({ kind: 'agent' as const, id })),
+          ...Object.keys(providers).map((id) => ({ kind: 'provider' as const, id })),
+        ];
+    if (!target) {
+      // Keep agents first and providers in the order of the configuration.
+      const known = new Map(this.health);
+      this.health.clear();
+      for (const t of targets) {
+        const key = t.kind + ':' + t.id;
+        this.health.set(key, known.get(key) ?? { ...t, state: 'unknown' });
+      }
+    }
+    await Promise.all(
+      targets.map((t) => {
+        const key = t.kind + ':' + t.id;
+        const running = this.checks.get(key);
+        if (running) return running;
+        if (t.kind === 'agent' && !HEALTH_AGENTS.includes(t.id as HealthAgent))
+          throw new HostError('Unknown agent ' + t.id);
+        const provider = t.kind === 'provider' ? providers[t.id] : undefined;
+        if (t.kind === 'provider' && !provider) {
+          if (this.health.delete(key)) this.emit({ type: 'health', health: this.healthList() });
+          throw new HostError('Unknown provider ' + t.id, 404);
+        }
+        const previous = this.health.get(key);
+        this.setHealth(t, {
+          state: 'checking',
+          ...(previous?.detail ? { detail: previous.detail } : {}),
+        });
+        const check = (async () => {
+          const result = await (
+            provider ? probes.provider(provider) : probes.agent(t.id as HealthAgent)
+          ).catch((error: unknown) => ({
+            state: 'unknown' as const,
+            detail: error instanceof Error ? error.message : String(error),
+          }));
+          if (this.closed) return;
+          this.setHealth(t, {
+            state: result.state,
+            detail: result.detail,
+            checkedAt: new Date().toISOString(),
+            source: 'check',
+          });
+        })().finally(() => this.checks.delete(key));
+        this.checks.set(key, check);
+        return check;
+      }),
+    );
+    return this.healthList();
+  }
+
+  /**
+   * A call that answered shows the agent or provider working; one that could not reach the
+   * endpoint, or was refused authentication, shows it failing. Other failures say nothing
+   * about either.
+   */
+  private observed(outcome: CallOutcome) {
+    if (outcome.status === 'cancelled' || this.closed) return;
+    const target: HealthTarget | undefined = outcome.provider
+      ? { kind: 'provider', id: outcome.provider }
+      : HEALTH_AGENTS.includes(outcome.client as HealthAgent)
+        ? { kind: 'agent', id: outcome.client }
+        : undefined;
+    if (!target) return;
+    const before = this.health.get(target.kind + ':' + target.id);
+    const at = { checkedAt: new Date().toISOString(), source: 'call' as const };
+    const refused =
+      outcome.failure === 'authentication-required' ||
+      outcome.failure === 'authentication-rejected';
+    if (outcome.status === 'completed')
+      this.setHealth(target, {
+        state: 'ok',
+        detail: before?.state === 'ok' && before.detail ? before.detail : 'Answered a model call',
+        ...at,
+      });
+    else if (refused)
+      this.setHealth(target, {
+        state: 'down',
+        detail:
+          target.kind === 'provider'
+            ? 'Refused the API key during an analysis'
+            : 'Not logged in, or the login was refused, during an analysis',
+        ...at,
+      });
+    else if (outcome.failure === 'unavailable' && target.kind === 'provider')
+      this.setHealth(target, {
+        state: 'down',
+        detail: 'Could not be reached during an analysis',
+        ...at,
+      });
   }
 
   setConsent(granted: boolean): Promise<ConsentState> {
@@ -379,8 +520,18 @@ export class Workbench implements WebHost {
 
   async saveConfig(input: ConfigInput): Promise<ConfigView> {
     this.requireLibrary();
+    const before = (await readConfig(this.options.configPath)).providers;
     const view = await saveConfigView(this.options.configPath, input);
     this.emit({ type: 'config' });
+    if (this.options.health) {
+      const after = (await readConfig(this.options.configPath)).providers;
+      const gone = Object.keys(before).filter((name) => !Object.hasOwn(after, name));
+      for (const name of gone) this.health.delete('provider:' + name);
+      if (gone.length) this.emit({ type: 'health', health: this.healthList() });
+      for (const [name, provider] of Object.entries(after))
+        if (JSON.stringify(provider) !== JSON.stringify(before[name]))
+          void this.checkHealth({ kind: 'provider', id: name }).catch(() => {});
+    }
     return view;
   }
 

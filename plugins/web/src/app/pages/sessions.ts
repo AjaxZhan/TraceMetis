@@ -10,6 +10,7 @@ import {
 import { api } from '../api.js';
 import type { Page } from '../app.js';
 import { bytes, compact, h, plural, relative, replace, stamp, toast } from '../dom.js';
+import { healthLights } from '../health.js';
 import { STATE_LABEL, active, continueButton, runsBySession, sessionRunsHref } from './common.js';
 import {
   basename,
@@ -242,6 +243,14 @@ export const sessionsPage: Page = (container, ctx) => {
     }
   }
 
+  const onboardingLights = h('div', { class: 'health health-row' });
+  function renderOnboardingLights() {
+    const lights = healthLights(ctx.state.health);
+    onboardingLights.replaceChildren(
+      ...(lights.length ? lights : [h('span', { class: 'muted small' }, 'Checking agents…')]),
+    );
+  }
+
   function renderConsent() {
     const consent = ctx.state.consent;
     scanButton.hidden = !consent.granted;
@@ -328,8 +337,31 @@ export const sessionsPage: Page = (container, ctx) => {
             { class: 'muted small' },
             'You can also add a single session file below without scanning.',
           ),
+          h(
+            'div',
+            { class: 'onboard-agents' },
+            h('h3', null, 'Before you analyze'),
+            h(
+              'p',
+              { class: 'muted' },
+              'Analyses run on an agent you are logged in to, or on a model provider you add. ' +
+                'A green light means the agent is logged in or the provider answers; click a light to check again.',
+            ),
+            onboardingLights,
+            h(
+              'a',
+              {
+                class: 'button',
+                href: '#/settings',
+                title:
+                  'Add a model provider (an API address and key) and choose models for each stage',
+              },
+              'Set up providers and models in Settings',
+            ),
+          ),
         ),
       );
+      renderOnboardingLights();
     } else if (!consent.granted) {
       consentBox.replaceChildren(
         h(
@@ -754,6 +786,7 @@ export const sessionsPage: Page = (container, ctx) => {
       runs = runsBySession(event.analyses);
       if (loaded) renderList();
     } else if (event.type === 'scan') renderScan();
+    else if (event.type === 'health') renderOnboardingLights();
     else if (event.type === 'state') {
       renderConsent();
       renderScan();

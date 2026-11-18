@@ -74,10 +74,25 @@ export interface AgentCall {
   outputTokens?: number;
   /** Safe classification only; raw transport errors and failed output stay private. */
   failure?: {
-    code: 'authentication-required' | 'authentication-rejected' | 'api-error' | 'usage' | 'backend';
+    code:
+      | 'authentication-required'
+      | 'authentication-rejected'
+      | 'unavailable'
+      | 'api-error'
+      | 'usage'
+      | 'backend';
     message: string;
   };
 }
+
+/** The endpoint could not be reached or said it cannot serve now. */
+const UNAVAILABLE =
+  /\b(?:ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH)\b|fetch failed|socket hang up|connection (?:error|refused|reset)|network error|service unavailable|bad gateway|gateway time-?out|overloaded|\b(?:502|503|504|529)\b/i;
+const REJECTED = /\b(?:401|403)\b|unauthori[sz]ed|invalid[_ ]api[_ ]key|incorrect api key/i;
+const unavailable = {
+  code: 'unavailable',
+  message: 'The model endpoint could not be reached or is not serving requests now.',
+} as const;
 
 function failureReason(
   client: AgentClient,
@@ -105,6 +120,7 @@ function failureReason(
         message:
           'Claude rejected authentication. Check the selected service API key or current user Claude login.',
       };
+    if (/^\s*API Error\b/i.test(output) && UNAVAILABLE.test(output)) return { ...unavailable };
     return {
       code: 'api-error',
       message:
@@ -115,6 +131,12 @@ function failureReason(
     return {
       code: 'usage',
       message: `The SDK omitted valid token usage or exceeded the requested output limit (${maxOutputTokens} tokens).`,
+    };
+  if (error && UNAVAILABLE.test(error)) return { ...unavailable };
+  if (error && REJECTED.test(error))
+    return {
+      code: 'authentication-rejected',
+      message: 'The model endpoint rejected authentication. Check the API key or agent login.',
     };
   return {
     code: 'backend',

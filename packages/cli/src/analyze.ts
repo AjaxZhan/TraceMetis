@@ -12,6 +12,7 @@ import {
   type SessionStageContext,
 } from '@tracemetis/runtime';
 import { AnyAgentModelProvider } from '@tracemetis/model-anyagent';
+import { reportModelCall } from './health.js';
 import { CliModelProvider } from '@tracemetis/model-cli';
 import { budgetOf, readConfig, type UserConfig } from './config.js';
 import { resolveAgents, serviceBindings, type AgentChoice, type ResolvedAgents } from './agents.js';
@@ -242,6 +243,12 @@ export async function runGoalAnalysis(
             );
           },
           async onResult(call, content, request) {
+            reportModelCall({
+              client: call.client,
+              provider: choice.provider,
+              status: call.status,
+              failure: call.failure?.code,
+            });
             const prefix = prefixes.get(request)!;
             await writeFile(prefix + '.agent.json', JSON.stringify(call, null, 2) + '\n');
             if (call.status !== 'completed') return;

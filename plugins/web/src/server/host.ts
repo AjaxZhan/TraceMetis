@@ -9,6 +9,8 @@ import type {
   ConsentState,
   DiscoverModelsRequest,
   DiscoverModelsResult,
+  HealthEntry,
+  HealthTarget,
   ScanProgress,
   ServiceEvent,
   ServiceState,
@@ -57,6 +59,8 @@ export interface WebHost {
   saveConfig(input: ConfigInput): Promise<ConfigView>;
   /** Asks a provider which models it serves; fails when it does not list them. */
   discoverModels(request: DiscoverModelsRequest): Promise<DiscoverModelsResult>;
+  /** Checks one agent login or provider, or all of them, and returns every entry. */
+  checkHealth(target?: HealthTarget): Promise<readonly HealthEntry[]>;
   /** `analysis` events say that committed state may have changed; the server rereads it. */
   subscribe(listener: (event: HostEvent) => void): () => void;
 }

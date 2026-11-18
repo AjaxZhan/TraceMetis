@@ -11,6 +11,7 @@ import { claudeCodeSource, codexSource } from '@tracemetis/trajectory';
 import { SessionLibrary } from '../packages/cli/dist/library.js';
 import { configView, discoverModels, saveConfigView } from '../packages/cli/dist/config-editor.js';
 import { readConfig, serializeConfig } from '../packages/cli/dist/config.js';
+import { reportModelCall } from '../packages/cli/dist/health.js';
 import { Workbench } from '../packages/cli/dist/workbench.js';
 
 const jsonl = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
@@ -615,4 +616,91 @@ test('start dialog choices become analysis flags, are validated and are remember
   await writeFile(configPath, JSON.stringify({ ...config, language: 'zh' }));
   assert.equal((await workbench.config()).language, 'zh');
   assert.deepEqual(await languageOf(), ['zh', 'zh']);
+});
+
+test('logins and providers are checked once at start, then follow model calls until rechecked', async (t) => {
+  const root = await temporary(t);
+  const configPath = join(root, 'config.json');
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      providers: { gw: { protocol: 'litellm', baseURL: 'https://gw.example', apiKey: 'k' } },
+    }),
+  );
+  const probed: string[] = [];
+  let reachable = true;
+  const workbench = await Workbench.open({
+    workDirectory: join(root, 'work'),
+    configPath,
+    version: 'test',
+    mode: 'service',
+    health: {
+      async agent(client) {
+        probed.push(client);
+        return client === 'claude'
+          ? { state: 'ok', detail: 'Logged in (Claude account)' }
+          : { state: 'down', detail: 'Not logged in; run codex login' };
+      },
+      async provider(provider) {
+        probed.push(provider.baseURL!);
+        return reachable
+          ? { state: 'ok', detail: 'Reachable; lists 3 models' }
+          : { state: 'down', detail: 'Could not reach ' + provider.baseURL };
+      },
+    },
+  });
+  t.after(() => workbench.close());
+  const states = async () =>
+    Object.fromEntries((await workbench.state()).health.map((e) => [e.kind + ':' + e.id, e.state]));
+  const deadline = Date.now() + 5_000;
+  while (probed.length < 3 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(await states(), {
+    'agent:claude': 'ok',
+    'agent:codex': 'down',
+    'provider:gw': 'ok',
+  });
+  await workbench.state();
+  assert.equal(probed.length, 3, 'reading the state never checks again');
+
+  reportModelCall({ client: 'claude', provider: 'gw', status: 'failed', failure: 'unavailable' });
+  const gw = (await workbench.state()).health.find((e) => e.id === 'gw')!;
+  assert.deepEqual([gw.state, gw.source], ['down', 'call']);
+  reportModelCall({ client: 'claude', provider: 'gw', status: 'failed', failure: 'usage' });
+  assert.equal((await states())['provider:gw'], 'down', 'other failures say nothing');
+  reportModelCall({ client: 'claude', provider: 'gw', status: 'completed' });
+  assert.equal((await states())['provider:gw'], 'ok');
+  reportModelCall({ client: 'codex', status: 'completed' });
+  assert.equal((await states())['agent:codex'], 'ok');
+  reportModelCall({ client: 'claude', status: 'failed', failure: 'authentication-required' });
+  assert.equal((await states())['agent:claude'], 'down');
+  assert.equal(probed.length, 3, 'model calls never cause checks');
+
+  reachable = false;
+  const rechecked = await workbench.checkHealth({ kind: 'provider', id: 'gw' });
+  assert.equal(rechecked.find((e) => e.id === 'gw')!.state, 'down');
+  assert.deepEqual(probed.slice(3), ['https://gw.example']);
+  await assert.rejects(workbench.checkHealth({ kind: 'provider', id: 'nope' }), /Unknown provider/);
+
+  // Saving checks the providers that changed, and drops removed ones.
+  reachable = true;
+  await workbench.saveConfig({
+    agent: {},
+    stages: {},
+    providers: [
+      { name: 'gw', protocol: 'litellm', baseURL: 'https://gw.example', apiKey: { kind: 'keep' } },
+      { name: 'new', baseURL: 'https://new.example', apiKey: { kind: 'value', value: 'k2' } },
+    ],
+  });
+  while (probed.length < 5 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(probed.slice(4), ['https://new.example']);
+  assert.equal((await states())['provider:new'], 'ok');
+  await workbench.saveConfig({
+    agent: {},
+    stages: {},
+    providers: [{ name: 'new', baseURL: 'https://new.example', apiKey: { kind: 'keep' } }],
+  });
+  assert.equal((await states())['provider:gw'], undefined);
+  assert.equal(probed.length, 5);
 });

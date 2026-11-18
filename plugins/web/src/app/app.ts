@@ -1,6 +1,7 @@
 import type { ServiceEvent, ServiceState } from '../shared/protocol.js';
 import { api, ApiError, listen } from './api.js';
 import { h } from './dom.js';
+import { healthLights } from './health.js';
 import { analysesPage } from './pages/analyses.js';
 import { analysisPage } from './pages/analysis.js';
 import { sessionsPage } from './pages/sessions.js';
@@ -90,6 +91,9 @@ async function mountService(root: HTMLElement) {
     ],
   );
   const connection = h('span', { class: 'conn', title: 'Connected to the local service' });
+  const health = h('span', { class: 'health' });
+  const renderHealth = () => health.replaceChildren(...healthLights(ctx.state.health));
+  renderHealth();
   const header = h(
     'header',
     { class: 'top' },
@@ -111,6 +115,7 @@ async function mountService(root: HTMLElement) {
         { class: 'note', title: 'Started by an analyze command; it stops when the analysis ends' },
         'Temporary viewer',
       ),
+    !viewer && health,
     h(
       'span',
       {
@@ -129,6 +134,8 @@ async function mountService(root: HTMLElement) {
     (event) => {
       if (event.type === 'state') ctx.state = event.state;
       if (event.type === 'scan') ctx.state = { ...ctx.state, scan: event.scan };
+      if (event.type === 'health') ctx.state = { ...ctx.state, health: event.health };
+      if (event.type === 'state' || event.type === 'health') renderHealth();
       for (const listener of listeners) listener(event);
     },
     (connected) => {

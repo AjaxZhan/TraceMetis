@@ -77,6 +77,28 @@ export interface ServiceState {
   readonly scanRoots: Readonly<Partial<Record<AgentFormat, readonly string[]>>>;
   /** Viewer mode opens this analysis. */
   readonly focus?: string;
+  /** Agent logins and provider reachability; empty in viewer mode. */
+  readonly health: readonly HealthEntry[];
+}
+
+/**
+ * `ok` passed its last check or model call, `down` failed it, `missing` is not installed,
+ * `unknown` could not be told, `checking` is being checked.
+ */
+export type HealthState = 'ok' | 'down' | 'missing' | 'unknown' | 'checking';
+
+export interface HealthTarget {
+  readonly kind: 'agent' | 'provider';
+  /** Agent client (`claude`, `codex`) or provider name. */
+  readonly id: string;
+}
+
+export interface HealthEntry extends HealthTarget {
+  readonly state: HealthState;
+  readonly detail?: string;
+  readonly checkedAt?: string;
+  /** A check asked for it, or a model call of an analysis reported it. */
+  readonly source?: 'check' | 'call';
 }
 
 export type AnalysisMode = 'complete' | 'live';
@@ -202,7 +224,8 @@ export type ServiceEvent =
   | { readonly type: 'sessions' }
   | { readonly type: 'scan'; readonly scan: ScanProgress }
   | { readonly type: 'analyses'; readonly analyses: readonly AnalysisSummary[] }
-  | { readonly type: 'config' };
+  | { readonly type: 'config' }
+  | { readonly type: 'health'; readonly health: readonly HealthEntry[] };
 
 /** Messages on `/api/analyses/:id/stream`. */
 export type AnalysisEvent =

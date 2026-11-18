@@ -561,6 +561,89 @@ a.chip.run:hover {
   background: var(--bad);
 }
 
+.health {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.health-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.health-item:hover {
+  color: var(--text);
+  border-color: var(--border);
+  background: var(--surface-3);
+}
+
+.health-item.provider {
+  font-style: italic;
+}
+
+.light {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  opacity: 0.5;
+}
+
+.light.ok {
+  background: var(--ok);
+  opacity: 1;
+}
+
+.light.down {
+  background: var(--bad);
+  opacity: 1;
+}
+
+.light.missing {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--muted);
+}
+
+.light.checking {
+  animation: light-pulse 1s ease-in-out infinite;
+}
+
+@keyframes light-pulse {
+  50% {
+    opacity: 0.15;
+  }
+}
+
+.onboard-agents {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.onboard-agents h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+.health-row {
+  margin: 4px 0 12px -8px;
+}
+
+.health-row .health-item {
+  font-size: 13px;
+}
+
 .page {
   max-width: 1640px;
   margin: 0 auto;

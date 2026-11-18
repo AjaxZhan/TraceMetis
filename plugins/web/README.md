@@ -22,6 +22,17 @@ tracemetis serve --open     # also opens the browser
 | Analysis | The tree as it is built (new boxes green, updated blue), progress, the agents and models used, details, actions with raw events, replay, HTML export      |
 | Settings | Providers, and each stage's agent, provider, model (with **Discover models**) and effort in `~/.tracemetis/config.json`; API keys never reach the browser |
 
+The header shows a light for the Claude Code and Codex logins and for each provider in
+Settings: green when the agent is logged in or the provider answers, red when not, hollow when
+the agent is not installed. Logins are read from `claude auth status` and `codex login
+status`, which call no model; a provider is asked for its model list, which spends no tokens.
+This happens once when the service starts, when a provider is saved, and when a light is
+clicked. In between, model calls of analyses keep the lights current: a call that answers
+turns its light green, and one that cannot reach the provider or is refused its key or login
+turns it red. Other failures, such as budgets or invalid output, leave the light as it is, and
+opening or refreshing a page never checks anything. The first-run panel on Sessions shows the
+same lights and a link to Settings for adding providers and models.
+
 Select one or more sessions and choose **Analyze** (a completed log) or **Watch live**
 (a log that is still being written). The start dialog shows the agent, provider, model and
 thinking effort of the default and of each stage for confirmation, in the same table as

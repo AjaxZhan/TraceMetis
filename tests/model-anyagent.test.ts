@@ -495,6 +495,36 @@ test('unrecognized transport failures keep raw errors private and still provide 
   assert.ok(!JSON.stringify(recorded).includes(secret));
 });
 
+test('unreachable endpoints and refused keys are told apart from other failures, privately', async (t) => {
+  const secret = 'SECRET-IN-TRANSPORT-ERROR';
+  const cases: [error: string, code: string][] = [
+    ['connect ECONNREFUSED 10.0.0.1:443 ' + secret, 'unavailable'],
+    ['Upstream answered 503 Service Unavailable ' + secret, 'unavailable'],
+    ['401 Unauthorized for bearer ' + secret, 'authentication-rejected'],
+  ];
+  for (const [message, code] of cases) {
+    let recorded: AgentCall | undefined;
+    const provider = new AnyAgentModelProvider({
+      stateDirectory: await storage(t),
+      client: 'codex',
+      role: 'labeler',
+      adapter: adapter(async () => {
+        throw new Error(message);
+      }),
+      onResult: async (call) => {
+        recorded = call;
+      },
+    });
+    t.after(() => provider.close());
+    await assert.rejects(provider.generate(request, ctx), (error: Error) => {
+      assert.ok(!error.message.includes(secret));
+      return true;
+    });
+    assert.equal(recorded?.failure?.code, code, message);
+    assert.ok(!JSON.stringify(recorded).includes(secret));
+  }
+});
+
 test('aborting an in-flight SDK turn cancels the underlying run and preserves recovery state', async (t) => {
   const ac = new AbortController();
   let workspace = '';
