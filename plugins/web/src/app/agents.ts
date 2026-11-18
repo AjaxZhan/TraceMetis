@@ -78,8 +78,11 @@ export const totalActions = (s: AnalysisSummary) =>
   Math.max(s.observedActions, s.analyzedActions, s.sourceActions ?? 0);
 
 /** Actions a complete analysis can still continue with. */
-export const newActions = (s: AnalysisSummary) =>
-  s.state === 'complete' ? Math.max(0, (s.sourceActions ?? 0) - s.analyzedActions) : 0;
+export const newActions = (s: AnalysisSummary) => (s.state === 'complete' ? pendingActions(s) : 0);
+
+/** Actions in the log that the analysis has not grouped into goals yet. */
+export const pendingActions = (s: AnalysisSummary) =>
+  Math.max(0, (s.sourceActions ?? 0) - s.analyzedActions);
 
 /** `Grouping actions 23–56 of 120…` while a batch is in progress. */
 export function analyzingText(s: AnalysisSummary): string | undefined {

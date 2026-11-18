@@ -1,6 +1,6 @@
 import type { AnalysisControl, AnalysisState, AnalysisSummary } from '../../shared/protocol.js';
 import { api } from '../api.js';
-import { analyzingText, detailsText, newActions, totalActions } from '../agents.js';
+import { analyzingText, detailsText, newActions, pendingActions, totalActions } from '../agents.js';
 import { h, modal, plural } from '../dom.js';
 
 export const STATE_LABEL: Readonly<Record<AnalysisState, string>> = {
@@ -103,15 +103,47 @@ export interface ButtonOptions {
   readonly open: boolean;
 }
 
+/**
+ * Picks an ended analysis up where it stopped, with whatever its log gained meanwhile.
+ * Undefined while it runs, or when it is complete and the log has nothing new.
+ */
+export function continueButton(s: AnalysisSummary, onclick: () => void): HTMLElement | undefined {
+  const ended = s.state === 'stopped' || s.state === 'failed' || s.state === 'cancelled';
+  const pending = s.state === 'complete' || ended ? pendingActions(s) : 0;
+  if (!ended && !pending) return undefined;
+  const watch = s.mode === 'live' && s.state !== 'complete';
+  const title = [
+    s.state === 'complete'
+      ? 'The log has grown since this analysis finished'
+      : `Continue from the last committed batch${s.state === 'failed' && s.error ? ` (it stopped with: ${s.error})` : ''}`,
+    pending
+      ? `${plural(pending, 'action')} in the log ${pending === 1 ? 'is' : 'are'} not analyzed yet; earlier batches are kept`
+      : undefined,
+    s.state === 'complete' ? 'the details and the page are updated afterwards' : undefined,
+  ]
+    .filter(Boolean)
+    .join('. ');
+  return h(
+    'button',
+    { class: 'button small primary', title: title + '.', onclick },
+    watch ? 'Resume watching' : 'Continue',
+    pending > 0 && h('span', { class: 'new-count' }, `+${pending.toLocaleString()}`),
+  );
+}
+
 export function analysisButtons(s: AnalysisSummary, options: ButtonOptions): HTMLElement[] {
   const result: HTMLElement[] = [];
   const button = (label: string, title: string, onclick: () => void, kind = '') =>
     h('button', { class: `button small ${kind}`, title, onclick }, label);
+  const next = continueButton(s, () => options.control('resume'));
   if (options.open)
     result.push(
       h(
         'a',
-        { class: 'button small primary', href: `#/analysis/${encodeURIComponent(s.id)}` },
+        {
+          class: `button small${next ? '' : ' primary'}`,
+          href: `#/analysis/${encodeURIComponent(s.id)}`,
+        },
         'Open',
       ),
     );
@@ -138,24 +170,7 @@ export function analysisButtons(s: AnalysisSummary, options: ButtonOptions): HTM
         'primary',
       ),
     );
-  if (s.state === 'stopped' || s.state === 'failed' || s.state === 'cancelled')
-    result.push(
-      button(
-        s.mode === 'live' ? 'Resume watching' : 'Resume',
-        'Continue from the last committed batch',
-        () => options.control('resume'),
-      ),
-    );
-  const fresh = newActions(s);
-  if (fresh)
-    result.push(
-      button(
-        `Analyze ${plural(fresh, 'new action')}`,
-        'The log has grown since this analysis finished: analyze the new actions, then update the details and the page',
-        () => options.control('resume'),
-        'primary',
-      ),
-    );
+  if (next) result.push(next);
   if (s.state === 'complete')
     result.push(
       h(

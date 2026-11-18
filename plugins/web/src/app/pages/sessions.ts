@@ -12,9 +12,8 @@ import {
 import { api } from '../api.js';
 import type { Page } from '../app.js';
 import { bytes, compact, h, modal, plural, relative, replace, stamp, toast } from '../dom.js';
-import { newActions } from '../agents.js';
 import { agentPicker, prefilled } from './agent-picker.js';
-import { STATE_LABEL, active, runsBySession, sessionRunsHref } from './common.js';
+import { STATE_LABEL, active, continueButton, runsBySession, sessionRunsHref } from './common.js';
 
 const ACTIVE_MS = 10 * 60 * 1000;
 const PAGE = 200;
@@ -555,7 +554,14 @@ export const sessionsPage: Page = (container, ctx) => {
     const latest = own.at(-1);
     const latestId = latest?.id ?? s.analyses[0];
     const count = Math.max(own.length, s.analyses.length);
-    const fresh = latest ? newActions(latest) : 0;
+    const next =
+      latest &&
+      !running &&
+      continueButton(latest, () =>
+        api
+          .post(`/api/analyses/${encodeURIComponent(latest.id)}/resume`)
+          .catch((error: Error) => toast(error.message, 'error')),
+      );
     const check = h('input', {
       type: 'checkbox',
       'aria-label': 'Select session',
@@ -627,16 +633,15 @@ export const sessionsPage: Page = (container, ctx) => {
               h(
                 'a',
                 {
-                  class: 'button small primary',
+                  class: `button small${next ? '' : ' primary'}`,
                   href: `#/analysis/${encodeURIComponent(latestId)}`,
                   title: latest
-                    ? `Latest analysis · ${STATE_LABEL[latest.state]} · ${stamp(latest.createdAt)}` +
-                      (fresh ? ` · ${plural(fresh, 'new action')} to analyze` : '')
+                    ? `Latest analysis · ${STATE_LABEL[latest.state]} · ${stamp(latest.createdAt)}`
                     : 'Latest analysis',
                 },
                 'View',
-                fresh > 0 && h('span', { class: 'new-count' }, `+${fresh}`),
               ),
+        next,
         count > 1 &&
           h(
             'a',
@@ -655,7 +660,7 @@ export const sessionsPage: Page = (container, ctx) => {
               class: `button small${count ? ' quiet' : ''}`,
               onclick: () => confirmStart([s], false),
               title: count
-                ? 'Start another, separate analysis; earlier ones are kept'
+                ? 'Start another analysis from the beginning; earlier ones are kept'
                 : 'Build the goal tree of this session',
             },
             count ? 'Re-analyze' : 'Analyze',

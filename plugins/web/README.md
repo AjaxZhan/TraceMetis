@@ -34,9 +34,10 @@ the final batch and the detail cards.
 
 Progress counts every action in the session's log, read or not: the service converts the log
 again when it grows (every few seconds while an analysis runs, and when the list or an
-analysis page is opened), so the total rises as the agent writes. When the log of a complete
-analysis has grown, its page shows **Analyze N new actions** and Sessions marks **View** with
-`+N`. Continuing reuses the batches and cards that are unchanged.
+analysis page is opened), so the total rises as the agent writes. An analysis that has ended
+(complete, stopped, failed or cancelled) and is behind its log, or that did not finish, shows
+**Continue** with `+N` for the actions it has not analyzed yet, on its page, in Analyses and in
+the session's row in Sessions. Continuing reuses the batches and cards that are unchanged.
 
 The agents table in Settings and in the start dialog has a row for the default and one per
 stage: an agent, a provider (empty is the agent's own login), a model name and a thinking
@@ -56,8 +57,9 @@ latest session first. A directory folds from its header, whose checkbox selects 
 the browser. A search shows its matches in folded directories too. Analyses shows one block
 per session with its analyses inside, newest first.
 
-A session analyzed before shows **View** (its latest analysis) and **Re-analyze**, which
-starts another, separate analysis after a warning; earlier ones are kept. A session with an
+A session analyzed before shows **View** (its latest analysis), **Continue** when that
+analysis can go on, and **Re-analyze**, which starts another analysis from the beginning after
+a warning; earlier ones are kept. A session with an
 analysis running or queued links to it instead and cannot be started again, by the page or the
 API. When a session has several analyses, **N runs** lists them (`#/analyses/<session>`),
 each row is marked "Run 2 of 3", and an analysis page links to the other runs.
