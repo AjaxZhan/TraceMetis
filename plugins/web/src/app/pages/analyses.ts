@@ -14,10 +14,27 @@ export const analysesPage: Page = (container, ctx, session) => {
       'div',
       { class: 'page-head' },
       heading,
-      session && h('a', { class: 'button small quiet', href: '#/analyses' }, 'Show all'),
+      session &&
+        h(
+          'a',
+          {
+            class: 'button small quiet',
+            href: '#/analyses',
+            title: 'Show the analyses of every session',
+          },
+          'Show all',
+        ),
       h('span', { class: 'grow' }),
       ctx.state.mode === 'service' &&
-        h('a', { class: 'button', href: '#/sessions' }, 'Analyze sessions'),
+        h(
+          'a',
+          {
+            class: 'button',
+            href: '#/sessions',
+            title: 'Go to Sessions to choose sessions and start an analysis',
+          },
+          'Analyze sessions',
+        ),
     ),
     list,
   );

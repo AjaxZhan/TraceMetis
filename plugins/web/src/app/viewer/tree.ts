@@ -271,6 +271,7 @@ export class TreeView {
             'data-act': 'toggle',
             'data-key': node.key,
             'aria-label': 'Fold or unfold',
+            title: 'Fold or unfold this block',
           })
         : h('span', { class: 'twisty-space' }),
       // Only judged outcomes get a status mark; in-progress and unjudged blocks stay plain.

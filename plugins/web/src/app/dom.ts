@@ -98,7 +98,12 @@ export function modal(
       h('h2', null, options.title ?? ''),
       h(
         'button',
-        { class: 'icon-button', 'aria-label': 'Close', onclick: () => dialog.close() },
+        {
+          class: 'icon-button',
+          'aria-label': 'Close',
+          title: 'Close (Esc)',
+          onclick: () => dialog.close(),
+        },
         '×',
       ),
     ),

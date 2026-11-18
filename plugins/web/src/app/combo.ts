@@ -74,6 +74,7 @@ export function combo(input: HTMLInputElement, options: readonly string[]): HTML
       class: 'combo-toggle',
       tabindex: '-1',
       'aria-label': 'Show the suggestions',
+      title: 'Show the suggestions; you can also type any name',
       onmousedown: (e: Event) => {
         e.preventDefault();
         if (list.hidden) {

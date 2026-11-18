@@ -140,6 +140,7 @@ export function analysisButtons(s: AnalysisSummary, options: ButtonOptions): HTM
         {
           class: `button small${next ? '' : ' primary'}`,
           href: `#/analysis/${encodeURIComponent(s.id)}`,
+          title: 'Open the goal tree, the details and the timeline',
         },
         'Open',
       ),
@@ -203,7 +204,15 @@ export function showLog(path: string, title: string) {
       h(
         'div',
         { class: 'modal-actions' },
-        h('button', { class: 'button small', onclick: () => void load() }, 'Refresh'),
+        h(
+          'button',
+          {
+            class: 'button small',
+            title: 'Load the latest log lines',
+            onclick: () => void load(),
+          },
+          'Refresh',
+        ),
       ),
     ),
     { title: `Log · ${title}`, wide: true },

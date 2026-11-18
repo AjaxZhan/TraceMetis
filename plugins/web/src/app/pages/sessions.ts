@@ -66,7 +66,16 @@ export const sessionsPage: Page = (container, ctx) => {
 
   const count = h('span', { class: 'count' });
   const scanStatus = h('div', { class: 'scan-status' });
-  const scanButton = h('button', { class: 'button', onclick: () => void scan() }, 'Rescan');
+  const scanButton = h(
+    'button',
+    {
+      class: 'button',
+      title:
+        'Look again for Claude Code, Codex and Cursor sessions on this computer and convert new or grown logs; no model is called',
+      onclick: () => void scan(),
+    },
+    'Rescan',
+  );
   const consentBox = h('div');
   const listBox = h('div', { class: 'session-list' });
   const bar = h('div', { class: 'selection-bar', hidden: true });
@@ -84,7 +93,15 @@ export const sessionsPage: Page = (container, ctx) => {
     h('option', { value: '' }, 'Detect agent'),
     AGENT_FORMATS.map((f) => h('option', { value: f }, AGENT_NAMES[f])),
   );
-  const importButton = h('button', { class: 'button', type: 'submit' }, 'Add session');
+  const importButton = h(
+    'button',
+    {
+      class: 'button',
+      type: 'submit',
+      title: 'Add the session log at this path and convert it; no model is called',
+    },
+    'Add session',
+  );
   const importForm = h(
     'form',
     {
@@ -307,13 +324,19 @@ export const sessionsPage: Page = (container, ctx) => {
             { class: 'buttons' },
             h(
               'button',
-              { class: 'button primary', onclick: () => void scan() },
+              {
+                class: 'button primary',
+                title:
+                  'Find the agent sessions on this computer and convert them locally; nothing is uploaded and no model is called',
+                onclick: () => void scan(),
+              },
               'Scan my sessions',
             ),
             h(
               'button',
               {
                 class: 'button quiet',
+                title: 'Do not scan; you can still add session files by path',
                 onclick: () =>
                   void setConsent(false).catch((e: Error) => toast(e.message, 'error')),
               },
@@ -333,7 +356,15 @@ export const sessionsPage: Page = (container, ctx) => {
           'div',
           { class: 'banner' },
           'Automatic scanning is off. Add session files below, or ',
-          h('button', { class: 'link', onclick: () => void scan() }, 'scan this computer'),
+          h(
+            'button',
+            {
+              class: 'link',
+              title: 'Turn scanning on and look for sessions now',
+              onclick: () => void scan(),
+            },
+            'scan this computer',
+          ),
           ' for Claude Code and Codex sessions (read locally, nothing is uploaded).',
         ),
       );
@@ -471,6 +502,7 @@ export const sessionsPage: Page = (container, ctx) => {
           'button',
           {
             class: 'button quiet more',
+            title: 'List more sessions',
             onclick: () => {
               limit += PAGE;
               renderList();
@@ -716,6 +748,7 @@ export const sessionsPage: Page = (container, ctx) => {
         'button',
         {
           class: 'button quiet',
+          title: 'Unselect every session',
           onclick: () => {
             selected.clear();
             renderList();
@@ -725,7 +758,11 @@ export const sessionsPage: Page = (container, ctx) => {
       ),
       h(
         'button',
-        { class: 'button primary', onclick: () => confirmStart(chosen, false) },
+        {
+          class: 'button primary',
+          title: 'Choose the agents and models, then build the goal tree of each selected session',
+          onclick: () => confirmStart(chosen, false),
+        },
         chosen.length === 1 ? 'Analyze' : `Analyze ${chosen.length} sessions`,
       ),
     );
@@ -746,7 +783,14 @@ export const sessionsPage: Page = (container, ctx) => {
       chooseAgents(chosen, live, title, repeat);
       return;
     }
-    const proceed = h('button', { class: 'button primary' }, 'Continue');
+    const proceed = h(
+      'button',
+      {
+        class: 'button primary',
+        title: 'Go on to choose the agents; the earlier analyses are kept',
+      },
+      'Continue',
+    );
     const warning = modal(
       h(
         'div',
@@ -766,7 +810,15 @@ export const sessionsPage: Page = (container, ctx) => {
         h(
           'div',
           { class: 'modal-actions' },
-          h('button', { class: 'button quiet', onclick: () => warning.close() }, 'Cancel'),
+          h(
+            'button',
+            {
+              class: 'button quiet',
+              title: 'Close without starting anything',
+              onclick: () => warning.close(),
+            },
+            'Cancel',
+          ),
           proceed,
         ),
       ),
@@ -788,7 +840,7 @@ export const sessionsPage: Page = (container, ctx) => {
     const t = tokens(chosen);
     const start = h(
       'button',
-      { class: 'button primary', disabled: true },
+      { class: 'button primary', disabled: true, title: 'Loading the agents…' },
       live
         ? 'Start watching'
         : repeat
@@ -803,7 +855,11 @@ export const sessionsPage: Page = (container, ctx) => {
     const checked = () => {
       const problem = picker?.problem();
       start.disabled = !picker || !!problem;
-      start.title = problem ?? '';
+      start.title =
+        problem ??
+        (live
+          ? 'Start building the tree now and keep adding to it while the agent works'
+          : 'Start the analysis with these agents; it runs in the background');
     };
     const show = (view: ConfigView) => {
       if (!picker) {
@@ -891,7 +947,15 @@ export const sessionsPage: Page = (container, ctx) => {
         h(
           'div',
           { class: 'modal-actions' },
-          h('button', { class: 'button quiet', onclick: () => dialog.close() }, 'Cancel'),
+          h(
+            'button',
+            {
+              class: 'button quiet',
+              title: 'Close without starting anything',
+              onclick: () => dialog.close(),
+            },
+            'Cancel',
+          ),
           start,
         ),
       ),

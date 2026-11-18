@@ -557,14 +557,22 @@ export class Viewer {
     const path = [...ancestors(model, this.focus), this.focus];
     replace(
       this.crumbs,
-      h('button', { class: 'link', onclick: () => this.setFocus(undefined) }, 'Whole tree'),
+      h(
+        'button',
+        {
+          class: 'link',
+          title: 'Show the whole tree again',
+          onclick: () => this.setFocus(undefined),
+        },
+        'Whole tree',
+      ),
       path.map((key) => [
         h('span', { class: 'sep' }, '›'),
         key === this.focus
           ? h('b', null, model.goals.get(key)!.title)
           : h(
               'button',
-              { class: 'link', onclick: () => this.setFocus(key) },
+              { class: 'link', title: 'Focus on this block', onclick: () => this.setFocus(key) },
               model.goals.get(key)!.title,
             ),
       ]),

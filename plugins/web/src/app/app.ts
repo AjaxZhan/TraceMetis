@@ -78,15 +78,15 @@ async function mountService(root: HTMLElement) {
     },
   };
   const viewer = state.mode === 'viewer';
-  const link = (hash: string, label: string) =>
-    h('a', { href: `#/${hash}`, 'data-page': hash }, label);
+  const link = (hash: string, label: string, title: string) =>
+    h('a', { href: `#/${hash}`, 'data-page': hash, title }, label);
   const nav = h(
     'nav',
     { class: 'tabs' },
     !viewer && [
-      link('sessions', 'Sessions'),
-      link('analyses', 'Analyses'),
-      link('settings', 'Settings'),
+      link('sessions', 'Sessions', 'Agent sessions found on this computer; start analyses here'),
+      link('analyses', 'Analyses', 'Every analysis with its progress, grouped by session'),
+      link('settings', 'Settings', 'Agents, models, providers and budgets for new analyses'),
     ],
   );
   const connection = h('span', { class: 'conn', title: 'Connected to the local service' });
@@ -95,7 +95,11 @@ async function mountService(root: HTMLElement) {
     { class: 'top' },
     h(
       'a',
-      { class: 'brand', href: viewer ? '#' : '#/sessions' },
+      {
+        class: 'brand',
+        href: viewer ? '#' : '#/sessions',
+        title: viewer ? 'TraceMetis' : 'TraceMetis: go to Sessions',
+      },
       h('span', { class: 'logo' }),
       'TraceMetis',
     ),

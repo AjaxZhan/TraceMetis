@@ -240,7 +240,11 @@ function actionList(ctx: DetailContext, indexes: readonly number[], title: strin
           null,
           h(
             'button',
-            { class: 'action-row', onclick: () => ctx.openAction(i) },
+            {
+              class: 'action-row',
+              title: `Show action #${i} with its events`,
+              onclick: () => ctx.openAction(i),
+            },
             h('span', { class: `a-kind ${action?.kind ?? ''}` }, `#${i}`),
             h('span', { class: 'a-text' }, action?.description ?? 'Unknown action'),
           ),
@@ -352,7 +356,15 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
         section(
           'Scope',
           scope
-            ? h('button', { class: 'link', onclick: () => ctx.select(scope.key) }, scope.title)
+            ? h(
+                'button',
+                {
+                  class: 'link',
+                  title: 'Select this block in the tree',
+                  onclick: () => ctx.select(scope.key),
+                },
+                scope.title,
+              )
             : h('span', null, 'The whole run'),
         ),
         card?.sections.map((s) =>
@@ -383,7 +395,11 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
           'nav',
           { class: 'd-path', 'aria-label': 'Ancestors' },
           path.map((k) =>
-            h('button', { class: 'link', onclick: () => ctx.select(k) }, model.goals.get(k)!.title),
+            h(
+              'button',
+              { class: 'link', title: 'Select this parent block', onclick: () => ctx.select(k) },
+              model.goals.get(k)!.title,
+            ),
           ),
         ),
       h(
@@ -403,7 +419,11 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
           { class: 'd-actions' },
           h(
             'button',
-            { class: 'button small', onclick: () => ctx.focus(key) },
+            {
+              class: 'button small',
+              title: 'Show only this block and what is inside it in the tree',
+              onclick: () => ctx.focus(key),
+            },
             'Focus on this block',
           ),
         ),
@@ -481,7 +501,15 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
                 null,
                 claim(incident.description, ctx),
                 at > 0 &&
-                  h('button', { class: 'action-ref', onclick: () => ctx.openAction(at) }, `#${at}`),
+                  h(
+                    'button',
+                    {
+                      class: 'action-ref',
+                      title: `Show action #${at}, where this happened`,
+                      onclick: () => ctx.openAction(at),
+                    },
+                    `#${at}`,
+                  ),
               );
             }),
           ),
@@ -508,7 +536,11 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
                 null,
                 h(
                   'button',
-                  { class: `pill st-${c.constraint.status}`, onclick: () => ctx.select(c.key) },
+                  {
+                    class: `pill st-${c.constraint.status}`,
+                    title: 'Show this constraint',
+                    onclick: () => ctx.select(c.key),
+                  },
                   c.title,
                 ),
               ),
@@ -549,6 +581,7 @@ function eventView(event: TraceEvent): HTMLElement {
         'button',
         {
           class: 'link',
+          title: 'Show the full text instead of the shortened one',
           onclick: (e: Event) => {
             body.textContent = text;
             (e.currentTarget as HTMLElement).remove();

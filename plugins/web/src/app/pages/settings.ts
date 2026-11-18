@@ -311,11 +311,20 @@ export const settingsPage: Page = (container, ctx) => {
   const tabItems = new WeakMap<HTMLElement, { kind: Kind; item: Item }>();
   const body = h('div', { class: 'settings' }, h('p', { class: 'muted' }, 'Loading…'));
   const status = h('span', { class: 'save-status' });
-  const save = h('button', { class: 'button primary', onclick: () => void submit() }, 'Save');
+  const save = h(
+    'button',
+    {
+      class: 'button primary',
+      title: 'Write every change on this page to the configuration file',
+      onclick: () => void submit(),
+    },
+    'Save',
+  );
   const discard = h(
     'button',
     {
       class: 'button quiet',
+      title: 'Go back to the saved configuration and drop the unsaved edits',
       onclick: () => {
         if (view) draft = draftOf(view);
         render();
@@ -492,7 +501,11 @@ export const settingsPage: Page = (container, ctx) => {
         (stage) => view!.options.stages.find((o) => o.id === stage)?.label ?? stage,
       ),
     ];
-    const remove = h('button', { class: 'button danger' }, 'Delete');
+    const remove = h(
+      'button',
+      { class: 'button danger', title: 'Remove it from the configuration file now' },
+      'Delete',
+    );
     const dialog = modal(
       h(
         'div',
@@ -511,7 +524,11 @@ export const settingsPage: Page = (container, ctx) => {
         h(
           'div',
           { class: 'modal-actions' },
-          h('button', { class: 'button quiet', onclick: () => dialog.close() }, 'Cancel'),
+          h(
+            'button',
+            { class: 'button quiet', title: 'Keep it', onclick: () => dialog.close() },
+            'Cancel',
+          ),
           remove,
         ),
       ),
@@ -659,6 +676,7 @@ export const settingsPage: Page = (container, ctx) => {
             role: 'radio',
             class: `choice${(value || defaultId) === o.id ? ' on' : ''}`,
             'aria-checked': String((value || defaultId) === o.id),
+            title: `Use ${o.label}${o.id === defaultId ? ', the default' : ''}`,
             onclick: () => {
               set(o.id === defaultId ? '' : o.id);
               render();
@@ -710,6 +728,12 @@ export const settingsPage: Page = (container, ctx) => {
             )
               ? 'on'
               : '',
+            title:
+              mode === 'none'
+                ? 'The provider needs no API key'
+                : mode === 'env'
+                  ? 'Read the API key from an environment variable of the service'
+                  : 'Keep the API key in the configuration file, readable only by you',
             onclick: () => {
               p.key = mode;
               render();
@@ -750,6 +774,7 @@ export const settingsPage: Page = (container, ctx) => {
           {
             type: 'button',
             class: 'button small quiet',
+            title: 'Type a new API key in place of the stored one',
             onclick: () => {
               p.key = 'value';
               p.value = '';
@@ -780,6 +805,7 @@ export const settingsPage: Page = (container, ctx) => {
             {
               type: 'button',
               class: 'button small quiet',
+              title: 'Drop the typed key and keep using the stored one',
               onclick: () => {
                 p.key = 'stored';
                 p.value = '';
@@ -845,6 +871,7 @@ export const settingsPage: Page = (container, ctx) => {
         type: 'button',
         class: 'button small primary',
         'data-item-save': '',
+        title: `Write only this ${kind} to the configuration file`,
         onclick: () => void commitItem(kind, item, false),
       },
       'Save',
@@ -864,6 +891,7 @@ export const settingsPage: Page = (container, ctx) => {
         {
           type: 'button',
           class: 'button small quiet danger',
+          title: `Remove this ${kind} after a confirmation`,
           onclick: () => confirmDelete(kind, item),
         },
         'Delete',
