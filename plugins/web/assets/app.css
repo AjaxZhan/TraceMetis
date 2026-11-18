@@ -511,13 +511,9 @@ a.chip.run:hover {
 }
 
 .page {
-  max-width: 1240px;
+  max-width: 1640px;
   margin: 0 auto;
   padding: 24px 24px 96px;
-}
-
-.page:has(.library) {
-  max-width: 1640px;
 }
 
 .page-head {
@@ -1085,7 +1081,7 @@ pre.log {
 
 .settings-layout {
   display: grid;
-  grid-template-columns: 180px minmax(0, 880px);
+  grid-template-columns: 180px minmax(0, 1fr);
   gap: 28px;
   align-items: start;
 }
@@ -1135,7 +1131,6 @@ pre.log {
 .settings {
   display: grid;
   gap: 18px;
-  max-width: 880px;
 }
 
 .card {
@@ -1417,7 +1412,6 @@ pre.log {
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: 880px;
   margin-top: 18px;
   padding: 12px 0;
   background: linear-gradient(transparent, var(--bg) 30%);
