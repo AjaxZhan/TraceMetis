@@ -1,7 +1,7 @@
 export { claudeCodeSource } from './claude-code.js';
 export { codexSource } from './codex.js';
 export { cursorSource } from './cursor.js';
-export { originFile } from './cursor-log.js';
+export { cursorIncidental, originFile } from './cursor-log.js';
 export { groupActions } from './actions.js';
 export { bashReads, bashWrites, documentFacts, heredocWrites, outlineOf } from './documents.js';
 export {

@@ -382,7 +382,9 @@ test('cursors reject changed input, malformed complete records fail at their byt
     new RegExp('byte ' + Buffer.byteLength(row)),
   );
   await writeFile(path, '');
-  await assert.rejects(read(claudeCodeSource, source, first.cursor), /cursor/);
+  await assert.rejects(read(claudeCodeSource, source, first.cursor), {
+    name: 'TraceRewrittenError',
+  });
   await assert.rejects(
     read(claudeCodeSource, source, undefined, { ...ctx, signal: AbortSignal.abort() }),
     { name: 'AbortError' },

@@ -10,7 +10,7 @@ import {
   type StageProgress,
 } from '@tracemetis/runtime';
 import { parseConfig as presentationConfig } from '@tracemetis/presentation';
-import { originFile } from '@tracemetis/trajectory';
+import { cursorIncidental, originFile } from '@tracemetis/trajectory';
 import { readConfig, type UserConfig } from './config.js';
 import {
   agentFlags,
@@ -97,16 +97,53 @@ function complete(line: Uint8Array): boolean {
     return false;
   }
 }
+const splitLines = (bytes: Buffer): Buffer[] => {
+  const lines: Buffer[] = [];
+  for (let from = 0; from < bytes.length;) {
+    const lf = bytes.indexOf(0x0a, from);
+    const to = lf < 0 ? bytes.length : lf;
+    lines.push(bytes.subarray(from, to));
+    from = to + 1;
+  }
+  return lines;
+};
+
 /**
- * Brings the analysis's copy of a log up to the original, which may only have grown since.
- * Whole lines are appended in place: the goal reader's cursor records the file's identity
- * and a hash of what it read. Returns whether the copy grew.
+ * Where the original's new lines start when it holds the copy's lines in order, apart from
+ * lines repeated back to back and records the format calls incidental, which may be
+ * dropped or moved. Undefined when anything the copy held changed.
  */
-export async function syncSnapshot(original: string, copy: string): Promise<boolean> {
-  const rewritten = () =>
-    new Error(
-      'The log was changed, not only extended, since this analysis copied it; start a new analysis of it',
-    );
+function continuation(
+  kept: readonly Buffer[],
+  now: readonly Buffer[],
+  incidental: (line: string) => boolean,
+): number | undefined {
+  const minor = (line: Buffer) => incidental(line.toString('utf8'));
+  let j = 0;
+  for (const [i, line] of kept.entries()) {
+    if (j < now.length && now[j]!.equals(line)) j++;
+    else if (i > 0 && kept[i - 1]!.equals(line)) continue;
+    else if (minor(line)) continue;
+    else {
+      while (j < now.length && !now[j]!.equals(line) && minor(now[j]!)) j++;
+      if (j === now.length || !now[j]!.equals(line)) return undefined;
+      j++;
+    }
+  }
+  return j;
+}
+
+/**
+ * Brings the analysis's copy of a log up to the original. Whole lines are appended in
+ * place: the goal reader's cursor records the file's identity and a hash of what it read.
+ * An original rewritten without changing what the copy holds, as Cursor does, contributes
+ * only its lines past the copy's last one. Returns whether the copy grew.
+ */
+export async function syncSnapshot(
+  original: string,
+  copy: string,
+  incidental: (line: string) => boolean = () => false,
+): Promise<boolean> {
   const kept = await readFile(copy).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return undefined;
     throw error;
@@ -115,33 +152,49 @@ export async function syncSnapshot(original: string, copy: string): Promise<bool
   try {
     const size = (await source.stat()).size,
       have = kept?.length ?? 0;
-    if (size < have) throw rewritten();
     const bytes = Buffer.alloc(size);
     for (let at = 0; at < size;) {
       const { bytesRead } = await source.read(bytes, at, size - at, at);
       if (!bytesRead) break;
       at += bytesRead;
     }
-    if (kept && !bytes.subarray(0, have).equals(kept)) throw rewritten();
     // A last line still being written waits for the next sync.
-    let end = Math.max(bytes.lastIndexOf(0x0a) + 1, have);
+    let end = bytes.lastIndexOf(0x0a) + 1;
     if (end < size && complete(bytes.subarray(end))) end = size;
+    let added: Buffer;
+    if (!kept || (size >= have && bytes.subarray(0, have).equals(kept)))
+      added = bytes.subarray(have, Math.max(end, have));
+    else {
+      const now = splitLines(bytes.subarray(0, end));
+      const from = continuation(splitLines(kept), now, incidental);
+      if (from === undefined)
+        throw new Error(
+          'The log was changed, not only extended, since this analysis copied it; start a new analysis of it',
+        );
+      const rest = now.slice(from);
+      added = rest.length
+        ? Buffer.concat([
+            Buffer.from(kept.at(-1) === 0x0a ? '' : '\n'),
+            ...rest.flatMap((line) => [line, Buffer.from('\n')]),
+          ])
+        : Buffer.alloc(0);
+    }
     // Cursor logs take their session and workspace from where they are kept.
     const origin = originFile(copy);
     if (!(await exists(origin))) {
       await mkdir(dirname(copy), { recursive: true });
       await writeJson(origin, { source: original });
     }
-    if (end === have && kept) return false;
+    if (!added.length && kept) return false;
     await mkdir(dirname(copy), { recursive: true });
     const target = await open(copy, 'a', 0o600);
     try {
-      await target.writeFile(bytes.subarray(have, end));
+      await target.writeFile(added);
       await target.sync();
     } finally {
       await target.close();
     }
-    return end > have;
+    return added.length > 0;
   } finally {
     await source.close();
   }
@@ -267,8 +320,8 @@ export async function runAnalysis(
     });
 
     // Freeze reference documents before the first model call. Downstream stages read these
-    // snapshots even if the originals change during the run. A complete run reads a copy of
-    // the log that only ever grows with it; a live run follows the original.
+    // snapshots even if the originals change during the run. The goal stage reads a copy of
+    // the log that only ever grows.
     const inputPath = resolve(file),
       standards = await readStandards(v.standards_dir);
     const inputs: Record<string, string | Uint8Array> = {};
@@ -327,6 +380,10 @@ export async function runAnalysis(
     }
     const manifestPath = join(directory, 'analysis.manifest.json');
     const snapshotPath = join(directory, SNAPSHOT);
+    // Live analyses started before live runs kept a copy still follow the original.
+    const copied = !live || !v.resume || (await exists(snapshotPath));
+    const refresh = () =>
+      syncSnapshot(inputPath, snapshotPath, format === 'cursor' ? cursorIncidental : undefined);
     if (v.resume) {
       const saved = JSON.parse(await readFile(manifestPath, 'utf8')) as typeof manifest;
       // Older analyses recorded a hash of the copy; it is checked against the original instead.
@@ -347,14 +404,14 @@ export async function runAnalysis(
       for (const [name, expected] of Object.entries(manifest.inputHashes))
         if (digest(await readFile(join(directory, name))) !== expected)
           throw new Error('Archived input was changed: ' + name);
-      if (!live) await syncSnapshot(inputPath, snapshotPath);
+      if (copied) await refresh();
     } else {
       for (const [name, bytes] of Object.entries(inputs)) {
         const path = join(directory, name);
         await mkdir(dirname(path), { recursive: true });
         await writeText(path, bytes);
       }
-      if (!live) await syncSnapshot(inputPath, snapshotPath);
+      await refresh();
       await writeJson(manifestPath, manifest);
     }
     verified = true;
@@ -391,7 +448,7 @@ export async function runAnalysis(
     exitCode = await runGoalAnalysis(
       [
         format!,
-        live ? inputPath : snapshotPath,
+        copied ? snapshotPath : inputPath,
         '--out',
         goals,
         '--run_dir',
@@ -419,7 +476,7 @@ export async function runAnalysis(
         signal,
         agents,
         configuration: config,
-        ...(live ? {} : { refreshInput: () => syncSnapshot(inputPath, snapshotPath) }),
+        ...(copied ? { refreshInput: refresh } : {}),
       },
     );
     if (exitCode !== 0)

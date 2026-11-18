@@ -52,6 +52,35 @@ export const messageTexts = (row: JsonObject): string[] => {
 };
 
 const BOUNDARY = /^\s*(?:<timestamp>[^<]*<\/timestamp>\s*)?<side_chat_boundary>/;
+
+/**
+ * Cursor rewrites a transcript from the conversation now and then: it moves the turn-end
+ * marker and the harness context it sends as user messages, and drops repeated lines.
+ * These lines carry nothing the person or the agent did.
+ */
+export function cursorIncidental(line: string): boolean {
+  let row: unknown;
+  try {
+    row = JSON.parse(line);
+  } catch {
+    return false;
+  }
+  if (!object(row)) return false;
+  if (row.type === 'turn_ended') return true;
+  if (row.role !== 'user' || !object(row.message)) return false;
+  const content = row.message.content;
+  const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : content;
+  if (!Array.isArray(blocks) || !blocks.length) return false;
+  return blocks.every(
+    (b) =>
+      object(b) &&
+      b.type === 'text' &&
+      typeof b.text === 'string' &&
+      !cursorQuery(b.text) &&
+      !BOUNDARY.test(b.text),
+  );
+}
+
 const MARK = Buffer.from('side_chat_boundary');
 
 /**

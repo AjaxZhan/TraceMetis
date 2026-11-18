@@ -35,6 +35,14 @@ export interface Observation extends Pick<
   readonly agent?: string;
 }
 
+/** A cursor no longer fits its file: the part already read was rewritten. */
+export class TraceRewrittenError extends Error {
+  constructor() {
+    super('Previously read trace bytes changed; expected an append-only input');
+    this.name = 'TraceRewrittenError';
+  }
+}
+
 export type Decode = (row: JsonObject, state: ReadState, location: RecordLocation) => Observation[];
 
 interface Line {
@@ -94,7 +102,6 @@ function resume(
     typeof c.offset !== 'number' ||
     !Number.isSafeInteger(c.offset) ||
     c.offset < 0 ||
-    c.offset > size ||
     !object(c.state) ||
     (c.state.session !== undefined && !string(c.state.session)) ||
     (c.state.turn !== undefined && !string(c.state.turn)) ||
@@ -103,6 +110,7 @@ function resume(
   ) {
     throw new Error('Invalid cursor for this trace file');
   }
+  if (c.offset > size) throw new TraceRewrittenError();
   const state: ReadState = {};
   recordSourceDirectory(state, c.state.sourceDirectory);
   if (typeof c.state.session === 'string') state.session = c.state.session;
@@ -144,8 +152,7 @@ export function jsonlSource(format: string, decode: Decode): TraceSource {
         const input = JSON.stringify([format, uri, String(stat.dev), String(stat.ino)]);
         const { offset, state, hash: savedHash } = resume(cursor, input, end);
         const hash = await prefixHash(file, offset, signal);
-        if (savedHash && hash.copy().digest('hex') !== savedHash)
-          throw new Error('Previously read trace bytes changed; expected an append-only input');
+        if (savedHash && hash.copy().digest('hex') !== savedHash) throw new TraceRewrittenError();
         let consumed = offset;
         const checkpoint = () =>
           JSON.stringify({

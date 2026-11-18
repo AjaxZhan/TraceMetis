@@ -5,13 +5,16 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import type { DiscoveredTrace, RunContext, TraceEvent } from '@tracemetis/core';
+import { LocalArtifactStore } from '@tracemetis/local-store';
 import {
   claudeHead,
   codexHead,
   cursorHead,
+  cursorIncidental,
   cursorSource,
   documentFacts,
   groupActions,
+  updateTrajectory,
 } from '@tracemetis/trajectory';
 import { syncSnapshot } from '../packages/cli/dist/analysis.js';
 
@@ -219,5 +222,65 @@ test('reads continue after appends, and an analysis copy keeps the identity of i
   assert.deepEqual(
     copied.events.map((e) => e.id),
     [...first.events, ...more.events].map((e) => e.id),
+  );
+});
+
+test('an analysis copy follows a transcript Cursor rewrote, but not a changed history', async (t) => {
+  const { parent, root } = await home(t);
+  const context = user('<available_subagent_types>\nharness context\n</available_subagent_types>');
+  const reply = assistant(say('Fixed.'));
+  await writeFile(
+    parent,
+    jsonl([user(query('5:25 PM', 'Fix the parser')), reply, reply, context, ended]),
+  );
+  const copy = join(root, 'analysis', 'inputs', 'session.jsonl');
+  await syncSnapshot(parent, copy, cursorIncidental);
+  const kept = await readFile(copy);
+  const first = await read(copy);
+
+  // Cursor collapses the repeated reply and moves the context and the turn end to the newest turn.
+  await writeFile(
+    parent,
+    jsonl([
+      user(query('5:25 PM', 'Fix the parser')),
+      reply,
+      user(query('6:02 PM', 'Now the docs')),
+      context,
+      assistant(say('Done.')),
+      ended,
+    ]),
+  );
+  await assert.rejects(syncSnapshot(parent, copy), /changed, not only extended/);
+  assert.equal(await syncSnapshot(parent, copy, cursorIncidental), true);
+  assert.ok((await readFile(copy)).subarray(0, kept.length).equals(kept), 'the copy only grows');
+  const more = await read(copy, first.cursor);
+  assert.deepEqual(
+    more.events.map((e) => [e.kind, e.text]),
+    [
+      ['user-message', 'Now the docs'],
+      ['unknown', '<available_subagent_types>\nharness context\n</available_subagent_types>'],
+      ['assistant-message', 'Done.'],
+    ],
+  );
+  assert.equal(await syncSnapshot(parent, copy, cursorIncidental), false);
+
+  await writeFile(parent, (await readFile(parent, 'utf8')).replace('Fixed.', 'Broke it.'));
+  await assert.rejects(syncSnapshot(parent, copy, cursorIncidental), /changed, not only extended/);
+});
+
+test('a converted transcript that was rewritten in place is converted afresh', async (t) => {
+  const { parent, root, workspace } = await home(t);
+  const store = new LocalArtifactStore(join(root, 'store'));
+  t.after(() => store.close());
+  const first = await updateTrajectory('cursor', parent, ctx, store);
+  await writeFile(
+    parent,
+    jsonl(conversation.filter((row) => row !== ended)).replaceAll('{W}', workspace),
+  );
+  const again = await updateTrajectory('cursor', parent, ctx, store);
+  assert.equal(again.checkpoint?.revision, first.checkpoint!.revision + 1);
+  assert.deepEqual(
+    again.sessions[0]!.actions.map((a) => a.description),
+    first.sessions[0]!.actions.map((a) => a.description),
   );
 });

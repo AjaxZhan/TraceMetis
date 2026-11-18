@@ -158,15 +158,18 @@ The run reads its own copy of the log, `inputs/session.jsonl`. Lines the agent a
 the original are added to the copy when the run reaches the end of it, and again at each
 `--resume`. A resume of a complete analysis whose log has grown therefore labels only the new
 actions and writes new cards only for nodes whose content changed. A last line that is still
-being written waits for the next read. A log that is rewritten, not only appended to, stops
-the resume and leaves the analysis as it was. Resume also rejects changed materials, rules
-and model bindings.
+being written waits for the next read. Cursor rewrites its transcripts now and then: it
+drops lines it had written twice and moves the turn-end marker and harness context to the
+newest turn. The copy keeps its lines and takes only what follows them, so such a rewrite
+does not count as a change. Any other rewrite of lines the copy holds stops the resume and
+leaves the analysis as it was. Resume also rejects changed materials, rules and model
+bindings.
 
-For an agent that is still running, add `--watch`: the log is read in place and
-polled (`--poll_ms`, default 1000), and batches are added as it grows. `Ctrl+C`
+For an agent that is still running, add `--watch`: the copy is brought up to the log at each
+poll (`--poll_ms`, default 1000), and batches are added as it grows. `Ctrl+C`
 stops watching and keeps the progress. Once the agent has ended, run the same
 command with `--resume --finish` to label the final batch and write the detail
-cards. A log that is rewritten instead of appended to stops the analysis.
+cards. Live analyses started before this change read the log in place and keep doing so.
 
 | Output                                                                  | Contents                                                            |
 | ----------------------------------------------------------------------- | ------------------------------------------------------------------- |

@@ -340,7 +340,7 @@ test('source rewrites and truncation fail before any new model call', async (t) 
   await writeFile(f.file, bytes.replace('动作 0', '动作 X'));
   await assert.rejects(run.update(), /trace bytes changed/);
   await writeFile(f.file, '');
-  await assert.rejects(run.update(), /Invalid cursor/);
+  await assert.rejects(run.update(), /trace bytes changed/);
   assert.equal(f.model.labels.length, count);
 });
 

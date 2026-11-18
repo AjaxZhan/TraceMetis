@@ -14,6 +14,7 @@ import { actionStage, groupActions } from './actions.js';
 import claude, { claudeCodeSource } from './claude-code.js';
 import codex, { codexSource } from './codex.js';
 import cursor, { cursorSource } from './cursor.js';
+import { TraceRewrittenError } from './jsonl.js';
 
 const formats = {
   'claude-code': { source: claudeCodeSource, manifest: claude.manifest },
@@ -134,24 +135,38 @@ export async function updateTrajectory(
     throw new Error('Run ID already belongs to another trajectory input');
   }
   // Changing the decoder or grouping rule requires replay from the beginning.
-  const base = previous?.configurationHash === configurationHash ? previous : null;
-  const sessions =
+  let base = previous?.configurationHash === configurationHash ? previous : null;
+  let sessions =
     base && store ? await restore(base, store, context) : new Map<string, TrajectorySession>();
-  const appended = new Map<string, TraceEvent[]>();
+  let appended = new Map<string, TraceEvent[]>();
   let cursor = base ? saved?.cursor : undefined;
   let eventsRead = 0;
   let complete = false;
   let sourceDirectory: string | undefined;
-  for await (const batch of source.read(input.source, context, cursor)) {
-    eventsRead += batch.events.length;
-    for (const event of batch.events) {
-      const tail = appended.get(event.sessionId);
-      if (tail) tail.push(event);
-      else appended.set(event.sessionId, [event]);
+  const read = async () => {
+    for await (const batch of source.read(input.source, context, cursor)) {
+      eventsRead += batch.events.length;
+      for (const event of batch.events) {
+        const tail = appended.get(event.sessionId);
+        if (tail) tail.push(event);
+        else appended.set(event.sessionId, [event]);
+      }
+      sourceDirectory = batch.sourceDirectory;
+      cursor = batch.cursor;
+      complete = batch.complete;
     }
-    sourceDirectory = batch.sourceDirectory;
-    cursor = batch.cursor;
-    complete = batch.complete;
+  };
+  try {
+    await read();
+  } catch (error) {
+    // A log rewritten in place, as Cursor does with its transcripts, is converted afresh.
+    if (!(error instanceof TraceRewrittenError) || !base) throw error;
+    base = null;
+    sessions = new Map();
+    appended = new Map();
+    cursor = undefined;
+    eventsRead = 0;
+    await read();
   }
   if (!complete || cursor === undefined)
     throw new Error('Trajectory read ended without a final cursor');

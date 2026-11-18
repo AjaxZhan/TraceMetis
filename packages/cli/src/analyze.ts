@@ -82,7 +82,7 @@ export async function runGoalAnalysis(
     signal?: AbortSignal;
     configuration?: UserConfig;
     agents?: ResolvedAgents;
-    /** With --finish: extends the input file and reports whether it grew, to read on. */
+    /** Extends the input file and reports whether it grew: before each --watch poll, and with --finish to read on. */
     refreshInput?: () => Promise<boolean>;
   } = {},
 ): Promise<number> {
@@ -527,7 +527,10 @@ export async function runGoalAnalysis(
     });
     do {
       await run.update(flags.finish ?? false);
-      if (flags.watch) await delay(pollMs, undefined, { signal });
+      if (flags.watch) {
+        await delay(pollMs, undefined, { signal });
+        await host.refreshInput?.();
+      }
     } while (flags.watch || (flags.finish && (await host.refreshInput?.())));
     return run.view.batches.at(-1)?.result.accepted === false ? 1 : 0;
   } catch (error) {
