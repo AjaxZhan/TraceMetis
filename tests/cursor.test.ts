@@ -208,7 +208,7 @@ test('discovery lists conversations and side chats; each format claims only its 
   await assert.rejects(read(claude), /Expected a Cursor agent transcript/);
 });
 
-test('discovery titles conversations by the names the Cursor app on this computer gave them', async (t) => {
+test('discovery titles conversations by the names the Cursor apps on this computer gave them', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'cursor-names-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const transcripts = join(root, '.cursor', 'projects', 'work-app', 'agent-transcripts');
@@ -233,6 +233,16 @@ test('discovery titles conversations by the names the Cursor app on this compute
   put.run('composerData:' + ids[2], JSON.stringify({ composerId: ids[2] }));
   put.run('composerData:' + ids[3], 'not json');
   db.close();
+  // A second instance of the app keeps its own database; its chats are named there.
+  const second = join(root, '.config', 'Cursor-Second', 'User', 'globalStorage');
+  await mkdir(second, { recursive: true });
+  await mkdir(join(root, '.config', 'Cursor-Second-Backups'));
+  const other = new DatabaseSync(join(second, 'state.vscdb'));
+  other.exec('CREATE TABLE cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)');
+  const add = other.prepare('INSERT INTO cursorDiskKV VALUES (?, ?)');
+  add.run('composerData:' + ids[0], JSON.stringify({ name: 'Not the first app' }));
+  add.run('composerData:' + ids[2], JSON.stringify({ name: 'Cache explained' }));
+  other.close();
 
   const found: DiscoveredTrace[] = [];
   for await (const trace of cursorSource.discover!(
@@ -245,7 +255,7 @@ test('discovery titles conversations by the names the Cursor app on this compute
     [
       ['End-to-end testing command', 'Please run the end-to-end tests'],
       ['Parser fix', 'Fix the parser'],
-      ['Explain the cache', undefined],
+      ['Cache explained', 'Explain the cache'],
       ['Tidy the docs', undefined],
     ],
   );

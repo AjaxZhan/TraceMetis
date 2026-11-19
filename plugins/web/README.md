@@ -121,8 +121,9 @@ directories a scan reads (Claude Code `~/.claude/projects`, Codex `~/.codex/sess
 where results
 are stored, and that scanning makes no model calls and uploads nothing. Beside the logs, a scan
 reads the names Codex and the Cursor app keep for those sessions: Codex's
-`session_index.jsonl` in its home, and the `cursorDiskKV` table of the Cursor app's
-`User/globalStorage/state.vscdb` under the home that holds `.cursor/projects`. The decision is
+`session_index.jsonl` in its home, and, read-only, the `cursorDiskKV` table of
+`User/globalStorage/state.vscdb` in the data directory of each Cursor app instance (`Cursor`,
+and others such as `Cursor-Second`) under the home that holds `.cursor/projects`. The decision is
 saved in `sessions/consent.json`; a single file can be imported without granting it.
 
 Each session is converted with the same code as `tracemetis trajectory` and indexed in

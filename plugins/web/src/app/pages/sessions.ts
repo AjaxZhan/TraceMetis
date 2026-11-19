@@ -283,7 +283,7 @@ export const sessionsPage: Page = (container, ctx) => {
               'li',
               null,
               h('b', null, 'What is read. '),
-              'Session logs in these folders, and the names Codex and the Cursor app keep for those sessions; nothing else:',
+              'Session logs in these folders, and the names Codex and each installed Cursor app keep for those sessions; nothing else:',
               h(
                 'ul',
                 { class: 'roots' },

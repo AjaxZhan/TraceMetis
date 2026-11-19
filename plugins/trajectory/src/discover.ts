@@ -178,24 +178,41 @@ async function codexName(path: string, thread: string): Promise<string | undefin
   return cached.names.get(thread);
 }
 
-/** The global state database of the Cursor app below a home directory, per platform. */
-const CURSOR_STATES = [['Library', 'Application Support'], ['.config'], ['AppData', 'Roaming']].map(
-  (base) => join(...base, 'Cursor', 'User', 'globalStorage', 'state.vscdb'),
-);
+/** Where apps keep their data below a home directory, per platform. */
+const APP_DATA = [['Library', 'Application Support'], ['.config'], ['AppData', 'Roaming']];
+
+/**
+ * Global state databases of the Cursor apps below a home directory: `Cursor`, then other
+ * instances with their own data directory, such as `Cursor-Second`. Every instance writes its
+ * transcripts to the same `~/.cursor/projects`.
+ */
+async function cursorStates(home: string): Promise<string[]> {
+  const states: string[] = [];
+  for (const base of APP_DATA) {
+    const directory = join(home, ...base);
+    const names = await readdir(directory).catch(() => [] as string[]);
+    const apps = names
+      .filter((name) => /^Cursor(?:[- ].+)?$/u.test(name))
+      .sort((a, b) => (a === 'Cursor' ? -1 : b === 'Cursor' ? 1 : a.localeCompare(b)));
+    for (const app of apps) {
+      const state = join(directory, app, 'User', 'globalStorage', 'state.vscdb');
+      if (await stat(state).catch(() => undefined)) states.push(state);
+    }
+  }
+  return states;
+}
 
 /**
  * Cursor names its chats in the app's state database, in the `composerData:<id>` rows of
- * `cursorDiskKV`. The app keeps it on the computer it runs on, so the transcripts of a remote
- * workspace have no name beside them.
+ * `cursorDiskKV`, of the app instance the chat ran in. The app keeps it on the computer it runs
+ * on, so the transcripts of a remote workspace have no name beside them.
  */
 async function cursorName(path: string, chat: string): Promise<string | undefined> {
   const parts = path.split(sep);
   const at = parts.findLastIndex((part, i) => part === '.cursor' && parts[i + 1] === 'projects');
   if (at < 0) return undefined;
   const home = parts.slice(0, at).join(sep) || sep;
-  for (const state of CURSOR_STATES) {
-    const database = join(home, state);
-    if (!(await stat(database).catch(() => undefined))) continue;
+  for (const database of await cursorStates(home)) {
     let db: DatabaseSync | undefined;
     try {
       db = new DatabaseSync(database, { readOnly: true, timeout: 1000 });
@@ -204,10 +221,10 @@ async function cursorName(path: string, chat: string): Promise<string | undefine
           "SELECT json_extract(CAST(value AS TEXT), '$.name') AS name FROM cursorDiskKV WHERE key = ?",
         )
         .get('composerData:' + chat);
-      return string(row?.name);
+      const name = string(row?.name);
+      if (name) return name;
     } catch {
       // Another version of the app, or one writing its database right now.
-      return undefined;
     } finally {
       db?.close();
     }
