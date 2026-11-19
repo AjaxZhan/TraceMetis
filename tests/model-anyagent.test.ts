@@ -19,7 +19,7 @@ import {
   type AgentCall,
   type AgentClient,
 } from '@tracemetis/model-anyagent';
-import { FileSessionStore, type AgentAdapter, type AdapterContext } from '@chao-peng/anyagent';
+import { FileSessionStore, type AgentAdapter, type AdapterContext } from '@tracemetis/anyagent';
 import type { ModelRequest, RunContext } from '@tracemetis/core';
 import { claudeAdapter } from '../plugins/model-anyagent/dist/claude.js';
 import { codebuddyAdapter } from '../plugins/model-anyagent/dist/codebuddy.js';

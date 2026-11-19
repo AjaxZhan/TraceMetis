@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { ClaudeAdapter, type AdapterContext } from '@chao-peng/anyagent';
+import { ClaudeAdapter, type AdapterContext } from '@tracemetis/anyagent';
 import { runCli } from 'tracemetis';
 import { runAnalysis } from '../packages/cli/dist/analysis.js';
 import { standardFiles, readStandards } from '../packages/cli/dist/standards.js';

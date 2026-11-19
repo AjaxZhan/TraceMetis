@@ -1,4 +1,4 @@
-import { ClaudeAdapter } from '@chao-peng/anyagent';
+import { ClaudeAdapter } from '@tracemetis/anyagent';
 import type * as ClaudeSdkModule from '@anthropic-ai/claude-agent-sdk';
 import type { Effort } from '@tracemetis/core';
 

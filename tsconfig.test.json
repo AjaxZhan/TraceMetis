@@ -10,5 +10,6 @@
     "allowJs": true,
     "checkJs": true
   },
-  "include": ["tests/**/*.ts", "tooling/**/*.js"]
+  "include": ["tests/**/*.ts", "tooling/**/*.js"],
+  "exclude": ["tests/anyagent-*.ts"]
 }
