@@ -40,6 +40,7 @@ export interface WebServer {
 }
 
 const MAX_BODY = 1024 * 1024;
+const MAX_TARGETS = 1000;
 const loopback = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
 const shell = `<!doctype html>
@@ -142,6 +143,7 @@ export function analysisData(snapshot: AnalysisSnapshot): AnalysisData {
     frames: encodeFrames(snapshot.frames),
     ...(snapshot.presentation ? { presentation: snapshot.presentation } : {}),
     ...(snapshot.pendingDetails ? { pendingDetails: snapshot.pendingDetails } : {}),
+    ...(snapshot.skippedDetails ? { skippedDetails: snapshot.skippedDetails } : {}),
   };
 }
 
@@ -204,12 +206,14 @@ class AnalysisStream {
     if (
       after.presentation &&
       (JSON.stringify(after.presentation) !== JSON.stringify(before.presentation) ||
-        JSON.stringify(after.pendingDetails) !== JSON.stringify(before.pendingDetails))
+        JSON.stringify(after.pendingDetails) !== JSON.stringify(before.pendingDetails) ||
+        JSON.stringify(after.skippedDetails) !== JSON.stringify(before.skippedDetails))
     )
       this.write({
         type: 'presentation',
         presentation: after.presentation,
         ...(after.pendingDetails ? { pendingDetails: after.pendingDetails } : {}),
+        ...(after.skippedDetails ? { skippedDetails: after.skippedDetails } : {}),
       });
     if (JSON.stringify(after.summary) !== JSON.stringify(before.summary))
       this.write({ type: 'summary', summary: after.summary });
@@ -337,6 +341,8 @@ export async function startWebServer(
           throw new HostError('agents must describe the agent choices');
         if (input.language !== undefined && typeof input.language !== 'string')
           throw new HostError('language must be a string');
+        if (input.details !== undefined && typeof input.details !== 'boolean')
+          throw new HostError('details must be a boolean');
         const request: StartAnalysesRequest = {
           sessions: input.sessions as string[],
           ...(input.live !== undefined ? { live: input.live } : {}),
@@ -346,8 +352,23 @@ export async function startWebServer(
           ...(input.language !== undefined
             ? { language: input.language as NonNullable<StartAnalysesRequest['language']> }
             : {}),
+          ...(input.details !== undefined ? { details: input.details } : {}),
         };
         return json(res, 202, await host.startAnalyses(request));
+      }
+      case 'POST analyses/:id/details': {
+        const { targets } = record(await body(req));
+        if (
+          targets !== 'all' &&
+          !(
+            Array.isArray(targets) &&
+            targets.length > 0 &&
+            targets.length <= MAX_TARGETS &&
+            targets.every((t) => typeof t === 'string' && t.length > 0 && t.length <= 512)
+          )
+        )
+          throw new HostError('targets must be "all" or a list of goal and constraint IDs');
+        return json(res, 202, await host.requestDetails(id!, { targets }));
       }
       case 'POST analyses/:id': {
         if (id !== 'attach') break;

@@ -2568,6 +2568,9 @@ pre.log {
 }
 
 .d-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
   margin: 8px 0 4px;
 }
 
@@ -3259,6 +3262,12 @@ body.static .page.page-analysis {
 
 .agents-section {
   margin-top: 14px;
+}
+
+.details-choice {
+  display: flex;
+  margin: 8px 0 4px;
+  color: var(--text);
 }
 
 .agents-head {

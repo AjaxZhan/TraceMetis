@@ -249,6 +249,13 @@ function chooseAgents(
         ),
       ),
     );
+  // Settings say whether to write the detail cards; without a choice there, they are written.
+  const detailsNote = h('span', { class: 'muted small' });
+  const detailsBox = h('input', {
+    type: 'checkbox',
+    checked: true,
+    title: 'Clear it to have only names and conclusions; cards can be written later',
+  });
   const checked = () => {
     const problem = picker?.problem();
     start.disabled = !picker || !!problem;
@@ -267,6 +274,10 @@ function chooseAgents(
           ? 'Prefilled with the choices of your last analysis.'
           : 'Prefilled from Settings.';
       agents.replaceChildren(picker.element);
+      detailsBox.checked = view.details !== 'none';
+      detailsNote.textContent = view.details
+        ? 'Prefilled from Settings.'
+        : 'Written by default; Settings can change it.';
     }
     if (!language) {
       language = agreed ?? view.language ?? 'en';
@@ -305,7 +316,7 @@ function chooseAgents(
             h(
               'p',
               null,
-              'Stop watching at any time. Choose Finish when the agent is done to complete the tree and write the details.',
+              'Stop watching at any time. Choose Finish when the agent is done to complete the tree and write the detail cards it asks for.',
             ),
           ]
         : h(
@@ -335,6 +346,23 @@ function chooseAgents(
         h('div', { class: 'agents-head' }, h('h3', null, 'Language')),
         languageNote,
         languageChoices,
+      ),
+      h(
+        'section',
+        { class: 'agents-section' },
+        h('div', { class: 'agents-head' }, h('h3', null, 'Detail cards')),
+        detailsNote,
+        h(
+          'label',
+          { class: 'check details-choice' },
+          detailsBox,
+          'Write a detail card for every block once the tree is finished',
+        ),
+        h(
+          'p',
+          { class: 'muted small' },
+          'A card holds the reader questions and facts of one block, three model calls each. Without them the tree shows names and conclusions; the analysis page can still write the cards of every block or of one block at a time.',
+        ),
       ),
       h(
         'section',
@@ -384,6 +412,7 @@ function chooseAgents(
         sessions: chosen.map((s) => s.id),
         ...(live ? { live: true } : {}),
         ...(language ? { language } : {}),
+        details: detailsBox.checked,
         agents: picker.value(),
       });
       dialog.close();

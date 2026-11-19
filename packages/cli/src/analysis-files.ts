@@ -10,7 +10,7 @@ import {
   type SessionView,
   type TraceEvent,
 } from '@tracemetis/runtime';
-import { acceptedDetails } from '@tracemetis/presentation';
+import { acceptedDetails, wantsDetail } from '@tracemetis/presentation';
 import {
   renderStaticPage,
   viewAnalysis,
@@ -52,6 +52,8 @@ export interface AnalysisManifest {
   readonly language?: 'en' | 'zh';
   /** A stage the analysis skips is null. */
   readonly agents?: Readonly<Partial<Record<AnalysisStage, AgentRecord | null>>>;
+  /** Blocks it writes detail cards for; absent in analyses from before the choice, which write all. */
+  readonly details?: 'all' | readonly string[];
   /** Archived inputs by path inside the analysis directory. */
   readonly inputHashes?: Readonly<Record<string, string>>;
 }
@@ -169,13 +171,16 @@ export async function readAnalysisFiles(directory: string): Promise<AnalysisFile
 
 export interface PresentationState {
   readonly presentation?: Presentation;
-  /** Targets whose detail card is not written yet; empty once the phase has finished. */
+  /** Targets whose detail card is asked for and not written yet. */
   readonly pending: readonly string[];
+  /** Targets without a detail card that the analysis has not asked for. */
+  readonly skipped: readonly string[];
 }
 
 /**
- * Detail cards for the latest tree. While the presentation phase is unfinished, the cards
- * accepted so far are merged into the display titles and conclusions; the rest are pending.
+ * Detail cards for the latest tree. Until the presentation phase has written every card the
+ * analysis asks for, the cards accepted so far are merged into the display titles and
+ * conclusions; the rest are pending.
  */
 export async function readPresentation(
   directory: string,
@@ -183,15 +188,29 @@ export async function readPresentation(
   input: { readonly actions: readonly Action[]; readonly events: readonly TraceEvent[] },
 ): Promise<PresentationState> {
   const paths = analysisPaths(directory);
+  const details = (await optional<AnalysisManifest>(paths.manifest))?.details;
+  const wanted = wantsDetail(snapshot, details === 'all' ? undefined : details);
+  const split = (presentation: Presentation): PresentationState => {
+    const missing = presentation.nodes.filter((n) => !n.sections.length).map((n) => n.target.id);
+    return {
+      presentation,
+      pending: missing.filter(wanted),
+      skipped: missing.filter((id) => !wanted(id)),
+    };
+  };
+  const none: PresentationState = { pending: [], skipped: [] };
+  let finished: PresentationState | undefined;
   const saved = await optional<unknown>(paths.presentation);
   if (saved !== undefined)
     try {
-      return { presentation: parsePresentation(saved, snapshot), pending: [] };
+      finished = split(parsePresentation(saved, snapshot));
+      // Cards asked for since it was written come from the run that writes them.
+      if (!finished.pending.length) return finished;
     } catch {
       // A presentation of an older revision no longer matches; try the unfinished run.
     }
   const display = await optional<unknown>(join(paths.presentationRun, 'display.presentation.json'));
-  if (display === undefined) return { pending: [] };
+  if (display === undefined) return finished ?? none;
   try {
     const base = parsePresentation(display, snapshot);
     const manifest = await optional<{ sourcePaths?: unknown }>(
@@ -202,20 +221,16 @@ export async function readPresentation(
     for (const path of Array.isArray(manifest?.sourcePaths) ? manifest.sourcePaths : [])
       if (typeof path === 'string' && path.startsWith(materialDirectory))
         materials[basename(path)] = await readFile(path, 'utf8');
-    const { presentation, done } = await acceptedDetails(join(paths.presentationRun, 'nodes'), {
+    const { presentation } = await acceptedDetails(join(paths.presentationRun, 'nodes'), {
       'analysis.snapshot': snapshot,
       'trace.actions': input.actions,
       'trace.events': input.events,
       'presentation.materials': materials,
       'presentation.display': base,
     });
-    const written = new Set(done);
-    return {
-      presentation: parsePresentation(presentation, snapshot),
-      pending: presentation.nodes.map((n) => n.target.id).filter((id) => !written.has(id)),
-    };
+    return split(parsePresentation(presentation, snapshot));
   } catch {
-    return { pending: [] };
+    return finished ?? none;
   }
 }
 

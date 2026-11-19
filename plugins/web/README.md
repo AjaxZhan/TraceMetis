@@ -46,6 +46,17 @@ in another tab, and what is saved there appears in the open dialog. Live analyse
 time. A watched analysis can be finished from its page once the agent has ended, which runs
 the final batch and the detail cards.
 
+The dialog's **Detail cards** checkbox says whether every block gets its card (reader
+questions and facts, three model calls per block) once the tree is finished. It is checked
+unless **Detail cards** in Settings says **Only when asked** (`details` `none` in the file).
+Without cards, the tree shows names and conclusions, and a selected block shows the goals,
+requirements and limits the tree records for it. Once the tree is finished and nothing runs
+the analysis, its page offers **Write detail cards** for every block, which also gives later
+batches of the analysis their cards, and a selected block without one offers **Write detail
+card** for that block alone. Both run the "Write details" stage on the finished tree only, without
+reading the log again. **Continue**, **Watch live** and **Finish** keep the cards an analysis
+has asked for and write again those whose block changed.
+
 Progress counts every action in the session's log, read or not: the service converts the log
 again when it grows (every few seconds while an analysis runs, and when the list or an
 analysis page is opened), so the total rises as the agent writes. An analysis that has ended
@@ -79,7 +90,7 @@ them and still takes any typed name, and every row on that provider offers the s
 Settings shows each provider as a tab (`+` adds one). Renaming a provider moves the rows that
 use it along. A tab's **Save** and **Delete** write only that provider and leave other unsaved
 edits pending; the bottom bar saves everything. **Restore defaults** clears the agents table,
-the budgets and the engine, and keeps providers.
+the language and detail-card defaults, the budgets and the engine, and keeps providers.
 
 Sessions are grouped by the working directory the agent ran in, the directory with the
 latest session first. A directory folds from its header, whose checkbox selects its sessions;

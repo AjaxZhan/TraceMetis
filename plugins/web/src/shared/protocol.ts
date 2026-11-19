@@ -170,6 +170,8 @@ export interface AnalysisSummary {
   readonly language?: Language;
   /** This service process runs it and can stop it. */
   readonly managed: boolean;
+  /** Its tree is finished and nothing runs it, so detail cards can be asked for now. */
+  readonly canRequestDetails?: boolean;
   readonly error?: string;
   /** Exported page of a complete analysis. */
   readonly page?: string;
@@ -183,6 +185,7 @@ export interface AnalysisData {
   readonly frames: readonly FrameDelta[];
   readonly presentation?: Presentation;
   readonly pendingDetails?: readonly string[];
+  readonly skippedDetails?: readonly string[];
   /** Static pages embed events; the service returns them per action. */
   readonly events?: readonly TraceEvent[];
 }
@@ -193,8 +196,10 @@ export interface AnalysisSnapshot {
   readonly actions: readonly Action[];
   readonly frames: readonly TimelineFrame[];
   readonly presentation?: Presentation;
-  /** Targets whose detail card the unfinished presentation phase has not written yet. */
+  /** Targets whose detail card is asked for and not written yet. */
   readonly pendingDetails?: readonly string[];
+  /** Targets without a detail card that the analysis has not asked for. */
+  readonly skippedDetails?: readonly string[];
 }
 
 export interface ActionDetail {
@@ -211,10 +216,26 @@ export interface StartAnalysesRequest {
   readonly agents?: AgentChoices;
   /** Language of the names, conclusions and detail cards; the saved default when omitted. */
   readonly language?: Language;
+  /**
+   * Write every block's detail card once the tree is finished; false writes them only when
+   * asked for. The saved default when omitted.
+   */
+  readonly details?: boolean;
+}
+
+/**
+ * Detail cards to write for a finished tree: `all` for every block, also in later batches, or
+ * the goal and constraint IDs of some blocks. Cards asked for before are kept.
+ */
+export interface DetailRequest {
+  readonly targets: 'all' | readonly string[];
 }
 
 /** Languages the reader text of an analysis is written in. */
 export type Language = 'en' | 'zh';
+
+/** Whether new analyses write every block's detail card (`all`) or only those asked for. */
+export type DetailsSetting = 'all' | 'none';
 
 /** `watch` resumes a started analysis live, keeping its tree, also when it was complete. */
 export type AnalysisControl = 'cancel' | 'resume' | 'finish' | 'watch';
@@ -239,6 +260,7 @@ export type AnalysisEvent =
       readonly type: 'presentation';
       readonly presentation: Presentation;
       readonly pendingDetails?: readonly string[];
+      readonly skippedDetails?: readonly string[];
     };
 
 /* Configuration editor. API keys never leave the host; the browser sees only how they are set. */
@@ -311,6 +333,8 @@ export interface ConfigView {
   readonly prefill?: Prefill;
   /** Default language of new analyses; unset means English. */
   readonly language?: Language;
+  /** Whether new analyses write detail cards by default; unset means `all`. */
+  readonly details?: DetailsSetting;
   /** The choices of the last analysis started from this service, if any. */
   readonly lastUsed?: AgentChoices;
   /** Default for every stage. */
@@ -345,6 +369,7 @@ export interface ConfigInput {
   readonly engine?: string;
   readonly prefill?: Prefill;
   readonly language?: Language;
+  readonly details?: DetailsSetting;
   readonly agent: AgentSetting;
   readonly stages: Readonly<Partial<Record<AnalysisStage, AgentSetting>>>;
   readonly providers: readonly ProviderInput[];

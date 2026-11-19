@@ -39,6 +39,7 @@ const usage = `Usage: tracemetis analyze <${FORMAT_USAGE}> <trace.jsonl> --out <
   [--no_reorg] [--compact_window 36] [--batch_min 22] [--batch_max 34]
   [--concurrency 3] [--state_dir <directory>] [--resume] [--retry_output_tokens <limit>]
   [--watch [--poll_ms 1000] | --finish] [--language en|zh] [--no_serve] [--port <port>]
+  [--no_details] [--details all|<goal or constraint ID>]... [--resume --details_only]
 
 Analyze one completed log through AnyAgent. Each batch of 22–34 actions is labeled with one ops
 call, checked by the program and fixed in the same conversation; the labeler sees recent
@@ -62,6 +63,13 @@ provider runs on the agent's own login. A provider is one saved in the settings.
 Use --resume with the same input and model settings to continue an interrupted run.
 --language sets the language of names, conclusions and detail cards: the saved "language"
 setting by default, else English. A resumed analysis keeps the language it started with.
+
+Every block gets a detail card once the tree is finished, unless --no_details or the saved
+"details" setting none says otherwise; the tree then has names and conclusions only. --details
+asks for more cards, also when resuming: the ID of a goal or constraint (g3, c1), or all for
+every block now and in later batches. A resumed analysis keeps the cards it asked for and
+writes again those whose block has changed. --resume --details_only writes the cards asked for
+without reading the log or analyzing new actions.
 `;
 
 export interface AnalysisStart {
@@ -82,6 +90,9 @@ export interface AnalysisHost {
    */
   readonly announce?: (start: AnalysisStart) => Promise<(() => Promise<void>) | undefined>;
 }
+/** The blocks an analysis writes detail cards for: every one, or these goal and constraint IDs. */
+type DetailTargets = 'all' | readonly string[];
+
 const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
 const identity = (value: unknown) => digest(JSON.stringify(value));
 async function exists(path: string): Promise<boolean> {
@@ -257,6 +268,9 @@ export async function runAnalysis(
           poll_ms: { type: 'string' },
           no_serve: { type: 'boolean' },
           port: { type: 'string' },
+          details: { type: 'string', multiple: true },
+          no_details: { type: 'boolean' },
+          details_only: { type: 'boolean' },
         },
       }),
       v = parsed.values,
@@ -274,11 +288,17 @@ export async function runAnalysis(
       (v.watch && v.finish) ||
       (v.language !== undefined && !isLanguage(v.language)) ||
       (v.poll_ms !== undefined && !v.watch) ||
-      (port !== undefined && (!Number.isSafeInteger(port) || port < 0 || port > 65535))
+      (port !== undefined && (!Number.isSafeInteger(port) || port < 0 || port > 65535)) ||
+      v.details?.some((id) => !/^[^\s\0]+$/u.test(id)) ||
+      (v.details_only && (!v.resume || v.watch || v.finish))
     ) {
       output.stderr(usage);
       return 2;
     }
+    if (v.no_details && v.resume)
+      throw new Error(
+        '--no_details applies when an analysis starts; a resumed one keeps the detail cards it asked for',
+      );
     // Following a growing log, and finishing one, read the original file instead of a copy.
     live = !!(v.watch || v.finish);
     watching = !!v.watch;
@@ -288,7 +308,7 @@ export async function runAnalysis(
           () => undefined,
         )
       : undefined;
-    if (!live && savedManifest?.mode === 'live')
+    if (!live && !v.details_only && savedManifest?.mode === 'live')
       throw new Error(
         'This analysis follows a live log; resume it with --watch, or with --finish once the agent has ended',
       );
@@ -298,6 +318,12 @@ export async function runAnalysis(
     const language: Language =
       (v.language as Language | undefined) ??
       (savedManifest ? (savedManifest.language ?? 'zh') : (config.language ?? 'en'));
+    const asked = v.details ?? [];
+    /** The cards asked for before, with those this invocation asks for. */
+    const ask = (before: DetailTargets): DetailTargets =>
+      before === 'all' || asked.includes('all') ? 'all' : [...new Set([...before, ...asked])];
+    // A resume replaces this with the cards its analysis asked for.
+    let details = ask(v.no_details || config.details === 'none' ? [] : 'all');
     const agents = resolveAgents(config, {
       ...agentOverrides(v),
       present: agentOverride(v, 'present_'),
@@ -352,6 +378,8 @@ export async function runAnalysis(
       sourcePath: inputPath,
       ...(live ? { mode: 'live' } : {}),
       language,
+      // Absent in analyses from before the choice existed, which wrote every card.
+      details: details as DetailTargets | undefined,
       engine: 'anyagent',
       agents: used,
       goals: { batch, compactWindow, reorg: !v.no_reorg },
@@ -406,9 +434,11 @@ export async function runAnalysis(
       const savedHashes = { ...saved.inputHashes };
       delete savedHashes[SNAPSHOT];
       // A complete analysis may go on as a live one; a live one is never resumed as complete.
+      // Detail cards asked for later do not change what the analysis is.
       const comparable = ({ language, ...m }: typeof manifest) => ({
         ...m,
         mode: undefined,
+        details: undefined,
         agents: agentIdentity(m.agents, m.serviceBindings),
         serviceBindings: undefined,
         language: (language as Language | undefined) ?? 'zh',
@@ -423,9 +453,22 @@ export async function runAnalysis(
       for (const [name, expected] of Object.entries(manifest.inputHashes))
         if (digest(await readFile(join(directory, name))) !== expected)
           throw new Error('Archived input was changed: ' + name);
-      if (watching && saved.mode !== 'live')
-        await writeJson(manifestPath, { ...saved, mode: 'live' });
-      if (copied) await refresh();
+      if (v.details_only) {
+        const check = await readFile(join(directory, 'session.goals.check.json'), 'utf8').then(
+          (text) => JSON.parse(text) as { finished?: boolean },
+          () => undefined,
+        );
+        if (!check?.finished)
+          throw new Error(
+            'Detail cards need a finished goal tree; continue or finish the analysis first',
+          );
+      }
+      const before = saved.details ?? 'all';
+      details = ask(before);
+      const mode = watching ? 'live' : saved.mode;
+      if (mode !== saved.mode || JSON.stringify(details) !== JSON.stringify(before))
+        await writeJson(manifestPath, { ...saved, ...(mode ? { mode } : {}), details });
+      if (copied && !v.details_only) await refresh();
     } else {
       for (const [name, bytes] of Object.entries(inputs)) {
         const path = join(directory, name);
@@ -450,7 +493,7 @@ export async function runAnalysis(
       html = join(directory, 'session.html');
     const goalsDirectory = join(directory, 'goals'),
       presentationDirectory = join(directory, 'presentation');
-    phase = 'goals';
+    phase = v.details_only ? 'presentation' : 'goals';
     await state(watching ? 'watching' : 'running');
     close = await host.announce?.({
       directory,
@@ -461,51 +504,55 @@ export async function runAnalysis(
       ...(port !== undefined ? { port } : {}),
     });
     signal.throwIfAborted();
-    output.stderr(
-      watching
-        ? 'Following the log: each batch is labeled and named as the agent works. Ctrl+C stops watching.\n'
-        : 'Extracting actions, labeling goals batch by batch and naming the boxes…\n',
-    );
-    exitCode = await runGoalAnalysis(
-      [
-        format!,
-        copied ? snapshotPath : inputPath,
-        '--out',
-        goals,
-        '--run_dir',
-        goalsDirectory,
-        '--standards_dir',
-        join(directory, 'inputs/standards'),
-        '--engine',
-        'anyagent',
-        '--language',
-        language,
-        ...(watching ? ['--watch', ...(v.poll_ms ? ['--poll_ms', v.poll_ms] : [])] : ['--finish']),
-        '--rounds',
-        String(rounds),
-        '--compact_window',
-        String(compactWindow),
-        '--batch_min',
-        String(batch.min),
-        '--batch_max',
-        String(batch.max),
-        ...(v.no_reorg ? ['--no_reorg'] : []),
-        ...stateArgs,
-        ...materialArgs,
-        ...((await exists(join(goalsDirectory, 'manifest.json'))) ? ['--resume'] : []),
-      ],
-      { stderr: (s) => output.stderr(s), stdout: (s) => output.stderr('Goals: ' + s) },
-      {
-        signal,
-        agents,
-        configuration: config,
-        ...(copied ? { refreshInput: refresh } : {}),
-      },
-    );
-    if (exitCode !== 0)
-      throw new Error('Goal analysis failed; see goals/ and resume after resolving the failure');
-    exitCode = 1;
-    signal.throwIfAborted();
+    if (!v.details_only) {
+      output.stderr(
+        watching
+          ? 'Following the log: each batch is labeled and named as the agent works. Ctrl+C stops watching.\n'
+          : 'Extracting actions, labeling goals batch by batch and naming the boxes…\n',
+      );
+      exitCode = await runGoalAnalysis(
+        [
+          format!,
+          copied ? snapshotPath : inputPath,
+          '--out',
+          goals,
+          '--run_dir',
+          goalsDirectory,
+          '--standards_dir',
+          join(directory, 'inputs/standards'),
+          '--engine',
+          'anyagent',
+          '--language',
+          language,
+          ...(watching
+            ? ['--watch', ...(v.poll_ms ? ['--poll_ms', v.poll_ms] : [])]
+            : ['--finish']),
+          '--rounds',
+          String(rounds),
+          '--compact_window',
+          String(compactWindow),
+          '--batch_min',
+          String(batch.min),
+          '--batch_max',
+          String(batch.max),
+          ...(v.no_reorg ? ['--no_reorg'] : []),
+          ...stateArgs,
+          ...materialArgs,
+          ...((await exists(join(goalsDirectory, 'manifest.json'))) ? ['--resume'] : []),
+        ],
+        { stderr: (s) => output.stderr(s), stdout: (s) => output.stderr('Goals: ' + s) },
+        {
+          signal,
+          agents,
+          configuration: config,
+          ...(copied ? { refreshInput: refresh } : {}),
+        },
+      );
+      if (exitCode !== 0)
+        throw new Error('Goal analysis failed; see goals/ and resume after resolving the failure');
+      exitCode = 1;
+      signal.throwIfAborted();
+    }
     if (!(await exists(goals)))
       throw new Error('No extractable actions were found in the input log');
     // Issues left in the final batch are recorded in the check file and do not hold up presentation.
@@ -521,10 +568,16 @@ export async function runAnalysis(
     const presenting = { actions: actionData.length, revision: snapshot.revision };
     await state('running', presenting);
     let written = Promise.resolve();
-    const onProgress = (details: StageProgress) => {
-      written = written.then(() => state('running', { ...presenting, details }));
+    const onProgress = (progress: StageProgress) => {
+      written = written.then(() => state('running', { ...presenting, details: progress }));
     };
-    output.stderr('Generating three-turn detail cards and the offline HTML page…\n');
+    output.stderr(
+      details === 'all'
+        ? 'Generating three-turn detail cards and the offline HTML page…\n'
+        : details.length
+          ? `Generating the three-turn detail cards of ${details.length === 1 ? 'one block' : `${details.length} blocks`} and the offline HTML page…\n`
+          : 'Writing the offline HTML page without detail cards…\n',
+    );
     exitCode = await runPresentation(
       [
         goals,
@@ -542,6 +595,11 @@ export async function runAnalysis(
         v.concurrency!,
         '--language',
         language,
+        ...(details === 'all'
+          ? []
+          : details.length
+            ? details.flatMap((id) => ['--details', id])
+            : ['--no_details']),
         ...stateArgs,
         ...materialArgs,
         ...(v.retry_output_tokens ? ['--retry_output_tokens', v.retry_output_tokens] : []),
@@ -578,7 +636,8 @@ export async function runAnalysis(
       batches: snapshot.revision,
       goals: snapshot.goals.length,
       constraints: snapshot.constraints.length,
-      cards: final.nodes.length,
+      cards: final.nodes.filter((n) => n.sections.length).length,
+      details,
       detailRounds: 3,
       agents: used,
       hashes,

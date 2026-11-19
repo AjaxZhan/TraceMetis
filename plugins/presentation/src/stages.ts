@@ -1,6 +1,7 @@
 import { readFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
+  GoalSnapshot,
   ModelProvider,
   Presentation,
   SessionStageContext,
@@ -27,11 +28,34 @@ export interface Config {
   concurrency: number;
   maxOutputTokens: number;
   retryOutputTokens: number;
+  /**
+   * Nodes whose detail card the details stage writes, by ID with or without the
+   * `<sessionId>/` prefix; every node when absent. The others keep their display text.
+   */
+  targets?: readonly string[] | undefined;
 }
+
+/** Whether `targets` asks for the detail card of a node of `snapshot`; every node without them. */
+export function wantsDetail(
+  snapshot: Pick<GoalSnapshot, 'sessionId'>,
+  targets: readonly string[] | undefined,
+): (id: string) => boolean {
+  if (!targets) return () => true;
+  const prefix = snapshot.sessionId + '/';
+  const ids = new Set(targets);
+  return (id) => ids.has(id) || (id.startsWith(prefix) && ids.has(id.slice(prefix.length)));
+}
+
 export function parseConfig(value: unknown): Config {
   const o = record(value),
     model = o.model === undefined ? undefined : string(o.model),
     directory = string(o.directory);
+  if (
+    o.targets !== undefined &&
+    (!Array.isArray(o.targets) || o.targets.some((t) => typeof t !== 'string' || !t))
+  )
+    throw new Error('targets must be a list of node IDs');
+  const targets = o.targets as string[] | undefined;
   const concurrency = o.concurrency ?? 3,
     maxOutputTokens = o.maxOutputTokens ?? 8000,
     retryOutputTokens = o.retryOutputTokens ?? maxOutputTokens;
@@ -55,6 +79,7 @@ export function parseConfig(value: unknown): Config {
     concurrency: Number(concurrency),
     maxOutputTokens: Number(maxOutputTokens),
     retryOutputTokens: Number(retryOutputTokens),
+    ...(targets ? { targets: [...new Set(targets)] } : {}),
   };
 }
 const reads = [
@@ -206,18 +231,20 @@ export async function generateDetails(
     throw new Error('Display input must cover this snapshot exactly');
   const rules = await Promise.all(['questions', 'card', 'restructure'].map(prompt)),
     used = usage();
+  const wanted = wantsDetail(ctx.snapshot, config.targets);
+  const chosen = ctx.entities.filter((e) => wanted(e.id));
   const result = new Map<string, Presentation['nodes'][number]>(),
     errors: { id: string; message: string }[] = [];
   await mkdir(config.directory, { recursive: true });
   let next = 0,
     completed = 0;
   const report = () =>
-    run.onProgress?.({ done: completed, total: ctx.entities.length, failed: errors.length });
+    run.onProgress?.({ done: completed, total: chosen.length, failed: errors.length });
   report();
   async function worker() {
-    while (next < ctx.entities.length) {
+    while (next < chosen.length) {
       run.signal.throwIfAborted();
-      const entity = ctx.entities[next++]!,
+      const entity = chosen[next++]!,
         alias = ctx.aliases.get(entity.id)!,
         data = ctx.forNode(entity.id),
         node = base.nodes.find((n) => n.target.id === entity.id)!;
@@ -269,7 +296,7 @@ export async function generateDetails(
           ...node,
           sections: sections(detail.card, detail.layout, ctx, run.locale),
         });
-        onProgress(`${++completed}/${ctx.entities.length} ${alias} ${node.title}`);
+        onProgress(`${++completed}/${chosen.length} ${alias} ${node.title}`);
         report();
       } catch (error) {
         if (run.signal.aborted) throw error;
@@ -280,12 +307,10 @@ export async function generateDetails(
       }
     }
   }
-  await Promise.all(
-    Array.from({ length: Math.min(config.concurrency, ctx.entities.length) }, worker),
-  );
+  await Promise.all(Array.from({ length: Math.min(config.concurrency, chosen.length) }, worker));
   await save(join(config.directory, 'report.json'), {
     completed,
-    total: ctx.entities.length,
+    total: chosen.length,
     usage: used,
     errors,
   });
@@ -293,7 +318,7 @@ export async function generateDetails(
     throw new Error(
       `${errors.length} detail cards failed; see ${config.directory}/report.json and resume the run`,
     );
-  return { ...base, nodes: base.nodes.map((n) => result.get(n.target.id)!) };
+  return { ...base, nodes: base.nodes.map((n) => result.get(n.target.id) ?? n) };
 }
 
 function definition(

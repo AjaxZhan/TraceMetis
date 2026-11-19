@@ -34,7 +34,7 @@ import { resolveAgents, type AgentChoice } from './agents.js';
 import type { CliOutput } from './index.js';
 
 const usage =
-  'Usage: tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl> --out <presentation.json> --run_dir <directory> [--html <session.html>] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--agent claude|codex|pi|cursor|codebuddy] [--provider <name>] [--model <model>] [--effort low|medium|high] [--concurrency 3] [--language en|zh] [--state_dir <directory>] [--resume] [--retry_output_tokens <limit>]\n';
+  'Usage: tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl> --out <presentation.json> --run_dir <directory> [--html <session.html>] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--agent claude|codex|pi|cursor|codebuddy] [--provider <name>] [--model <model>] [--effort low|medium|high] [--concurrency 3] [--language en|zh] [--details <goal or constraint ID>]... [--no_details] [--state_dir <directory>] [--resume] [--retry_output_tokens <limit>]\n\nEvery node gets a detail card unless --details names the ones that do; --no_details writes none.\n';
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 async function jsonl(path: string): Promise<unknown[]> {
   return (await readFile(path, 'utf8'))
@@ -83,6 +83,8 @@ export async function runPresentation(
           retry_output_tokens: { type: 'string' },
           resume: { type: 'boolean' },
           language: { type: 'string' },
+          details: { type: 'string', multiple: true },
+          no_details: { type: 'boolean' },
           help: { type: 'boolean', short: 'h' },
         },
       }),
@@ -99,7 +101,9 @@ export async function runPresentation(
       !v.out ||
       v.html === '' ||
       !v.run_dir ||
-      (v.language !== undefined && !isLanguage(v.language))
+      (v.language !== undefined && !isLanguage(v.language)) ||
+      v.details?.some((id) => !id.trim()) ||
+      (v.no_details && v.details)
     ) {
       output.stderr(usage);
       return 2;
@@ -264,8 +268,9 @@ export async function runPresentation(
       );
     }
     await writeJson(join(directory, 'display.presentation.json'), display);
+    const targets = v.no_details ? [] : v.details;
     const detailsInstance = await detailsPlugin.create(
-      { ...options, directory: join(directory, 'nodes') },
+      { ...options, directory: join(directory, 'nodes'), ...(targets ? { targets } : {}) },
       { model: provider },
       lifetime,
     );
@@ -308,6 +313,7 @@ export async function runPresentation(
       presentation: out,
       html: html ?? null,
       nodes: presentation.nodes.length,
+      cards: presentation.nodes.filter((n) => n.sections.length).length,
       actions: actions.length,
       detailRounds: 3,
       calls: responses.length + failedRequests,

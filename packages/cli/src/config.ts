@@ -61,6 +61,9 @@ export type Prefill = (typeof PREFILLS)[number];
 /** Languages of the reader text an analysis writes; `en` when unset. */
 export const LANGUAGES = ['en', 'zh'] as const;
 export type Language = (typeof LANGUAGES)[number];
+/** Whether new analyses write every block's detail card (`all`, the default) or only those asked for. */
+export const DETAILS = ['all', 'none'] as const;
+export type DetailsSetting = (typeof DETAILS)[number];
 
 export type UserConfig = {
   engine?: 'anyagent' | 'cli';
@@ -68,6 +71,8 @@ export type UserConfig = {
   prefill?: Prefill;
   /** Language of names, conclusions and detail cards in new analyses. */
   language?: Language;
+  /** `none` starts analyses without detail cards; a block's card is written when asked for. */
+  details?: DetailsSetting;
   agent: AgentSetting;
   stages: Partial<Record<Stage, AgentSetting>>;
   providers: Record<string, ProviderConfig>;
@@ -105,6 +110,7 @@ const usage = `Usage: tracemetis config [--global] <key> [<value>]
 Keys: engine
       prefill                               ${PREFILLS.join('|')}: what the web start dialog proposes
       language                              ${LANGUAGES.join('|')}: language of new analyses (default en)
+      details                               ${DETAILS.join('|')}: whether new analyses write every block's detail card (default all)
       agent.{${agentFields.join(',')}}    default agent, provider, model and effort
       stage.<${STAGES.join('|')}>.{${agentFields.join(',')}}
       provider.<name>.{${providerFields.join(',')}}
@@ -118,6 +124,7 @@ type Path =
   | { readonly kind: 'engine' }
   | { readonly kind: 'prefill' }
   | { readonly kind: 'language' }
+  | { readonly kind: 'details' }
   | { readonly kind: 'agent'; readonly field: (typeof agentFields)[number] }
   | { readonly kind: 'stage'; readonly stage: Stage; readonly field: (typeof agentFields)[number] }
   | {
@@ -136,6 +143,7 @@ function keyPath(key: string): Path {
   if (parts.length === 1 && section === 'engine') return { kind: 'engine' };
   if (parts.length === 1 && section === 'prefill') return { kind: 'prefill' };
   if (parts.length === 1 && section === 'language') return { kind: 'language' };
+  if (parts.length === 1 && section === 'details') return { kind: 'details' };
   if (parts.length === 2 && section === 'agent') {
     const field = pick(agentFields, parts[1]);
     if (field) return { kind: 'agent', field };
@@ -167,7 +175,10 @@ function keyPath(key: string): Path {
 }
 
 const label = (path: Path) =>
-  path.kind === 'engine' || path.kind === 'prefill' || path.kind === 'language'
+  path.kind === 'engine' ||
+  path.kind === 'prefill' ||
+  path.kind === 'language' ||
+  path.kind === 'details'
     ? path.kind
     : path.kind === 'agent'
       ? `agent.${path.field}`
@@ -183,6 +194,7 @@ function check(path: Path, value: unknown): asserts value is string {
     path.kind === 'engine' ||
     path.kind === 'prefill' ||
     path.kind === 'language' ||
+    path.kind === 'details' ||
     path.kind === 'budget'
       ? path.kind
       : path.field;
@@ -197,6 +209,10 @@ function check(path: Path, value: unknown): asserts value is string {
     case 'language':
       if (!LANGUAGES.some((l) => l === value))
         throw new Error('language must be ' + LANGUAGES.join(' or '));
+      break;
+    case 'details':
+      if (!DETAILS.some((d) => d === value))
+        throw new Error('details must be ' + DETAILS.join(' or '));
       break;
     case 'client':
       if (!AGENT_CLIENTS.some((c) => c === value))
@@ -258,6 +274,9 @@ function setPath(config: UserConfig, path: Path, value: unknown) {
     case 'language':
       config.language = value as Language;
       return;
+    case 'details':
+      config.details = value as DetailsSetting;
+      return;
     case 'agent':
       setAgent(config.agent, path.field, value);
       return;
@@ -293,6 +312,8 @@ function unsetPath(config: UserConfig, path: Path): boolean {
       return drop(config, 'prefill');
     case 'language':
       return drop(config, 'language');
+    case 'details':
+      return drop(config, 'details');
     case 'agent':
       return drop(config.agent, path.field);
     case 'stage': {
@@ -463,6 +484,7 @@ export async function readConfig(path = defaultConfigPath()): Promise<UserConfig
         case 'engine':
         case 'prefill':
         case 'language':
+        case 'details':
           setPath(config, { kind: k }, v);
           break;
         case 'agent':
@@ -531,6 +553,7 @@ export function serializeConfig(config: UserConfig): Record<string, unknown> {
   if (config.engine) out.engine = config.engine;
   if (config.prefill) out.prefill = config.prefill;
   if (config.language) out.language = config.language;
+  if (config.details) out.details = config.details;
   if (Object.keys(config.agent).length) out.agent = { ...config.agent };
   const stages = STAGES.filter((s) => config.stages[s] && Object.keys(config.stages[s]).length);
   if (stages.length) out.stages = Object.fromEntries(stages.map((s) => [s, config.stages[s]]));
@@ -545,6 +568,7 @@ function entries(config: UserConfig) {
   if (config.engine) result.set('engine', config.engine);
   if (config.prefill) result.set('prefill', config.prefill);
   if (config.language) result.set('language', config.language);
+  if (config.details) result.set('details', config.details);
   for (const field of agentFields) {
     const value = config.agent[field];
     if (value) result.set('agent.' + field, value);

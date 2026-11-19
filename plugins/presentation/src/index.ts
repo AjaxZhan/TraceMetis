@@ -6,6 +6,7 @@ export {
   generateDisplay,
   generateDetails,
   acceptedDetails,
+  wantsDetail,
 } from './stages.js';
 export type { Config, DisplayStage, DetailsStage } from './stages.js';
 export { presentationFromNames, type NamedDisplay } from './names.js';

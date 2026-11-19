@@ -13,6 +13,8 @@ export interface ViewerSource {
   /** The analysis may still commit frames. */
   readonly live: boolean;
   loadAction(index: number): Promise<ActionDetail>;
+  /** Asks for the detail card of one block, offered while the summary allows it. */
+  requestDetail?(target: string): Promise<void>;
 }
 
 export interface ViewerData {
@@ -22,6 +24,10 @@ export interface ViewerData {
   readonly presentation?: Presentation | undefined;
   readonly pendingDetails?: readonly string[] | undefined;
 }
+
+/** What the detail panel shows of the analysis's own state. */
+const detailState = (s: AnalysisSummary | undefined) =>
+  `${s?.canRequestDetails}|${s?.state}|${s?.phase}`;
 
 const LEVELS: readonly Level[] = ['auto', 0, 1, 2, 3, 'all'];
 
@@ -218,9 +224,11 @@ export class Viewer {
   }
 
   setSummary(summary: AnalysisSummary) {
+    const before = detailState(this.summary);
     this.summary = summary;
     this.updateStatus();
     this.updateTimeline();
+    if (detailState(summary) !== before) this.renderDetail();
   }
 
   setPresentation(presentation: Presentation, pending: readonly string[] = []) {
@@ -371,7 +379,9 @@ export class Viewer {
   private renderDetail() {
     const model = this.shown;
     if (!model) return;
+    const request = this.summary?.canRequestDetails ? this.source.requestDetail : undefined;
     renderDetail(this.detail, {
+      requestDetail: request && ((target) => request.call(this.source, target)),
       model,
       key: this.selected,
       frames: this.frames,

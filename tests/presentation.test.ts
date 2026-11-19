@@ -17,6 +17,7 @@ import {
   generateDisplay,
   generateDetails,
   parseConfig,
+  presentationFromNames,
   type Inputs,
   type DisplayStage,
 } from '@tracemetis/presentation';
@@ -215,6 +216,82 @@ test('stage plugins use isolated three-turn conversations, preserve every fact a
     generateDetails({ ...config, directory: join(dir, 'nodes') }, model.provider, changed, context),
     /failed/,
   );
+});
+test('only the nodes asked for get detail cards; the others keep their display text', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'presentation-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { inputs, context } = fixture();
+  const snapshot = inputs['analysis.snapshot'];
+  const second = {
+    ...snapshot.goals[0]!,
+    id: 's/k',
+    title: '核对方案',
+    evidence: [{ source: { uri: 'trace', locator: 'line:2' }, eventId: 'f' }],
+  };
+  const data: Inputs = {
+    ...inputs,
+    'analysis.snapshot': {
+      ...snapshot,
+      goals: [...snapshot.goals, second],
+      assignments: [
+        ...snapshot.assignments,
+        {
+          actionId: 'b',
+          target: { kind: 'goal', id: 's/k' },
+          rationale: { text: '属于目标', basis: 'observed', evidence: second.evidence },
+        },
+      ],
+    },
+    'trace.actions': [
+      ...inputs['trace.actions'],
+      { ...inputs['trace.actions'][0]!, id: 'b', eventIds: ['f'], description: '核对方案' },
+    ],
+  };
+  const base = presentationFromNames(
+    data['analysis.snapshot'],
+    { goals: { g: { short: '写方案' }, k: { short: '核对' } }, constraints: {} },
+    'zh-CN',
+  );
+  const options = { ...parseConfig({ model: 'test', directory: dir }), directory: join(dir, 'n') };
+  const none = fake([]);
+  const empty = await generateDetails(
+    { ...options, targets: [] },
+    none.provider,
+    { ...data, 'presentation.display': base },
+    context,
+  );
+  assert.deepEqual(empty, base);
+  assert.equal(none.calls.length, 0);
+
+  const ref = (c: typeof claim) => ({ ...c, refs: ['a2'] });
+  const model = fake([
+    qs,
+    {
+      summary: { ...ref(claim), id: 'summary', label: '结论' },
+      sections: [{ ...card.sections[0]!, facts: card.sections[0]!.facts.map(ref) }],
+    },
+    plan,
+  ]);
+  const progress: StageProgress[] = [];
+  // A node is named with or without the session prefix.
+  const p = await generateDetails(
+    { ...options, targets: ['k'] },
+    model.provider,
+    { ...data, 'presentation.display': base },
+    { ...context, onProgress: (step) => progress.push(step) },
+  );
+  assert.equal(model.calls.length, 3);
+  assert.deepEqual(progress.at(-1), { done: 1, total: 1, failed: 0 });
+  assert.deepEqual(
+    p.nodes.map((n) => [n.target.id, n.sections.length > 0]),
+    [
+      ['g', false],
+      ['s/k', true],
+    ],
+  );
+  assert.deepEqual(p.nodes[0], base.nodes[0]);
+  parsePresentation(p, data['analysis.snapshot']);
+  assert.throws(() => parseConfig({ directory: dir, targets: [''] }), /targets/);
 });
 test('invalid display and lossy third-round layout receive bounded repairs in the same conversation', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'presentation-'));

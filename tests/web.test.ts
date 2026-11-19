@@ -11,6 +11,7 @@ import {
   type AnalysisEvent,
   type AnalysisSnapshot,
   type AnalysisSummary,
+  type DetailRequest,
   type HealthTarget,
   type HostEvent,
   type ServiceEvent,
@@ -164,7 +165,8 @@ function fakeHost() {
     consent: boolean;
     started: StartAnalysesRequest[];
     checked: (HealthTarget | undefined)[];
-  } = { frames: [], consent: false, started: [], checked: [] };
+    details: [string, DetailRequest][];
+  } = { frames: [], consent: false, started: [], checked: [], details: [] };
   const unsupported = async (): Promise<never> => {
     throw new HostError('not in this test', 501);
   };
@@ -199,6 +201,10 @@ function fakeHost() {
     },
     attach: unsupported,
     control: unsupported,
+    async requestDetails(id, request) {
+      state.details.push([id, request]);
+      return summary(id, { state: 'queued' });
+    },
     async analysis(id): Promise<AnalysisSnapshot> {
       if (id !== 'x') throw new HostError('Unknown analysis', 404);
       return {
@@ -348,7 +354,7 @@ test('the local service admits only its own pages and holders of the printed add
   assert.match(JSON.parse(missing.body).error.message, /Unknown analysis/);
 });
 
-test('start choices and health checks reach the host as sent', async (t) => {
+test('start choices, detail requests and health checks reach the host as sent', async (t) => {
   const { port, token, state } = await serve(t);
   const post = (path: string, value: unknown) =>
     call(port, path, {
@@ -357,10 +363,25 @@ test('start choices and health checks reach the host as sent', async (t) => {
       body: JSON.stringify(value),
     });
   const agents = { agent: { client: 'codex' }, stages: { name: { model: 'quick' } } };
-  const started = await post('/api/analyses', { sessions: ['s1'], agents, language: 'zh' });
+  const started = await post('/api/analyses', {
+    sessions: ['s1'],
+    agents,
+    language: 'zh',
+    details: false,
+  });
   assert.equal(started.status, 202);
-  assert.deepEqual(state.started, [{ sessions: ['s1'], agents, language: 'zh' }]);
+  assert.deepEqual(state.started, [{ sessions: ['s1'], agents, language: 'zh', details: false }]);
   assert.equal((await post('/api/analyses', { sessions: ['s1'], agents: 'x' })).status, 400);
+  assert.equal((await post('/api/analyses', { sessions: ['s1'], details: 'no' })).status, 400);
+
+  assert.equal((await post('/api/analyses/x/details', { targets: 'all' })).status, 202);
+  assert.equal((await post('/api/analyses/x/details', { targets: ['s/g2'] })).status, 202);
+  for (const targets of [[], 'some', [3], undefined])
+    assert.equal((await post('/api/analyses/x/details', { targets })).status, 400);
+  assert.deepEqual(state.details, [
+    ['x', { targets: 'all' }],
+    ['x', { targets: ['s/g2'] }],
+  ]);
 
   assert.equal((await post('/api/health', { kind: 'provider', id: 'gw' })).status, 200);
   assert.equal((await post('/api/health', {})).status, 200);
