@@ -16,7 +16,6 @@ async function sandbox(t: TestContext) {
   const env = {
     ...process.env,
     HOME: dir,
-    USERPROFILE: dir,
     TRACEMETIS_WORK_DIR: join(dir, 'work'),
   };
   function run(args: string[], input?: string) {
@@ -59,7 +58,7 @@ test('config reads and writes across processes, masks listed secrets and replace
   const listed = (await config('list')).stdout;
   assert.match(listed, /provider.Team.apiKey=\[redacted\]/);
   assert.doesNotMatch(listed, /temporary-demo-key/);
-  if (process.platform !== 'win32') assert.equal((await stat(file)).mode & 0o777, 0o600);
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
   assert.equal((await config('provider.Team.apiKeyEnv', 'TEAM_KEY')).code, 0);
   assert.match((await config('model.fast.model', 'x')).stderr, /removed/);
   assert.equal((await config('stage.name.provider', 'Team')).code, 0);

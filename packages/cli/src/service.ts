@@ -52,8 +52,7 @@ async function removeService(workDirectory: string) {
 }
 
 export function openBrowser(url: string): void {
-  const command =
-    process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
+  const command = process.platform === 'darwin' ? 'open' : 'xdg-open';
   try {
     const child = spawn(command, [url], { stdio: 'ignore', detached: true });
     child.on('error', () => {});

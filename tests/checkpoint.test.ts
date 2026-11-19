@@ -331,7 +331,7 @@ test('a process exit just before the revision rename leaves the previous checkpo
 
 test('CLI creates the default work directory, applies environment and flag precedence, and groups by original cwd', async (t) => {
   const dir = await scratch(t);
-  const env = { ...process.env, HOME: dir, USERPROFILE: dir, TRACEMETIS_WORK_DIR: '' };
+  const env = { ...process.env, HOME: dir, TRACEMETIS_WORK_DIR: '' };
   const stem = 'ca4af464-fe77-4c41-8c01-bd5346979251';
   const input = join(dir, stem + '.jsonl');
   const relative = join('projects', '-Users-arch-Personal', stem + '.actions_view.md');

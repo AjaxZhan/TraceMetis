@@ -1,6 +1,6 @@
 import { open, type FileHandle } from 'node:fs/promises';
 import { createHash, type Hash } from 'node:crypto';
-import { basename, posix, win32 } from 'node:path';
+import { basename, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { TraceBatch, TraceEvent, TraceSource } from '@tracemetis/core';
 import { object, record, string, type JsonObject } from './json.js';
@@ -13,11 +13,7 @@ export interface ReadState {
 }
 
 export function recordSourceDirectory(state: ReadState, value: unknown): void {
-  if (
-    !state.sourceDirectory &&
-    typeof value === 'string' &&
-    (posix.isAbsolute(value) || win32.isAbsolute(value))
-  )
+  if (!state.sourceDirectory && typeof value === 'string' && isAbsolute(value))
     state.sourceDirectory = value;
 }
 

@@ -16,8 +16,6 @@ export async function writeFileAndSync(path: string, content: Uint8Array | strin
 }
 
 export async function syncDirectory(path: string): Promise<void> {
-  // Node cannot open directory handles for fsync on Windows.
-  if (process.platform === 'win32') return;
   const directory = await open(path, 'r');
   try {
     await directory.sync();
