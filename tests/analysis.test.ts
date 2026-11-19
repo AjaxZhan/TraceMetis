@@ -727,6 +727,19 @@ async function until<T>(
   }
 }
 
+/** Fails instead of hanging the test file when cleanup never settles. */
+async function bounded(work: Promise<void>, what: string, context: () => Promise<string>) {
+  let timer: NodeJS.Timeout | undefined;
+  const stuck = new Promise<'stuck'>((r) => (timer = setTimeout(() => r('stuck'), 20_000)));
+  try {
+    if ((await Promise.race([work, stuck])) !== 'stuck') return;
+  } finally {
+    clearTimeout(timer);
+  }
+  const resources = process.getActiveResourcesInfo().join(', ');
+  throw new Error(`Timed out ${what}\nactive: ${resources}\n${await context().catch(String)}`);
+}
+
 /** A service over a temporary work directory; agent state stays inside the fixture. */
 async function service(f: Awaited<ReturnType<typeof fixture>>) {
   const configPath = join(f.root, 'config.json');
@@ -759,7 +772,14 @@ async function service(f: Awaited<ReturnType<typeof fixture>>) {
     follow: { pollMs: 60, quietMs: 0 },
     runAnalysis: runner,
   });
-  f.closing.push(() => workbench.close());
+  f.closing.push(() =>
+    bounded(workbench.close(), 'closing the service', async () => {
+      const lines: string[] = [];
+      for (const a of await workbench.analyses())
+        lines.push(`${a.id} ${a.state}`, ...(await workbench.log(a.id)));
+      return lines.join('\n');
+    }),
+  );
   const events: HostEvent[] = [];
   workbench.subscribe((event) => events.push(event));
   await workbench.setConsent(true);
