@@ -157,11 +157,6 @@ Effects play when a live batch arrives and when stepping through the timeline. W
 `prefers-reduced-motion`, boxes appear without motion. The batch in flight is shown as a
 hatched segment on the timeline and an "Analyzing actions N–M…" indicator on the canvas.
 
-The mouse wheel zooms the tree around the pointer, from 20% to 200%; Shift+wheel scrolls
-sideways, and dragging the canvas or a block moves the view. Zoom out, zoom in, back to 100%
-and fit-to-window buttons appear in the canvas's lower right corner while the mouse moves, and
-fade out when it rests; `+` and `-` zoom from the keyboard.
-
 ### Timeline replay
 
 Every committed batch is one frame (tree snapshot, box labels, action range, commit time).
