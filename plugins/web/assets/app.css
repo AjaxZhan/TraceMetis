@@ -1105,6 +1105,31 @@ table.sessions {
   color: var(--bad);
 }
 
+.row-error .error-hint {
+  margin-top: 2px;
+  color: var(--muted);
+}
+
+.row-error .error-details summary {
+  width: fit-content;
+  margin-top: 2px;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.row-error .error-details code {
+  display: block;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-3);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .more {
   display: flex;
   margin: 8px auto;
@@ -1199,7 +1224,7 @@ table.sessions {
    titles, progress bars and buttons line up from row to row and block to block. */
 .analysis-list {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 240px auto;
+  grid-template-columns: minmax(0, 1fr) 240px auto auto;
   column-gap: 18px;
   row-gap: 10px;
 }
@@ -1262,6 +1287,10 @@ table.sessions {
 
 .row-progress .progress {
   width: 100%;
+}
+
+.row-state {
+  display: flex;
 }
 
 .analysis-row .buttons {

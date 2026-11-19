@@ -326,7 +326,13 @@ test('an interrupted presentation resumes without repeating goal analysis or nam
   const f = await fixture(t);
   f.model.fail('card');
   assert.equal(await f.run(), 1);
-  assert.equal((await json(join(f.out, 'analysis.state.json'))).phase, 'presentation');
+  const stopped = await json(join(f.out, 'analysis.state.json'));
+  assert.equal(stopped.phase, 'presentation');
+  assert.match(
+    stopped.error,
+    /^Presentation failed: 1 of \d+ detail cards failed, first n\d+: claude SDK run failed .*\. See presentation\/ and use --resume\.$/s,
+    'the error names the failed card and its cause',
+  );
   await assert.rejects(readFile(join(f.out, 'session.html')), /ENOENT/);
   // The web service already shows the cards accepted before the failure.
   const snapshot = parseGoalSnapshot(await json(join(f.out, 'session.goals.json')));

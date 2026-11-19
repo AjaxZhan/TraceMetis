@@ -2,6 +2,7 @@ import type { AnalysisControl, AnalysisState, AnalysisSummary } from '../../shar
 import { api } from '../api.js';
 import { analyzingText, detailsText, newActions, pendingActions, totalActions } from '../agents.js';
 import { h, modal, plural, toast } from '../dom.js';
+import { explainError, originalError } from '../errors.js';
 import { iconic, type IconName } from '../icons.js';
 
 export const STATE_LABEL: Readonly<Record<AnalysisState, string>> = {
@@ -44,16 +45,6 @@ export function runChip(s: AnalysisSummary, runs: Map<string, AnalysisSummary[]>
   );
 }
 
-const FAILURE_CAUSES: readonly (readonly [RegExp, string])[] = [
-  [/budget/i, 'budget used up'],
-  [/timed out|timeout/i, 'timed out'],
-  [/rate.?limit|\b429\b/i, 'rate limited'],
-  [/api.?key|unauthori[sz]ed|authenticat|not logged in|\b40[13]\b/i, 'auth error'],
-  [/do not match manifest|input was changed/i, 'inputs changed'],
-  [/identities changed|action boundary|match its predecessor|incomplete trailing/i, 'log changed'],
-  [/no extractable actions/i, 'no actions'],
-];
-
 const FAILURE_PHASES: Readonly<Record<string, string>> = {
   inputs: 'setup',
   goals: 'goal analysis',
@@ -63,8 +54,26 @@ const FAILURE_PHASES: Readonly<Record<string, string>> = {
 /** A word or two on why a failed analysis stopped: a known cause, else the phase it stopped in. */
 export function failureReason(s: AnalysisSummary): string | undefined {
   if (s.state !== 'failed') return undefined;
-  const cause = s.error && FAILURE_CAUSES.find(([pattern]) => pattern.test(s.error!))?.[1];
+  const cause = s.error && explainError(s.error).cause;
   return cause || (s.phase ? FAILURE_PHASES[s.phase] : undefined);
+}
+
+/** An error as text and a hint, with the original message folded away below them. */
+export function errorBlock(raw: string): HTMLElement {
+  const { text, hint, verbatim } = explainError(raw);
+  return h(
+    'div',
+    { class: 'row-error' },
+    h('div', { class: 'error-text' }, text),
+    hint && h('div', { class: 'error-hint' }, hint),
+    !verbatim &&
+      h(
+        'details',
+        { class: 'error-details' },
+        h('summary', null, 'Details'),
+        h('code', null, originalError(raw)),
+      ),
+  );
 }
 
 export function stateBadge(s: AnalysisSummary): HTMLElement {
@@ -72,7 +81,10 @@ export function stateBadge(s: AnalysisSummary): HTMLElement {
   const label = reason ? `${STATE_LABEL[s.state]} · ${reason}` : STATE_LABEL[s.state];
   return h(
     'span',
-    { class: `badge state-${s.state}`, title: s.error ?? STATE_LABEL[s.state] },
+    {
+      class: `badge state-${s.state}`,
+      title: s.error ? explainError(s.error).text : STATE_LABEL[s.state],
+    },
     active(s) && h('span', { class: 'pulse' }),
     s.mode === 'live' && s.state !== 'complete' ? `Live · ${label}` : label,
   );
@@ -121,7 +133,9 @@ export function continueButton(s: AnalysisSummary, onclick: () => void): HTMLEle
     pending
       ? `Found ${plural(pending, 'new action')} in the log. Continue adds ${pending === 1 ? 'it' : 'them'} to the existing goal tree instead of starting over; finished batches are kept.`
       : 'Continue from the last committed batch; finished batches are kept.',
-    s.state === 'failed' && s.error ? `It stopped with: ${s.error}` : undefined,
+    s.state === 'failed' && s.error
+      ? `It stopped because: ${explainError(s.error).text}`
+      : undefined,
   ]
     .filter(Boolean)
     .join('\n');

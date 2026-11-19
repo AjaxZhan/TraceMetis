@@ -9,6 +9,7 @@ import {
 import { api } from '../api.js';
 import type { AppContext } from '../app.js';
 import { compact, h, modal, plural, toast } from '../dom.js';
+import { explainError } from '../errors.js';
 import { iconic } from '../icons.js';
 import { agentPicker, prefilled } from './agent-picker.js';
 
@@ -20,7 +21,7 @@ export const isActive = (s: SessionEntry) =>
 
 /** Why a session cannot be analyzed, if it cannot. */
 export function blocked(s: SessionEntry): string | undefined {
-  if (s.error) return s.error;
+  if (s.error) return explainError(s.error).text;
   if (!s.conversion) return 'Not converted yet';
   if (s.conversion.sessions > 1) return 'The file contains several sessions';
   if (!s.conversion.actions) return 'The session has no actions';

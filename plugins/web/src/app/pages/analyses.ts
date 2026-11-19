@@ -8,6 +8,7 @@ import {
   analysisButtons,
   confirmDeleteAnalysis,
   describe,
+  errorBlock,
   runsBySession,
   showLog,
   stateBadge,
@@ -148,12 +149,11 @@ export const analysesPage: Page = (container, ctx, session) => {
           h('span', { title: stamp(s.createdAt) }, `started ${relative(s.createdAt)}`),
         ),
         agentStrip(s),
-        s.error && h('div', { class: 'row-error' }, s.error),
+        s.error && errorBlock(s.error),
       ),
       h(
         'div',
         { class: 'row-progress' },
-        stateBadge(s),
         h(
           'div',
           { class: 'progress' },
@@ -161,6 +161,7 @@ export const analysesPage: Page = (container, ctx, session) => {
         ),
         h('div', { class: 'muted small' }, describe(s)),
       ),
+      h('div', { class: 'row-state' }, stateBadge(s)),
       h(
         'div',
         { class: 'buttons' },
