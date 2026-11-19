@@ -32,6 +32,9 @@ export interface DetailContext {
   readonly focus: (key: string) => void;
   /** The block the tree is zoomed into, if any. */
   readonly focused?: string | undefined;
+  /** The user messages of the shown block start open. */
+  readonly usersOpen?: boolean;
+  readonly toggleUsers?: (open: boolean) => void;
 }
 
 const basisLabel: Record<Claim['basis'], string> = {
@@ -258,10 +261,18 @@ function historySection(ctx: DetailContext, key: string): Child {
 /** What the user said midway that led to this block, in their own words. */
 function userMessages(ctx: DetailContext, indexes: readonly number[]): Child {
   if (!indexes.length) return null;
-  return h(
-    'section',
-    { class: 'd-sec d-users' },
-    h('h3', null, indexes.length > 1 ? `User messages (${indexes.length})` : 'User message'),
+  const details: HTMLDetailsElement = h(
+    'details',
+    {
+      class: 'd-sec d-users',
+      open: !!ctx.usersOpen,
+      ontoggle: () => ctx.toggleUsers?.(details.open),
+    },
+    h(
+      'summary',
+      { title: 'Show or hide what the user said' },
+      h('h3', null, indexes.length > 1 ? `User messages (${indexes.length})` : 'User message'),
+    ),
     indexes.map((i) =>
       h(
         'blockquote',
@@ -279,6 +290,7 @@ function userMessages(ctx: DetailContext, indexes: readonly number[]): Child {
       ),
     ),
   );
+  return details;
 }
 
 function actionList(ctx: DetailContext, indexes: readonly number[], title: string): Child {

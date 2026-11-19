@@ -58,6 +58,8 @@ export class Viewer {
   private speed = 1;
   private timer: ReturnType<typeof setInterval> | undefined;
   private selected: string | undefined;
+  /** The block whose user messages are open in the details. */
+  private usersOpen: string | undefined;
   private focus: string | undefined;
   private level: Level = 'auto';
   private overrides = new Map<string, boolean>();
@@ -405,6 +407,8 @@ export class Viewer {
       openAction: (index) => this.openAction(index),
       focus: (key) => this.zoomIn(key),
       focused: this.focus,
+      usersOpen: !!this.selected && this.usersOpen === this.selected,
+      toggleUsers: (open) => (this.usersOpen = open ? this.selected : undefined),
     });
   }
 
@@ -437,7 +441,9 @@ export class Viewer {
   }
 
   private showUsers(key: string) {
+    this.usersOpen = key;
     if (this.selected !== key) this.select(key);
+    else this.renderDetail();
     this.detail
       .querySelector('.d-users')
       ?.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' });

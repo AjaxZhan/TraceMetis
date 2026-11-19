@@ -121,12 +121,19 @@ export class TreeView {
     const top = box.y;
     const right = left + box.w;
     const bottom = top + Math.min(box.h, view.clientHeight * 0.6);
+    const shown =
+      Math.min(right, view.scrollLeft + view.clientWidth) - Math.max(left, view.scrollLeft);
+    // A box wider than the view cannot fit; scrolling to show all of it would jump to its far end.
     const x =
-      left < view.scrollLeft
-        ? left - 24
-        : right > view.scrollLeft + view.clientWidth
-          ? right - view.clientWidth + 24
-          : view.scrollLeft;
+      box.w > view.clientWidth - 48
+        ? shown > 160
+          ? view.scrollLeft
+          : left - 24
+        : left < view.scrollLeft
+          ? left - 24
+          : right > view.scrollLeft + view.clientWidth
+            ? right - view.clientWidth + 24
+            : view.scrollLeft;
     const y =
       top < view.scrollTop
         ? top - 24

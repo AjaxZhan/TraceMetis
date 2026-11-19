@@ -2918,6 +2918,33 @@ pre.log {
   margin-top: 8px;
 }
 
+.d-users > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.d-users > summary::-webkit-details-marker {
+  display: none;
+}
+
+.d-users > summary::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  margin: 0 2px 8px 1px;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(-45deg);
+  transition: transform 0.2s var(--ease);
+}
+
+.d-users[open] > summary::before {
+  transform: translateY(-2px) rotate(45deg);
+}
+
 .user-msg {
   margin: 0;
   padding: 7px 10px;
