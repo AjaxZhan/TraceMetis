@@ -458,6 +458,8 @@ export function sanitizeSubtree(
   candidate: WorkingLabels,
   candidateState: WorkingState,
   actions: readonly Action[],
+  /** The line an action is shown with; a quote may come from it as well as the description. */
+  line: (n: number) => string,
 ): { labels: WorkingLabels; state: WorkingState; violations: string[] } {
   const L2 = structuredClone(candidate),
     S2 = structuredClone(candidateState);
@@ -512,7 +514,9 @@ export function sanitizeSubtree(
     state = dumped.state;
   const m = treeMetrics(labels);
   const sub = new Set(m.subtree.get(top) ?? []);
-  const known = new Map(actions.map((a, i) => [i + 1, a.description.replace(/\s+/gu, ' ')]));
+  const known = new Map(
+    actions.map((a, i) => [i + 1, [a.description.replace(/\s+/gu, ' '), line(i + 1)]]),
+  );
   const clean = (evs: unknown, fallback: number | undefined): Row[] => {
     const out: Row[] = [];
     for (const e of Array.isArray(evs) ? evs : []) {
@@ -521,7 +525,8 @@ export function sanitizeSubtree(
       if ('material' in row) out.push(row);
       else if (known.has(row.action as number)) {
         const q = oneLine(row.quote);
-        out.push(q && known.get(row.action as number)!.includes(q) ? row : { action: row.action });
+        const quoted = q && known.get(row.action as number)!.some((text) => text.includes(q));
+        out.push(quoted ? row : { action: row.action });
       }
     }
     if (!out.length && fallback !== undefined) out.push({ action: fallback });
@@ -583,8 +588,6 @@ export interface ReorgInput {
   readonly intents: ReadonlyMap<number, readonly string[]>;
   readonly documents: readonly DocumentSnapshot[];
   readonly last: boolean;
-  /** Further problems of a candidate (for example new snapshot issues); they count as violations. */
-  readonly verify?: (labels: WorkingLabels, state: WorkingState, changes: Row[]) => string[];
 }
 
 export interface ReorgOutcome {
@@ -715,14 +718,8 @@ export async function runReorg(
       const parsed = parseOps(answer);
       const errors = [...parsed.errors, ...tree.apply(parsed.ops, valid)];
       const dump = tree.dump();
-      const done = sanitizeSubtree(top, L, dump.labels, dump.state, input.actions);
-      const violations = [
-        ...new Set([
-          ...done.violations,
-          ...(input.verify?.(done.labels, done.state, dump.changes) ?? []),
-        ]),
-      ];
-      return { ...done, ops: parsed.ops, errors, violations, changes: dump.changes };
+      const done = sanitizeSubtree(top, L, dump.labels, dump.state, input.actions, input.line);
+      return { ...done, ops: parsed.ops, errors, changes: dump.changes };
     };
     let got = check(conversation.answer);
     let ops = got.ops.length,
@@ -736,7 +733,7 @@ export async function runReorg(
         .join('\n');
       const previous = got;
       tree = new GoalTree(structuredClone(got.labels), structuredClone(got.state), tree.used);
-      const answer = await conversation.follow(FIX.replace('{issues}', issues));
+      const answer = await conversation.follow(FIX.replace('{issues}', () => issues));
       if (answer !== undefined) {
         answers.push(answer);
         got = check(answer);

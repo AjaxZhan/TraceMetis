@@ -34,9 +34,12 @@ workflow follows [MIGRATION.md](MIGRATION.md) with the long-trajectory changes i
 
 3. The program applies the ops and runs the label checks. Hard issues go back to
    the same conversation; the labeler answers with more ops. `--rounds N` allows
-   `N - 1` fix rounds (default 2). Soft issues are only recorded.
+   `N - 1` fix rounds (default 2). Soft issues, the snapshot checks among them,
+   are only recorded.
 4. A failed, empty or timed-out answer (240 seconds) is retried in a fresh
-   conversation. Fix rounds are not retried.
+   conversation. Fix rounds are not retried. A user-message decision that still
+   fails takes its default (stay under an existing root; the first root gets a
+   placeholder name), and a naming that still fails keeps the previous names.
 5. A pending action at least 40 actions old, or any pending action in the last
    batch, keeps its current goal and is recorded in `reorg_state.auto_settled`.
 6. Consolidation: a non-root subtree with at least 22 actions and 4 descendants
@@ -46,7 +49,7 @@ workflow follows [MIGRATION.md](MIGRATION.md) with the long-trajectory changes i
    the subtree, its actions and the related instructions, plans, messages and
    document excerpts inline. The program then flattens new single-child
    wrappers, repairs evidence and checks that nothing outside the subtree
-   changed and that no new issue appeared. A violation gets one fix round in the
+   changed. A violation gets one fix round in the
    same conversation; otherwise the consolidation is rolled back. Large
    containers have a cooldown of 95 new actions (50 in the last batch).
    `--no_reorg` turns consolidation off.
@@ -79,18 +82,18 @@ same evidence to the same batches. Model inputs contain only the observed prefix
 Natural batches contain 22–34 actions (`--batch_min`, `--batch_max`) and are cut
 before a user message, an announcement or a plan update. An error-free waiting,
 clock or quota probe counts as a quarter action, and a batch holds at most twice
-the maximum. A stable next action establishes a boundary. The final action and
-short tail wait for more data. `--finish` flushes the tail,
+the maximum. A stable next action establishes a boundary. Under `--watch` the
+final action and short tail wait for more data. Finishing flushes the tail,
 requires final outcomes and resolves pending assignments. Finishing with an
 incomplete trailing record fails without advancing over it. Empty input can
 finish without a model call.
 
-| Invocation              | EOF behavior                                                      |
-| ----------------------- | ----------------------------------------------------------------- |
-| No lifecycle flag       | Commit available stable batches and return with `finished: false` |
-| `--watch [--poll_ms N]` | Poll for appended records; Ctrl-C returns 130 without finalizing  |
-| `--finish`              | Process all available input and explicitly finalize               |
-| `--resume`              | Continue the same run; combine with either behavior above         |
+| Invocation              | EOF behavior                                                     |
+| ----------------------- | ---------------------------------------------------------------- |
+| No lifecycle flag       | Treat the available input as complete and finalize it            |
+| `--watch [--poll_ms N]` | Poll for appended records; Ctrl-C returns 130 without finalizing |
+| `--finish`              | Process all available input and explicitly finalize              |
+| `--resume`              | Continue the same run; combine with either behavior above        |
 
 `--watch` and `--finish` are mutually exclusive. The producer/host decides when
 the run has ended; a quiet interval or a model turn-ending record is insufficient.
@@ -110,7 +113,7 @@ accepted card when the node's input is unchanged. Otherwise it moves the node's 
 
 A run directory contains:
 
-- `manifest.json` (`version: 5`, `workflow: "ops"`): immutable source, the agent and model of each stage (`agents`), rounds, batch limits, folding window, consolidation, naming, service binding hashes and the hashes of `system.md` and `NAMES.md`.
+- `manifest.json` (`version: 6`, `workflow: "ops"`): immutable source, the agent and model of each stage (`agents`), rounds, batch limits, folding window, consolidation, naming, service binding hashes and the hashes of `system.md` and `NAMES.md`.
 - `system.md`, `NAMES.md`: the labeler's system prompt and the naming rules used by this run.
 - `checkpoint.json`: source cursor/hash, buffered events, observed-event count, the agent's working directory, completion and committed batch records.
 - `batch-NN-<id>/input.json`: exact events/actions supplied to this attempt and the source read cursor/hash.
@@ -138,10 +141,10 @@ saved batch structure. It restores stable goal IDs and previous snapshots rather
 than asking the model to recreate them. It requires the same input path, stage
 agents and models, provider addresses, standards, task materials, batch limits, folding window
 and consolidation setting. Key rotation is permitted. Runs started before
-manifest version 5 cannot be resumed; start them again in a new directory.
-A final batch left with issues is relabeled once per invocation; the revision
-stays fixed. An interrupted/uncommitted attempt is retried, and its call records
-are retained for usage inspection.
+manifest version 6 cannot be resumed; start them again in a new directory.
+A committed batch is never relabeled, the final one included. An
+interrupted/uncommitted attempt is retried, and its call records are retained
+for usage inspection.
 
 Only one writer may own a run directory. `.running` records its PID and start
 time. Normal exit and signals release it. After an uncatchable crash, verify that
@@ -157,9 +160,15 @@ of whether the producer has finished. Multiple output files are refreshed
 individually; consumers needing a consistent recovery boundary use the checkpoint
 and its immutable batch directory.
 
-Issues left after the fix rounds do not block commitment. They remain
-inspectable and are shown to the next batch; the final batch determines the exit
-status (0 accepted/no batch, 1 issues left/error, 130 cancelled). Call and token
+Issues left after the fix rounds block neither commitment nor presentation.
+They remain inspectable in `check.json`, are shown to the next batch and are
+counted in the batch's progress line. The exit status is 0 when the run
+completes, with or without issues left, 1 on an error and 130 when cancelled.
+`tracemetis analyze` goes on to presentation once the tree is finished, whatever
+issues its final batch kept. `checkGoals` reports broken references as errors,
+which presentation and the page refuse, and gaps in the labeling (unassigned
+actions, goals without supporting actions, missing evidence) as warnings, which
+they show. Call and token
 budgets cover labeling with user-turn decisions, each consolidation, and naming; their
 limits come from `budgets.goals` in the user configuration and are not in the manifest.
 

@@ -4,18 +4,23 @@ import {
   cursorOrigin,
   cursorQuery,
   cursorTimestamp,
+  messageTexts,
   sideChatStart,
   type CursorOrigin,
 } from './cursor-log.js';
 import { discoverCursor } from './discover.js';
+import { relativeTo } from './documents.js';
 import { object, string, type JsonObject } from './json.js';
 import { jsonlSource, recordSourceDirectory, type Decode, type Observation } from './jsonl.js';
 import { sourcePlugin } from './plugin.js';
 
 const clip = (text: string) => (text.length > 160 ? text.slice(0, 159) + '…' : text);
 
+/** Cursor writes the agent's thinking summaries as text that opens with a bold title line. */
+const THINKING = /^\*\*[^*\n]+\*\*\n/;
+
 /** Cursor tool inputs name their target with keys the generic labels do not read. */
-function label(name: string, input: JsonObject): string | undefined {
+function label(name: string, input: JsonObject, root: string | undefined): string | undefined {
   const s = (key: string) => string(input[key]);
   switch (name) {
     case 'Shell':
@@ -24,7 +29,7 @@ function label(name: string, input: JsonObject): string | undefined {
     case 'Write':
     case 'StrReplace':
     case 'Delete':
-      return s('path');
+      return s('path') && relativeTo(s('path')!, root);
     case 'EditNotebook':
       return s('target_notebook');
     case 'Grep':
@@ -82,6 +87,10 @@ function decoder(origin: CursorOrigin, start: number): Decode {
     const blocks: readonly JsonValue[] =
       typeof content === 'string' ? [{ type: 'text', text: content }] : content;
     const user = row.role === 'user';
+    // Only user messages carry a time; the agent's records after one inherit it.
+    const stamp = user ? cursorTimestamp(messageTexts(row).join('')) : undefined;
+    if (stamp) state.time = stamp;
+    const timestamp = state.time ? { timestamp: state.time } : {};
     const base = 'byte:' + offset;
     const events: Observation[] = [];
     for (const [index, block] of blocks.entries()) {
@@ -92,18 +101,18 @@ function decoder(origin: CursorOrigin, start: number): Decode {
           if (typeof block.text !== 'string') throw new Error('Invalid text block');
           if (!block.text.trim()) break;
           if (!user) {
-            events.push({ key, kind: 'assistant-message', text: block.text });
+            const kind = THINKING.test(block.text) ? 'reasoning' : 'assistant-message';
+            events.push({ key, kind, text: block.text, ...timestamp });
             break;
           }
           // The harness also sends context, reminders and side-chat markers as user messages.
           const query = cursorQuery(block.text);
-          const timestamp = cursorTimestamp(block.text);
           if (query) state.turn = base;
           events.push({
             key,
             kind: query ? 'user-message' : 'unknown',
             text: query ?? block.text,
-            ...(timestamp ? { timestamp } : {}),
+            ...timestamp,
           });
           break;
         }
@@ -111,11 +120,12 @@ function decoder(origin: CursorOrigin, start: number): Decode {
           const name = string(block.name);
           if (!name) throw new Error('Invalid tool call');
           const input = block.input ?? null;
-          const text = object(input) ? label(name, input) : undefined;
+          const text = object(input) ? label(name, input, state.sourceDirectory) : undefined;
           events.push({
             key,
             kind: 'tool-call',
             payload: { name, input, ...(text ? { label: text } : {}) },
+            ...timestamp,
           });
           break;
         }

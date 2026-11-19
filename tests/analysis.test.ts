@@ -393,19 +393,20 @@ test('interrupted goal labeling retains earlier accepted batches and resumes the
     [9, 17],
   );
 });
-test('a final batch left with issues blocks presentation and a resume relabels it', async (t) => {
+test('a final batch left with issues is presented with them and not relabeled', async (t) => {
   const f = await fixture(t, 'claude-code', 1);
-  f.model.reject(2);
-  assert.equal(await f.run(['--rounds', '1']), 1, f.errors());
-  assert.deepEqual(
-    f.model.calls.filter((c) => c.phase === 'label').length,
-    2,
-    'the unaccepted final batch is relabeled once per invocation',
-  );
-  assert.equal((await json(join(f.out, 'session.goals.check.json'))).accepted, false);
-  await assert.rejects(readFile(join(f.out, 'session.html')), /ENOENT/);
+  f.model.reject(1);
+  assert.equal(await f.run(['--rounds', '1']), 0, f.errors());
+  assert.deepEqual(f.model.calls.filter((c) => c.phase === 'label').length, 1);
+  const check = await json(join(f.out, 'session.goals.check.json'));
+  assert.equal(check.accepted, false);
+  assert.ok(check.batches.at(-1).issues.length > 0);
+  assert.match(f.errors(), /issues left/);
+  await readFile(join(f.out, 'session.html'));
+  assert.equal((await json(join(f.out, 'analysis.state.json'))).status, 'complete');
+  const before = f.model.calls.length;
   assert.equal(await f.run(['--resume', '--rounds', '1']), 0, f.errors());
-  assert.equal((await json(join(f.out, 'session.goals.check.json'))).accepted, true);
+  assert.equal(f.model.calls.length, before);
 });
 test('cancellation propagates into AnyAgent and releases both pipeline and stage locks', async (t) => {
   const f = await fixture(t, 'claude-code', 1),
@@ -545,6 +546,12 @@ test('system defaults flow through all stages and resume without injecting model
   assert.equal(f.model.calls.length, before);
   f.configuration.stages.name = { model: 'new-override' };
   assert.equal(await f.run(['--resume']), 1);
+  assert.equal(f.model.calls.length, before);
+  delete f.configuration.stages.name;
+  const manifestPath = join(f.out, 'analysis.manifest.json');
+  await writeFile(manifestPath, JSON.stringify({ ...manifest, version: 3 }));
+  assert.equal(await f.run(['--resume']), 1);
+  assert.match(f.errors(), /Analyses made before manifest version 4 cannot be resumed/);
   assert.equal(f.model.calls.length, before);
 });
 

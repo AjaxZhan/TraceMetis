@@ -375,12 +375,13 @@ export async function nameBatch(
     messages: [
       {
         role: 'system',
-        content: SYSTEM.replace('{spec}', options.spec.trimEnd()) + languageRule(context.locale),
+        content:
+          SYSTEM.replace('{spec}', () => options.spec.trimEnd()) + languageRule(context.locale),
       },
       {
         role: 'user',
         content:
-          PROMPT.replace('{tree}', tree.trimEnd()) +
+          PROMPT.replace('{tree}', () => tree.trimEnd()) +
           (languageOf(context.locale) === 'zh' ? '' : '\n\n' + ENGLISH_LIMITS),
       },
     ],
@@ -392,7 +393,7 @@ export async function nameBatch(
     if (issues.length) {
       fixRound = true;
       const next = await conversation.follow(
-        FIX.replace('{issues}', issues.map((x) => '- ' + x).join('\n')),
+        FIX.replace('{issues}', () => issues.map((x) => '- ' + x).join('\n')),
         'medium',
       );
       if (next !== undefined) answer = jsonAnswer(next) ?? answer;

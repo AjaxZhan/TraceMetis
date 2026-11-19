@@ -345,7 +345,7 @@ export async function runAnalysis(
       inputs['inputs/materials/' + name] = await readFile(path, 'utf8');
     }
     const manifest = {
-      version: 3,
+      version: 4,
       agentConfiguration: 'user-v2',
       workflow: 'ops',
       format,
@@ -398,6 +398,10 @@ export async function runAnalysis(
       syncSnapshot(inputPath, snapshotPath, format === 'cursor' ? cursorIncidental : undefined);
     if (v.resume) {
       const saved = JSON.parse(await readFile(manifestPath, 'utf8')) as typeof manifest;
+      if (saved.version !== manifest.version)
+        throw new Error(
+          `Analyses made before manifest version ${manifest.version} cannot be resumed; start this one again in a new output directory`,
+        );
       // Older analyses recorded a hash of the copy; it is checked against the original instead.
       const savedHashes = { ...saved.inputHashes };
       delete savedHashes[SNAPSHOT];
@@ -499,20 +503,17 @@ export async function runAnalysis(
       },
     );
     if (exitCode !== 0)
-      throw new Error(
-        'Goal analysis did not pass; see goals/ and resume after resolving the failure',
-      );
+      throw new Error('Goal analysis failed; see goals/ and resume after resolving the failure');
     exitCode = 1;
     signal.throwIfAborted();
     if (!(await exists(goals)))
       throw new Error('No extractable actions were found in the input log');
+    // Issues left in the final batch are recorded in the check file and do not hold up presentation.
     const check = JSON.parse(
       await readFile(join(directory, 'session.goals.check.json'), 'utf8'),
-    ) as { accepted: boolean; finished: boolean };
-    if (!check.accepted || !check.finished)
-      throw new Error(
-        'A finished goal snapshot that passes the checks is required before presentation',
-      );
+    ) as { finished: boolean };
+    if (!check.finished)
+      throw new Error('A finished goal snapshot is required before presentation');
     const snapshot = parseGoalSnapshot(JSON.parse(await readFile(goals, 'utf8')) as unknown);
     const actionData = parseActions(await lines(actions)),
       eventData = parseEvents(await lines(events));

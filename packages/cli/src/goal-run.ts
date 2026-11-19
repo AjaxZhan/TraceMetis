@@ -124,7 +124,6 @@ export interface GoalRunOptions {
 export class GoalRun {
   private checkpoint: GoalRunCheckpoint;
   private readonly batches: GoalRunBatch[] = [];
-  private redone = false;
 
   private constructor(
     private readonly options: GoalRunOptions,
@@ -237,10 +236,9 @@ export class GoalRun {
   private async batch(
     record: Omit<GoalBatchRecord, 'directory' | 'observed'>,
     events: readonly TraceEvent[],
-    repair?: GoalRunBatch,
   ): Promise<void> {
     const { options } = this;
-    const index = this.batches.length - (repair ? 1 : 0);
+    const index = this.batches.length;
     const previous = this.batches[index - 1];
     const actions = groupActions(events);
     const directoryName = 'batch-' + String(index + 1).padStart(2, '0') + '-' + randomUUID();
@@ -319,26 +317,31 @@ export class GoalRun {
         },
       });
       if (models.namer) await progress('name');
+      // A failed naming keeps the previous names; the labeling is still committed.
       if (models.namer)
-        naming = await nameBatch(
-          previous?.result.state.labels,
-          result.state.labels,
-          previous?.display ?? emptyDisplay(),
-          models.namer,
-          context,
-          {
-            ...(previous ? { previousState: previous.result.state.progress } : {}),
-            state: result.state.progress,
-            last: record.last,
-          },
-        );
+        try {
+          naming = await nameBatch(
+            previous?.result.state.labels,
+            result.state.labels,
+            previous?.display ?? emptyDisplay(),
+            models.namer,
+            context,
+            {
+              ...(previous ? { previousState: previous.result.state.progress } : {}),
+              state: result.state.progress,
+              last: record.last,
+            },
+          );
+        } catch (error) {
+          if (context.signal.aborted) throw error;
+        }
     } finally {
       await models.close();
     }
     const display = naming?.display ?? previous?.display ?? emptyDisplay();
     const committed = {
       ...record,
-      observed: repair?.record.observed ?? this.checkpoint.observed,
+      observed: this.checkpoint.observed,
       directory: directoryName,
     };
     if (naming?.tree) await writeText(join(directory, 'tree.md'), naming.tree);
@@ -364,14 +367,9 @@ export class GoalRun {
       },
     }))
       await writeJson(join(directory, name + '.json'), value);
-    const records = [...this.checkpoint.records.slice(0, index), committed];
+    const records = [...this.checkpoint.records, committed];
     await this.commit({ ...this.checkpoint, records, finished: record.last });
-    this.batches.splice(index, this.batches.length - index, {
-      record: committed,
-      input,
-      result,
-      display,
-    });
+    this.batches.push({ record: committed, input, result, display });
     await options.onUpdate(this.view);
   }
 
@@ -407,12 +405,6 @@ export class GoalRun {
         break;
       if (prefix.length !== to) throw new Error('Unstable action boundary');
       await this.batch({ from: count + 1, to, last, updatedActions }, events);
-    }
-    const final = this.batches.at(-1);
-    // The final tree feeds presentation: an unaccepted last batch is relabeled once per invocation.
-    if (this.checkpoint.finished && final && !final.result.accepted && !this.redone) {
-      this.redone = true;
-      await this.batch(final.record, final.input.events, final);
     }
     if (finished && !groupActions(this.checkpoint.events).length && !this.checkpoint.finished)
       await this.commit({ ...this.checkpoint, finished: true });

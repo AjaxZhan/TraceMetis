@@ -103,7 +103,27 @@ export function parseGoalSnapshot(value: unknown): GoalSnapshot {
 }
 const norm = (text: string) => text.replace(/\s+/gu, ' ').trim();
 
-/** Structural checks, separate from semantic review. Never infer parentage from time. */
+/** Labeling gaps that leave the tree readable; a presentation can show them. */
+const WARNINGS = new Set([
+  'title-empty',
+  'constraint-empty',
+  'claim-empty',
+  'evidence-missing',
+  'evidence-quote',
+  'side-root',
+  'assignment-missing',
+  'unsupported',
+  'attempted',
+  'relation-ancestry',
+  'relation-siblings',
+  'relation-cycle',
+  'uncertainty-empty',
+]);
+
+/**
+ * Structural checks, separate from semantic review. Never infer parentage from time. Broken
+ * references are errors; gaps in the labeling are warnings.
+ */
 export function checkGoals(
   snapshot: GoalSnapshot,
   actions: readonly Action[],
@@ -118,7 +138,7 @@ export function checkGoals(
   ) => {
     issues.push({
       code: `goal.${code}`,
-      severity: 'error',
+      severity: WARNINGS.has(code) ? 'warning' : 'error',
       message,
       ...(id ? { subject: { kind, id } } : {}),
     });

@@ -132,16 +132,19 @@ test('Cursor transcripts become requests, replies and labeled tool calls', async
     [
       'Fix the parser',
       'Looking at the parser first.',
-      `Read: ${workspace}/src/parse.ts`,
+      'Read: src/parse.ts',
       `Grep: parse\\( in ${workspace}/src`,
-      `StrReplace: ${workspace}/src/parse.ts`,
-      `Write: ${workspace}/docs/NOTES.md`,
+      'StrReplace: src/parse.ts',
+      'Write: docs/NOTES.md',
       'Shell: Run the tests',
       'Now the docs',
       'CallDynamicTool: cursor-ide-browser browser_navigate: Open the docs page',
     ],
   );
   assert.equal(actions[0]!.startedAt, '2026-11-17T09:25:00.000Z');
+  // The agent's records inherit the time of the user message before them.
+  assert.equal(actions[2]!.startedAt, '2026-11-17T09:25:00.000Z');
+  assert.equal(actions[8]!.startedAt, '2026-11-17T09:41:00.000Z');
 
   const { facts } = documentFacts(events, actions, workspace);
   assert.deepEqual(facts[2]!.reads, ['src/parse.ts']);

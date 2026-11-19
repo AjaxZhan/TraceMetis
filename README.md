@@ -161,9 +161,8 @@ reused; an incomplete card starts a fresh three-turn conversation. `--rounds`
 the output cap for incomplete presentation jobs. `--batch_min`/`--batch_max`
 (default 22/34), `--compact_window` (default 36) and `--no_reorg` are passed to
 goal analysis, described [below](#goal-generation-and-checks). A batch is committed even when
-issues remain; its issues are recorded in `session.goals.check.json`. A final
-batch left with issues is relabeled once per invocation, and if issues still
-remain, the command stops before presentation. `Ctrl-C` cancels model work and releases run locks.
+issues remain; its issues are recorded in `session.goals.check.json`. Issues left in the
+final batch do not hold up presentation. `Ctrl-C` cancels model work and releases run locks.
 
 The run reads its own copy of the log, `inputs/session.jsonl`. Lines the agent appends to
 the original are added to the copy when the run reaches the end of it, and again at each
@@ -442,10 +441,10 @@ npm start -- analyze-goals codex /path/to/rollout.jsonl \
   --run_dir /tmp/live/run --out /tmp/live/session.goals.json --resume --finish
 ```
 
-Without `--watch` or `--finish`, the command processes the currently available
-stable batches and returns. Temporary EOF never finalizes a tree. `--watch`
-polls every 1,000 ms (`--poll_ms` changes this interval); `--finish` explicitly
-marks the observed input as complete. Both file modes use the same natural
+Without `--watch`, the command treats the available input as complete, labels it
+to the end and finalizes the tree, as `--finish` does. `--watch`
+polls every 1,000 ms (`--poll_ms` changes this interval) and never finalizes;
+`--finish` explicitly marks the observed input as complete. Both file modes use the same natural
 boundaries of 22–34 actions (`--batch_min`, `--batch_max`); an error-free wait,
 clock or quota probe counts as a quarter action. A growing log retains the
 unstable last action and short tail until a boundary or explicit finish. A finish-only update can resolve
@@ -457,9 +456,9 @@ goal tree and batch state. The reader verifies the previously consumed byte
 prefix; append is allowed, rewriting/truncating consumed input is rejected.
 Models, source path, standards, supplied `--material` files, batch limits, the
 folding window and the consolidation setting must match the run manifest. Runs
-started before this workflow (manifest version 3) need a new run directory.
-Completed batches are reused; an interrupted attempt is retried.
-A final batch left with issues is relabeled once per invocation. Each batch
+made before manifest version 6 need a new run directory.
+Completed batches are reused, the final one even with issues left; an
+interrupted attempt is retried. Each batch
 writes `batch.md`, the ops and each fix round, working labels, a full prefix
 snapshot, progress, diff, change reasons, consolidations, names and model calls. The checkpoint
 selects the committed attempts. The published `.state.json` distinguishes

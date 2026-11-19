@@ -344,22 +344,20 @@ test('source rewrites and truncation fail before any new model call', async (t) 
   assert.equal(f.model.labels.length, count);
 });
 
-test('an unaccepted final batch is relabeled once per invocation and keeps its revision', async (t) => {
+test('an unaccepted final batch is kept with its issues and not relabeled', async (t) => {
   const f = await fixture(t);
   await writeFile(f.file, jsonl([message(1)]));
-  f.model.reject(2);
+  f.model.reject(1);
   let run = await f.open();
   await run.update(true);
-  assert.equal(f.model.labels.length, 2);
+  assert.equal(f.model.labels.length, 1);
   assert.equal(run.view.batches[0]!.result.accepted, false);
   run = await f.open();
   await run.update(true);
-  assert.equal(f.model.labels.length, 3);
+  assert.equal(f.model.labels.length, 1);
   assert.equal(run.view.batches.length, 1);
   assert.equal(run.view.batches[0]!.result.snapshot.revision, 1);
-  assert.equal(run.view.batches[0]!.result.accepted, true);
-  await run.update(true);
-  assert.equal(f.model.labels.length, 3);
+  assert.equal(run.view.batches[0]!.result.accepted, false);
 });
 
 test('CLI watch publishes each batch with names, stops without finalizing, and resumes to finish', async (t) => {
@@ -588,8 +586,9 @@ process.stdout.write(JSON.stringify({is_error:false,subtype:'success',result:val
     };
   assert.equal((await audit()).finished, true);
   await appendFile(f.file, jsonl([message(2)]));
+  // A one-shot run treats the log as complete.
   await execute(process.execPath, [...args, '--resume'], { env });
-  assert.equal((await audit()).finished, false);
-  await execute(process.execPath, [...args, '--resume', '--finish'], { env });
-  assert.equal((await audit()).actions, 2);
+  const reopened = await audit();
+  assert.equal(reopened.finished, true);
+  assert.equal(reopened.actions, 2);
 });

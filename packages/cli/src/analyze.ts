@@ -306,7 +306,7 @@ export async function runGoalAnalysis(
       name: naming ? stages.name : null,
     };
     const manifest = {
-      version: 5,
+      version: 6,
       agentConfiguration: 'user-v2',
       workflow: 'ops',
       batching: { ...batch, context: CONTEXT },
@@ -338,6 +338,10 @@ export async function runGoalAnalysis(
       const saved = (await savedJson(join(runDirectory, 'manifest.json'))) as
         | (Omit<typeof manifest, 'agents'> & { agents?: Record<string, RecordedAgent | null> })
         | undefined;
+      if (saved && saved.version !== manifest.version)
+        throw new Error(
+          `Goal runs made before manifest version ${manifest.version} cannot be resumed; start this one again in a new run directory`,
+        );
       // Older runs named each service after a model configuration; hash under the saved names.
       const savedService = (stage: string) => saved?.agents?.[stage]?.service;
       const hash = serviceHash(
@@ -492,7 +496,10 @@ export async function runGoalAnalysis(
         const last = view.batches.at(-1);
         if (last && !current)
           output.stderr(
-            `Batch ${view.batches.length} done: ${last.record.to} of ${Math.max(view.observedActions, view.readActions)} actions analyzed, ${last.result.snapshot.goals.length} goals.\n`,
+            `Batch ${view.batches.length} done: ${last.record.to} of ${Math.max(view.observedActions, view.readActions)} actions analyzed, ${last.result.snapshot.goals.length} goals` +
+              (last.result.issues.length
+                ? `, ${last.result.issues.length} issues left (${last.record.directory}/check.json).\n`
+                : '.\n'),
           );
       },
       onProgress: progress,
@@ -552,13 +559,14 @@ export async function runGoalAnalysis(
       },
     });
     do {
-      await run.update(flags.finish ?? false);
+      // A one-shot run of a complete log finishes it.
+      await run.update(flags.finish ?? !flags.watch);
       if (flags.watch) {
         await delay(pollMs, undefined, { signal });
         await host.refreshInput?.();
       }
     } while (flags.watch || (flags.finish && (await host.refreshInput?.())));
-    return run.view.batches.at(-1)?.result.accepted === false ? 1 : 0;
+    return 0;
   } catch (error) {
     if (signal.aborted) return 130;
     output.stderr('TraceMetis: ' + (error instanceof Error ? error.message : String(error)) + '\n');

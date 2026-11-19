@@ -273,9 +273,25 @@ class DocTracker {
     });
     return outline ? `读 \`${name}\`：${outline}` : '';
   }
+
+  /** A sub-agent's report, kept as a document of its own; it is not shown as an outline. */
+  report(action: number, who: string, content: string) {
+    const p = `@subagent/${who}.md`;
+    this.records.push({
+      action,
+      op: 'agent_report',
+      path: p,
+      paths: [p],
+      outline: outlineOf(`${who}.md`, content),
+      content,
+    });
+  }
 }
 
-function relativeTo(path: string, root?: string) {
+/** Code points of a sub-agent report that make it a document. */
+const REPORT_MIN = 200;
+
+export function relativeTo(path: string, root?: string) {
   const p = path === '~' || path.startsWith('~/') ? homedir() + path.slice(1) : path;
   return root && p.startsWith(root) ? posix.relative(root, p) || '.' : p;
 }
@@ -399,6 +415,38 @@ function execOutputs(raw: JsonValue | undefined): [number | undefined, string][]
   return outs;
 }
 
+const NESTED_TOOL = /tools\.(\w+)\(/gu;
+const QUIET_TOOLS = new Set([
+  'clock__curr_time',
+  'mcp__codex_app__get_usage_limits',
+  'write_stdin',
+]);
+const firstLine = (cmd: string) => words(cmd.split('\n', 1)[0]!);
+
+/** The tool an exec cell stands for, named after the nested tools it calls, and its label. */
+export function execCall(code: string, root?: string): { tool: string; label: string } {
+  const names = [...code.matchAll(NESTED_TOOL)].map((m) => m[1]!);
+  const cmds = [...code.matchAll(NESTED_CMD)].map((m) => unquote(m[1]!));
+  const writes = unique([
+    ...patchWrites(code, root),
+    ...cmds.flatMap((c) => [
+      ...bashWrites(c).map((p) => relativeTo(p, root)),
+      ...pythonWrites(c, root).map(([p]) => p),
+    ]),
+  ]);
+  const real = names.filter((n) => !QUIET_TOOLS.has(n));
+  if (!real.length && names.includes('mcp__codex_app__get_usage_limits'))
+    return { tool: 'Quota', label: '查用量额度' };
+  if (!real.length) return { tool: 'Clock', label: '查时间' };
+  if (real.every((n) => n === 'apply_patch'))
+    return { tool: 'Edit', label: writes.join(' / ') || '改文件' };
+  if (real.every((n) => n === 'exec_command') && cmds.length)
+    return { tool: 'Bash', label: head(cmds.map(firstLine).join(' / '), 300) };
+  const other = unique(real).filter((n) => n !== 'exec_command');
+  const label = [...other, ...(cmds.length ? [firstLine(cmds[0]!)] : [])].join(' / ');
+  return { tool: 'Exec', label: head(label, 300) };
+}
+
 /** A script from `bash -lc '...'` or an argv list. */
 function shellScript(command: JsonValue | undefined): string {
   if (Array.isArray(command)) {
@@ -433,6 +481,9 @@ interface Call {
  * tool output, so its reads list files without their contents. `root` makes paths under
  * the agent's working directory relative.
  */
+/** Characters of a non-Codex tool output kept before a document is rebuilt from it. */
+const OUTPUT_LIMIT = 50_000;
+
 export function documentFacts(
   events: readonly TraceEvent[],
   actions: readonly Action[],
@@ -475,6 +526,7 @@ export function documentFacts(
     for (const call of calls) {
       const input: JsonObject = object(call.input) ? call.input : {};
       const out = call.failed ? '' : (call.outputText ?? '');
+      const cut = out.length > OUTPUT_LIMIT ? Array.from(out).slice(0, OUTPUT_LIMIT).join('') : out;
       const shell = (script: string, codex: boolean) => {
         const r = bashReads(script).map(rel);
         writes.push(...bashWrites(script).map(rel));
@@ -484,7 +536,7 @@ export function documentFacts(
         if (call.failed) return;
         for (const [p, body] of python) note(tracker.write(n, p, body));
         for (const [p, body] of heredocWrites(script)) note(tracker.write(n, p, body));
-        if (r.length && out) note(tracker.read(n, r, codex ? commandOutput(out) : out));
+        if (r.length && out) note(tracker.read(n, r, codex ? commandOutput(out) : cut));
       };
       const patch = (text: string) => {
         writes.push(...patchWrites(text, root));
@@ -512,7 +564,7 @@ export function documentFacts(
         case 'Read':
           if (path) {
             reads.push(rel(path));
-            if (out) note(tracker.read(n, [path], out));
+            if (out) note(tracker.read(n, [path], cut));
           }
           break;
         case 'Write':
@@ -560,6 +612,12 @@ export function documentFacts(
               : (string(input.input) ?? string(input.patch) ?? ''),
           );
           break;
+        case 'AgentReport': {
+          const who = string(input.who) || 'subagent';
+          const text = string(input.text) ?? '';
+          if (chars(text) >= REPORT_MIN) tracker.report(n, who, text);
+          break;
+        }
         case 'file_change':
           for (const c of Array.isArray(input.changes) ? input.changes : [])
             if (object(c) && string(c.path) && c.kind !== 'delete')

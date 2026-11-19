@@ -1,17 +1,44 @@
 import type { JsonValue, TraceSource } from '@tracemetis/core';
 import { discoverClaudeCode } from './discover.js';
-import { contentText, object, string } from './json.js';
+import { relativeTo } from './documents.js';
+import { contentText, object, string, type JsonObject } from './json.js';
 import { jsonlSource, recordSourceDirectory, type Decode, type Observation } from './jsonl.js';
 import { sourcePlugin } from './plugin.js';
 import { workbuddyRecords } from './workbuddy-log.js';
 
-function internalText(text: unknown): boolean {
-  return (
-    typeof text === 'string' &&
-    /^\s*<(?:local-command-(?:caveat|stdout|stderr)|command-(?:name|message|args)|system-reminder)(?:\s|>)/.test(
-      text,
-    )
-  );
+/** What the person typed. Harness wrappers start with a tag; list content carries tool results. */
+function userText(content: JsonValue): content is string {
+  return typeof content === 'string' && !!content.trim() && !content.startsWith('<');
+}
+
+const head = (text: string, n: number) => Array.from(text).slice(0, n).join('');
+
+/** The text of a tool call: the command, the file, the plan items or the start of the input. */
+function callText(name: string, input: JsonObject, root: string | undefined): string {
+  const s = (key: string) => string(input[key]);
+  switch (name) {
+    case 'Bash':
+      return s('description') ?? s('command') ?? '';
+    case 'Read':
+    case 'Write':
+    case 'Edit':
+    case 'MultiEdit':
+    case 'NotebookEdit':
+      return relativeTo(s('file_path') ?? s('notebook_path') ?? '', root);
+    case 'mcp__terminal__run_in_terminal':
+      return s('command') ?? '';
+    case 'mcp__terminal__read_terminal':
+      return '读终端输出';
+    case 'TodoWrite':
+    case 'mcp__ccd_turn__update_plan': {
+      const items = input.items ?? input.todos;
+      return Array.isArray(items)
+        ? items.map((x) => (object(x) && string(x.content)) || '').join(' / ')
+        : '';
+    }
+    default:
+      return head(JSON.stringify(input), 200);
+  }
 }
 
 const decode: Decode = (row, state, { offset, filename }) => {
@@ -46,12 +73,7 @@ const decode: Decode = (row, state, { offset, filename }) => {
   const agentKey = 'agent:' + agent;
   const prompt = string(row.turnId) ?? string(row.promptId);
   if (prompt) turns[agentKey] = prompt;
-  else if (
-    user &&
-    !row.isMeta &&
-    blocks.some((b) => object(b) && b.type === 'text' && !internalText(b.text))
-  )
-    turns[agentKey] = base;
+  else if (user && userText(content)) turns[agentKey] = base;
   const turn = turns[agentKey];
   if (turn) state.turn = turn;
   else delete state.turn;
@@ -65,8 +87,7 @@ const decode: Decode = (row, state, { offset, filename }) => {
       case 'text': {
         if (typeof block.text !== 'string') throw new Error('Invalid text block');
         if (!block.text.trim()) break;
-        // Claude also uses the user role for local command wrappers and internal messages.
-        const internal = user && (row.isMeta === true || internalText(block.text));
+        const internal = user && !userText(content);
         events.push({
           ...event,
           kind: internal ? 'unknown' : user ? 'user-message' : 'assistant-message',
@@ -80,14 +101,19 @@ const decode: Decode = (row, state, { offset, filename }) => {
         events.push({ ...event, kind: 'reasoning', ...(text ? { text } : {}) });
         break;
       }
-      case 'tool_use':
-      case 'server_tool_use': {
-        if (!string(block.name) || !string(block.id)) throw new Error('Invalid tool call');
+      case 'tool_use': {
+        const name = string(block.name);
+        if (!name || !string(block.id)) throw new Error('Invalid tool call');
+        const input = block.input ?? null;
         events.push({
           ...event,
           kind: 'tool-call',
           toolCallId: String(block.id),
-          payload: { name: block.name!, input: block.input ?? null },
+          payload: {
+            name,
+            input,
+            label: callText(name, object(input) ? input : {}, state.sourceDirectory),
+          },
         });
         break;
       }

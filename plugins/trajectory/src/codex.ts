@@ -1,43 +1,91 @@
 import type { JsonValue, TraceSource } from '@tracemetis/core';
 import { discoverCodex } from './discover.js';
-import { contentText, object, record, string, toolArguments, type JsonObject } from './json.js';
+import { execCall } from './documents.js';
+import { contentText, record, string, toolArguments, type JsonObject } from './json.js';
 import { jsonlSource, recordSourceDirectory, type Decode, type Observation } from './jsonl.js';
 import { sourcePlugin } from './plugin.js';
 
-// Match an entire harness-supplied block. A real request can share a message with one.
-function contextBlock(block: JsonValue): boolean {
-  return (
-    object(block) &&
-    typeof block.text === 'string' &&
-    /^\s*<(environment_context|permissions instructions|external_codex_apps_[\w-]+)(?:\s[^>]*)?>[\s\S]*<\/\1>\s*$/.test(
-      block.text,
-    )
-  );
+// Harness blocks such as <environment_context> surround the user's words, and can nest.
+const AMBIENT = /<([A-Za-z_][\w-]*)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gu;
+const REQUEST = '## My request:';
+const HARNESS_MESSAGE = ['<', '# AGENTS.md instructions'];
+const FAILED_OUTPUT = /^\s*(?:Script failed|Script error|Error)/u;
+
+const head = (s: string, n: number) => Array.from(s).slice(0, n).join('');
+
+function userText(text: string): string {
+  for (let previous = ''; previous !== text;) {
+    previous = text;
+    text = text.replace(AMBIENT, '');
+  }
+  text = text.trim();
+  const i = text.indexOf(REQUEST);
+  return (i >= 0 ? text.slice(i + REQUEST.length) : text).trim();
 }
 
-function response(item: JsonObject, offset: number): Observation[] {
+const AGENT_TOOLS: Readonly<Record<string, string>> = {
+  spawn_agent: 'SpawnAgent',
+  wait_agent: 'WaitAgent',
+  send_message: 'MsgAgent',
+  followup_task: 'MsgAgent',
+  interrupt_agent: 'StopAgent',
+  list_agents: 'ListAgents',
+  sleep: 'Wait',
+  wait: 'Wait',
+  js: 'ComputerUse',
+};
+
+function agentCall(name: string, args: JsonValue | undefined): string {
+  const a = typeof args === 'string' && args.startsWith('{') ? record(toolArguments(args)) : {};
+  const who = String(a.task_name || a.target || '');
+  const seconds = (ms: JsonValue | undefined) => Math.floor(Number(ms || 0) / 1000);
+  switch (name) {
+    case 'spawn_agent':
+      return `开子 Agent ${who}`.trim();
+    case 'send_message':
+    case 'followup_task':
+      return `给子 Agent ${who} 发消息`.trim();
+    case 'interrupt_agent':
+      return `打断子 Agent ${who}`.trim();
+    case 'wait_agent':
+      return `等子 Agent（${seconds(a.timeout_ms)} 秒）`;
+    case 'sleep':
+    case 'wait':
+      return `等待 ${seconds(a.duration_ms || a.yield_time_ms)} 秒`;
+    case 'list_agents':
+      return '查看子 Agent 列表';
+    default:
+      return string(a.title) || '操作浏览器';
+  }
+}
+
+function response(item: JsonObject, offset: number, root: string | undefined): Observation[] {
   const native = string(item.id);
   const key = native ? 'response:' + encodeURIComponent(native) : 'byte:' + offset;
   const call = string(item.call_id) ?? (item.type === 'local_shell_call' ? native : undefined);
   const callId = call ? { toolCallId: call } : {};
   switch (item.type) {
     case 'message': {
-      if (item.role !== 'user' && item.role !== 'assistant') return [];
-      const blocks =
-        item.role === 'user' && Array.isArray(item.content)
-          ? item.content.filter((block: JsonValue) => !contextBlock(block))
-          : item.content;
-      const context =
-        Array.isArray(blocks) &&
-        !blocks.length &&
-        Array.isArray(item.content) &&
-        item.content.length > 0;
-      const text = contentText(context ? item.content : blocks);
+      if (item.role === 'assistant') {
+        const text = contentText(item.content);
+        return [
+          {
+            key,
+            kind: 'assistant-message',
+            ...(text !== undefined ? { text } : {}),
+            payload: item.content ?? null,
+          },
+        ];
+      }
+      if (item.role !== 'user') return [];
+      const raw = contentText(item.content);
+      const text = userText(raw ?? '');
+      const request = !!text && !HARNESS_MESSAGE.some((p) => text.startsWith(p));
       return [
         {
           key,
-          kind: context ? 'unknown' : item.role === 'user' ? 'user-message' : 'assistant-message',
-          ...(text !== undefined ? { text } : {}),
+          kind: request ? 'user-message' : 'unknown',
+          ...(request ? { text } : raw !== undefined ? { text: raw } : {}),
           payload: item.content ?? null,
         },
       ];
@@ -55,18 +103,42 @@ function response(item: JsonObject, offset: number): Observation[] {
         item.type === 'function_call'
           ? toolArguments(item.arguments)
           : (item.input ?? item.action ?? null);
-      return [{ key, ...callId, kind: 'tool-call', payload: { name, input } }];
+      const shown =
+        item.type === 'custom_tool_call' && name === 'exec'
+          ? execCall(typeof input === 'string' ? input : '', root)
+          : item.type === 'function_call' && Object.hasOwn(AGENT_TOOLS, name)
+            ? { tool: AGENT_TOOLS[name]!, label: agentCall(name, item.arguments) }
+            : {};
+      return [{ key, ...callId, kind: 'tool-call', payload: { name, input, ...shown } }];
     }
     case 'function_call_output':
     case 'custom_tool_call_output': {
       const text = contentText(item.output);
+      const failed = FAILED_OUTPUT.test(text ?? '');
       return [
         {
           key,
           ...callId,
           kind: 'tool-result',
           ...(text !== undefined ? { text } : {}),
-          payload: { output: item.output ?? null },
+          payload: { output: item.output ?? null, ...(failed ? { isError: true } : {}) },
+        },
+      ];
+    }
+    case 'agent_message': {
+      const body = contentText(item.content) ?? '';
+      const at = body.indexOf('Payload:');
+      const report = (at >= 0 ? body.slice(at + 'Payload:'.length) : body).trim();
+      const who = (string(item.author) ?? '').split('/').at(-1)!;
+      return [
+        {
+          key,
+          kind: 'tool-call',
+          payload: {
+            name: 'AgentReport',
+            input: { who, text: head(report, 12_000) },
+            label: `子 Agent ${who} 回报：${head(report, 240)}`,
+          },
         },
       ];
     }
@@ -173,7 +245,7 @@ const decode: Decode = (row, state, { offset }) => {
       return [];
     }
     case 'response_item':
-      return response(record(row.payload), offset);
+      return response(record(row.payload), offset, state.sourceDirectory);
     case 'turn.started':
       state.turn = string(row.turn_id) ?? 'byte:' + offset;
       return [];

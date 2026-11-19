@@ -117,9 +117,10 @@ test('Claude preserves blocks, groups calls and binds late results within their 
   const { events } = await read(claudeCodeSource, source);
   assert.equal(events[1]!.kind, 'reasoning');
   const actions = groupActions(events);
+  // A user message with block content is harness text, not a request.
   assert.deepEqual(
     actions.map((a) => a.kind),
-    ['user', 'tool', 'tool', 'tool', 'tool', 'tool', 'user', 'assistant', 'user', 'tool'],
+    ['user', 'tool', 'tool', 'tool', 'tool', 'tool', 'user', 'assistant'],
   );
   assert.equal(actions[1]!.description, 'Read ×2: src/例.ts [1 failed]');
   assert.deepEqual(
@@ -128,8 +129,10 @@ test('Claude preserves blocks, groups calls and binds late results within their 
   );
   assert.equal(actions[6]!.agentId, 'child');
   assert.equal(actions[0]!.turnId, actions[7]!.turnId);
-  assert.notEqual(actions[7]!.turnId, actions[8]!.turnId);
-  assert.equal(actions[9]!.eventIds.length, 1);
+  assert.deepEqual(
+    actions[2]!.eventIds.map((id) => events.find((e) => e.id === id)!.toolCallId),
+    ['3', '3'],
+  );
   assert.ok(
     actions.every((a) => a.id === a.eventIds[0] && !a.description.includes('separate reasoning')),
   );
@@ -242,7 +245,7 @@ test('G5-C reproduces the Python action boundaries, tool families and failure co
   }
 });
 
-test('review evidence respects turn and agent boundaries, grouped calls and redactions', async (t) => {
+test('review evidence respects agent boundaries, grouped calls and redactions', async (t) => {
   const thinking = (text: string) => ({ type: 'thinking', thinking: text });
   const { source } = await fixture(
     t,
@@ -276,10 +279,17 @@ test('review evidence respects turn and agent boundaries, grouped calls and reda
     intents.map((i) => [i.text, i.selection]),
     [
       ['I will read A.', 'intent-cue'],
-      ['我要读取 B。', 'intent-cue'],
+      // Sentences split only at whitespace after their end mark.
+      ['现状如此。我要读取 B。观察结束。', 'intent-cue'],
       ['I should inspect the child.', 'intent-cue'],
       ['Measured 42.', 'last-sentence'],
+      // Reasoning before a user message belongs to the agent's next step after it.
+      ['I will start another task.', 'intent-cue'],
     ],
+  );
+  assert.equal(
+    intents[4]!.actionEventId,
+    events.find((e) => e.kind === 'tool-call' && e.toolCallId === 'c')!.id,
   );
   assert.equal(intents[0]!.actionId, intents[1]!.actionId);
   assert.notEqual(intents[0]!.actionEventId, intents[1]!.actionEventId);
@@ -287,7 +297,6 @@ test('review evidence respects turn and agent boundaries, grouped calls and reda
     const reason = events.find((e) => e.id === intent.reasoningEventId)!;
     const action = actions.find((a) => a.id === intent.actionId)!;
     assert.equal(reason.agentId, action.agentId);
-    assert.equal(reason.turnId, action.turnId);
     assert.deepEqual(intent.source, reason.source);
     assert.ok(action.eventIds.includes(intent.actionEventId));
     assert.ok(!action.eventIds.includes(reason.id));
