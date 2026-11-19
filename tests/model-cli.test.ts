@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -45,7 +45,7 @@ const codex = (itemType = 'agent_message') =>
     .map((e) => JSON.stringify(e))
     .join('\n');
 async function fixture(t: TestContext, body: string) {
-  const directory = await mkdtemp(join(tmpdir(), 'model-cli-test-'));
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'model-cli-test-')));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const executable = join(directory, 'client.mjs');
   await writeFile(executable, '#!/usr/bin/env node\n' + body, { mode: 0o755 });
