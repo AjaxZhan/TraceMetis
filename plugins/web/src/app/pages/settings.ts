@@ -25,6 +25,7 @@ import {
 import { api } from '../api.js';
 import type { Page } from '../app.js';
 import { h, modal, replace, toast, type Child } from '../dom.js';
+import { icon } from '../icons.js';
 import { LANGUAGE_OPTIONS } from './start.js';
 
 interface DraftProvider {
@@ -433,7 +434,7 @@ export const settingsPage: Page = (container, ctx) => {
     h(
       'div',
       { class: 'page-head' },
-      h('h1', null, 'Settings'),
+      h('h1', null, icon('settings-gear'), 'Settings'),
       h('span', { class: 'grow' }),
       status,
     ),

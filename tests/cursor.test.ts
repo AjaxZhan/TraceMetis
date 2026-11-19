@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import type { DiscoveredTrace, RunContext, TraceEvent } from '@tracemetis/core';
@@ -205,6 +206,49 @@ test('discovery lists conversations and side chats; each format claims only its 
   );
   assert.equal(await cursorHead(claude, ctx.signal), null);
   await assert.rejects(read(claude), /Expected a Cursor agent transcript/);
+});
+
+test('discovery titles conversations by the names the Cursor app on this computer gave them', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'cursor-names-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const transcripts = join(root, '.cursor', 'projects', 'work-app', 'agent-transcripts');
+  const chats = {
+    'aa000000-0000-4000-8000-000000000001': 'Please run the end-to-end tests',
+    'aa000000-0000-4000-8000-000000000002': 'Fix the parser',
+    'aa000000-0000-4000-8000-000000000003': 'Explain the cache',
+    'aa000000-0000-4000-8000-000000000004': 'Tidy the docs',
+  };
+  const ids = Object.keys(chats);
+  for (const [id, request] of Object.entries(chats)) {
+    await mkdir(join(transcripts, id), { recursive: true });
+    await writeFile(join(transcripts, id, id + '.jsonl'), jsonl([user(query('5:25 PM', request))]));
+  }
+  const state = join(root, '.config', 'Cursor', 'User', 'globalStorage');
+  await mkdir(state, { recursive: true });
+  const db = new DatabaseSync(join(state, 'state.vscdb'));
+  db.exec('CREATE TABLE cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)');
+  const put = db.prepare('INSERT INTO cursorDiskKV VALUES (?, ?)');
+  put.run('composerData:' + ids[0], JSON.stringify({ name: 'End-to-end testing command' }));
+  put.run('composerData:' + ids[1], Buffer.from(JSON.stringify({ name: 'Parser fix' })));
+  put.run('composerData:' + ids[2], JSON.stringify({ composerId: ids[2] }));
+  put.run('composerData:' + ids[3], 'not json');
+  db.close();
+
+  const found: DiscoveredTrace[] = [];
+  for await (const trace of cursorSource.discover!(
+    { roots: [pathToFileURL(join(root, '.cursor', 'projects')).href] },
+    ctx,
+  ))
+    found.push(trace);
+  assert.deepEqual(
+    found.map((f) => [f.title, f.request]),
+    [
+      ['End-to-end testing command', 'Please run the end-to-end tests'],
+      ['Parser fix', 'Fix the parser'],
+      ['Explain the cache', undefined],
+      ['Tidy the docs', undefined],
+    ],
+  );
 });
 
 test('reads continue after appends, and an analysis copy keeps the identity of its original', async (t) => {

@@ -9,6 +9,7 @@ import {
 import { api } from '../api.js';
 import type { AppContext } from '../app.js';
 import { compact, h, modal, plural, toast } from '../dom.js';
+import { iconic } from '../icons.js';
 import { agentPicker, prefilled } from './agent-picker.js';
 
 const ACTIVE_MS = 10 * 60 * 1000;
@@ -52,7 +53,7 @@ export function followButton(s: SessionEntry, changed: () => void): HTMLElement 
   return h(
     'button',
     {
-      class: `button small follow${s.follow ? ' following' : ''}`,
+      class: `button small iconic follow${s.follow ? ' following' : ''}`,
       'aria-pressed': String(!!s.follow),
       title: s.follow
         ? 'Following: new actions are added to the latest analysis by themselves, at once when 22 have gathered, otherwise once the log has been quiet for a minute. Click to stop following.'
@@ -63,8 +64,7 @@ export function followButton(s: SessionEntry, changed: () => void): HTMLElement 
           .then(changed)
           .catch((error: Error) => toast(error.message, 'error')),
     },
-    s.follow && h('span', { class: 'live-dot' }),
-    s.follow ? 'Following' : 'Follow',
+    s.follow ? iconic('bell-dot', 'Following') : iconic('bell', 'Follow'),
   );
 }
 
@@ -84,7 +84,7 @@ export function watchButton(
   return h(
     'button',
     {
-      class: 'button small live',
+      class: 'button small live iconic',
       title: keep
         ? 'The agent wrote to this session in the last 10 minutes: keep this goal tree and add batches to it while the agent works; finished batches are kept. Finish completes it again.'
         : 'The agent wrote to this session in the last 10 minutes: build the tree while it keeps working',
@@ -99,7 +99,7 @@ export function watchButton(
           .catch((error: Error) => toast(error.message, 'error'));
       },
     },
-    'Watch live',
+    iconic('broadcast', 'Watch live'),
   );
 }
 

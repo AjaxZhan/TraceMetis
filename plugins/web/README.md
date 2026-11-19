@@ -119,12 +119,19 @@ directories a scan reads (Claude Code `~/.claude/projects`, Codex `~/.codex/sess
 `~/.codex/archived_sessions`, following `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, Cursor
 `~/.cursor/projects`, and WorkBuddy `~/.workbuddy/projects`, following `WORKBUDDY_CONFIG_DIR`),
 where results
-are stored, and that scanning makes no model calls and uploads nothing. The decision is saved
-in `sessions/consent.json`; a single file can be imported without granting it.
+are stored, and that scanning makes no model calls and uploads nothing. Beside the logs, a scan
+reads the names Codex and the Cursor app keep for those sessions: Codex's
+`session_index.jsonl` in its home, and the `cursorDiskKV` table of the Cursor app's
+`User/globalStorage/state.vscdb` under the home that holds `.cursor/projects`. The decision is
+saved in `sessions/consent.json`; a single file can be imported without granting it.
 
 Each session is converted with the same code as `tracemetis trajectory` and indexed in
 `sessions/index.json`. A rescan reconverts only sessions whose size changed. Sessions
-TraceMetis itself started (its labelers under `<work>/agents`) are skipped.
+TraceMetis itself started (its labelers under `<work>/agents`) are skipped. A session is
+titled by the name its agent keeps (a `/rename` or generated title in Claude Code and
+WorkBuddy logs, a Codex thread name, a Cursor chat name), else by its first request. The Cursor
+app stores chat names on the computer it runs on, so the chats of a remote workspace keep their
+first request as the title.
 
 ## The viewer
 

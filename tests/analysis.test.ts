@@ -898,6 +898,19 @@ test('the service analyzes a selected session and commits its tree batch by batc
     'the second analysis to complete',
   );
   assert.deepEqual((await workbench.sessions())[0]!.analyses, [again!.id, started!.id]);
+
+  // Renaming the session in its agent renames its analyses on the next read of the log.
+  const seenEvents = events.length;
+  await appendFile(
+    f.input,
+    JSON.stringify({ type: 'custom-title', customTitle: 'Renamed work', sessionId: 's' }) + '\n',
+  );
+  await workbench.importSession(f.input);
+  assert.deepEqual(
+    (await workbench.analyses()).map((a) => a.title),
+    ['Renamed work', 'Renamed work'],
+  );
+  assert.ok(events.slice(seenEvents).some((e) => e.type === 'analysis' && e.id === started!.id));
 });
 
 test('the service writes the detail card of one block of an analysis started without them', async (t) => {

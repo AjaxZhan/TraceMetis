@@ -271,8 +271,9 @@ test('discovery lists conversations without their subagent logs; each format cla
   ))
     found.push(trace);
   assert.deepEqual(
-    found.map((f) => [f.source.uri, f.title, f.directory, f.startedAt]),
-    [[pathToFileURL(session).href, 'Fix the parser', workspace, iso(0)]],
+    found.map((f) => [f.source.uri, f.title, f.request, f.directory, f.startedAt]),
+    [[pathToFileURL(session).href, 'Parser fix', 'Fix the parser', workspace, iso(0)]],
+    'the generated title names the conversation; its first request stays beside it',
   );
   assert.deepEqual(await workbuddyHead(child, ctx.signal), {
     sessionId: CHILD,
@@ -312,7 +313,8 @@ test('the session library imports a WorkBuddy log by detection and converts its 
   t.after(() => library.close());
   const entry = await library.import(session);
   assert.equal(entry.format, 'workbuddy');
-  assert.equal(entry.title, 'Fix the parser');
+  assert.equal(entry.title, 'Parser fix');
+  assert.equal(entry.request, 'Fix the parser');
   assert.equal(entry.conversion?.sessions, 1);
   assert.equal(entry.conversion?.userMessages, 2);
   assert.equal(entry.conversion?.actions, 9);

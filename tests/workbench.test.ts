@@ -160,6 +160,74 @@ test('discovery lists each session once with its project, first request and pare
   );
 });
 
+test('discovery titles sessions by the names their agents keep and keeps the first request', async (t) => {
+  const root = await temporary(t);
+  const signal = new AbortController().signal;
+  const claude = join(root, 'claude-projects', '-work-app');
+  await mkdir(claude, { recursive: true });
+  const filler = (i: number) => ({
+    type: 'assistant',
+    sessionId: 'c2',
+    uuid: `c2-filler-${i}`,
+    message: { content: [{ type: 'text', text: 'x'.repeat(4000) }] },
+  });
+  // A generated title early on, the user's /rename at the end, a megabyte of work between.
+  await writeFile(
+    join(claude, 'c2.jsonl'),
+    jsonl([
+      ...claudeRows('c2', '/work/app', 'Please fix the  login\nbug'),
+      { type: 'ai-title', aiTitle: 'Login bug', sessionId: 'c2' },
+      ...Array.from({ length: 250 }, (_, i) => filler(i)),
+      { type: 'custom-title', customTitle: 'Login fix', sessionId: 'c2' },
+      { type: 'ai-title', aiTitle: 'Login bug', sessionId: 'c2' },
+    ]),
+  );
+  await writeFile(
+    join(claude, 'c3.jsonl'),
+    jsonl([
+      ...claudeRows('c3', '/work/app', 'Rename the cache'),
+      { type: 'ai-title', aiTitle: 'Cache renaming', sessionId: 'c3' },
+    ]),
+  );
+  const named = await list(
+    claudeCodeSource.discover!(
+      { roots: [pathToFileURL(join(root, 'claude-projects')).href] },
+      {
+        signal,
+      },
+    ),
+  );
+  assert.deepEqual(
+    named.map((trace) => [trace.title, trace.request]),
+    [
+      ['Login fix', 'Please fix the login bug'],
+      ['Cache renaming', 'Rename the cache'],
+    ],
+  );
+
+  // Codex names threads beside its sessions folder; a later line renames.
+  const home = join(root, 'codex-home');
+  const day = join(home, 'sessions', '2026', '01', '02');
+  await mkdir(day, { recursive: true });
+  await writeFile(join(day, 'rollout-n.jsonl'), jsonl(codexRows('n1', 'Add tests for the parser')));
+  await writeFile(join(day, 'rollout-m.jsonl'), jsonl(codexRows('m1', 'Unnamed work')));
+  await writeFile(
+    join(home, 'session_index.jsonl'),
+    jsonl([
+      { id: 'n1', thread_name: 'Parser tests', updated_at: '2026-01-02T09:01:00Z' },
+      { id: 'other', thread_name: 'Elsewhere', updated_at: '2026-01-02T09:02:00Z' },
+      { id: 'n1', thread_name: 'Parser test suite', updated_at: '2026-01-02T09:03:00Z' },
+    ]),
+  );
+  const threads = await list(
+    codexSource.discover!({ roots: [pathToFileURL(join(home, 'sessions')).href] }, { signal }),
+  );
+  assert.deepEqual(threads.map((trace) => [trace.title, trace.request]).sort(), [
+    ['Parser test suite', 'Add tests for the parser'],
+    ['Unnamed work', undefined],
+  ]);
+});
+
 test('the session library scans only with consent, skips its own agents and converts appends', async (t) => {
   const root = await temporary(t);
   const workDirectory = join(root, 'work');

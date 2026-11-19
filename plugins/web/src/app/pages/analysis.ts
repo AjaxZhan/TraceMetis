@@ -10,6 +10,7 @@ import { decodeFrames } from '../../shared/timeline.js';
 import { api, listen } from '../api.js';
 import type { Page } from '../app.js';
 import { h, plural, relative, stamp, toast } from '../dom.js';
+import { icon, iconic } from '../icons.js';
 import { Viewer } from '../viewer/viewer.js';
 import { agentStrip } from '../agents.js';
 import {
@@ -135,7 +136,17 @@ export const analysisPage: Page = (container, ctx, id) => {
       'div',
       { class: 'analysis-head' },
       ctx.state.mode === 'service' &&
-        h('a', { class: 'back', href: '#/analyses', title: 'All analyses' }, '←'),
+        h(
+          'a',
+          {
+            class: 'back',
+            href: '#/analyses',
+            title: 'All analyses',
+            'aria-label': 'All analyses',
+          },
+          icon('arrow-left'),
+        ),
+      icon('type-hierarchy'),
       title,
       badge,
       meta,
@@ -170,11 +181,11 @@ export const analysisPage: Page = (container, ctx, id) => {
         h(
           'button',
           {
-            class: 'button small',
+            class: 'button small iconic',
             onclick: () => startAnalyses(ctx, [s], false, options),
             title: 'Start another analysis of this session from the beginning; this one is kept',
           },
-          'Re-analyze',
+          iconic('debug-restart', 'Re-analyze'),
         ),
       startable && isActive(s) && watchButton(ctx, s, current, options),
     ];
@@ -184,14 +195,14 @@ export const analysisPage: Page = (container, ctx, id) => {
     const button = h(
       'button',
       {
-        class: 'button small',
+        class: 'button small iconic',
         title: `${plural(skipped.length, 'block')} ${skipped.length === 1 ? 'has' : 'have'} no detail card. Write the reader questions and facts of every block with the “Write details” agent; later batches of this analysis get theirs too.`,
         onclick: () => {
           button.disabled = true;
           void requestDetails('all').catch(() => (button.disabled = false));
         },
       },
-      'Write detail cards',
+      iconic('note', 'Write detail cards'),
     );
     return button;
   };
