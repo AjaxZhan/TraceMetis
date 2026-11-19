@@ -473,6 +473,57 @@ test('resuming a complete analysis after its log grew analyzes only the new acti
   const html = await readFile(join(f.out, 'session.html'), 'utf8');
   assert.equal(embedded(html).analyses[0]!.actions.length, 19);
 });
+test('an analysis without detail cards writes those asked for later and rewrites them when their block changes', async (t) => {
+  const f = await fixture(t, 'claude-code', 9);
+  f.configuration.details = 'none';
+  assert.equal(await f.run(), 0, f.errors());
+  const cardCalls = () =>
+    f.model.calls.filter((c) => ['questions', 'card', 'layout'].includes(c.phase)).length;
+  const labelCalls = () => f.model.calls.filter((c) => c.phase === 'label').length;
+  assert.equal(cardCalls(), 0, 'the saved setting starts without cards');
+  const manifestPath = join(f.out, 'analysis.manifest.json');
+  assert.deepEqual((await json(manifestPath)).details, []);
+  assert.equal((await json(join(f.out, 'analysis.report.json'))).cards, 0);
+  await readFile(join(f.out, 'session.html'));
+  const read = async () => {
+    const snapshot = parseGoalSnapshot(await json(join(f.out, 'session.goals.json')));
+    return readPresentation(f.out, snapshot, {
+      actions: parseActions(await jsonLines(join(f.out, 'session.actions.jsonl'))),
+      events: parseEvents(await jsonLines(join(f.out, 'session.events.jsonl'))),
+    });
+  };
+  const first = await read();
+  const g1 = first.presentation!.nodes[0]!.target.id;
+  assert.deepEqual([first.pending, first.skipped], [[], [g1]]);
+
+  // One block's card is written without reading what the log gained meanwhile.
+  await appendFile(f.input, jsonl([message(9)]));
+  const labels = labelCalls();
+  assert.equal(await f.run(['--details_only', '--details', 'g1']), 2, 'only with --resume');
+  assert.equal(await f.run(['--resume', '--details_only', '--details', 'g1']), 0, f.errors());
+  assert.equal(labelCalls(), labels);
+  assert.equal(cardCalls(), 3);
+  assert.deepEqual((await json(manifestPath)).details, ['g1']);
+  const asked = await read();
+  assert.deepEqual([asked.pending, asked.skipped], [[], []]);
+  assert.ok(asked.presentation!.nodes[0]!.sections.length > 0);
+  assert.equal((await json(join(f.out, 'analysis.report.json'))).actions, 9);
+  assert.equal((await json(join(f.out, 'analysis.state.json'))).status, 'complete');
+
+  // Continuing writes again the card of the block that changed, and only that.
+  assert.equal(await f.run(['--resume']), 0, f.errors());
+  assert.equal(labelCalls(), labels + 1);
+  assert.equal(cardCalls(), 6, 'the changed card is written again');
+  assert.deepEqual((await read()).skipped, []);
+  assert.equal((await json(join(f.out, 'analysis.report.json'))).actions, 10);
+  const before = cardCalls();
+  assert.equal(await f.run(['--resume', '--details_only', '--details', 'all']), 0, f.errors());
+  assert.equal(cardCalls(), before, 'a current card is reused');
+  assert.equal((await json(manifestPath)).details, 'all');
+
+  assert.equal(await f.run(['--resume', '--no_details']), 1);
+  assert.match(f.errors(), /--no_details applies when an analysis starts/);
+});
 test('analyses are written in English by default or in the chosen language, which a resume keeps', async (t) => {
   const english = await fixture(t, 'claude-code', 9);
   assert.equal(await english.run(), 0, english.errors());
@@ -847,6 +898,47 @@ test('the service analyzes a selected session and commits its tree batch by batc
     'the second analysis to complete',
   );
   assert.deepEqual((await workbench.sessions())[0]!.analyses, [again!.id, started!.id]);
+});
+
+test('the service writes the detail card of one block of an analysis started without them', async (t) => {
+  const f = await fixture(t, 'claude-code', 9);
+  const { workbench, summary } = await service(f);
+  const entry = await workbench.importSession(f.input);
+  const [started] = await workbench.startAnalyses({ sessions: [entry.id], details: false });
+  const id = started!.id;
+  const log = async () => (await workbench.log(id)).join('\n');
+  const settled = () =>
+    until(
+      async () => {
+        const s = await summary(id);
+        return ['complete', 'failed'].includes(s.state) && !s.managed && s;
+      },
+      'the analysis to settle',
+      log,
+    );
+  const done = await settled();
+  assert.equal(done.state, 'complete', await log());
+  assert.equal(done.canRequestDetails, true);
+  const cards = () => f.model.calls.filter((c) => c.phase === 'card').length;
+  assert.equal(cards(), 0);
+  const before = await workbench.analysis(id);
+  const [target] = before.skippedDetails ?? [];
+  assert.ok(target, 'the block without a card is listed');
+  assert.equal(before.pendingDetails, undefined);
+  await assert.rejects(workbench.requestDetails(id, { targets: ['g9'] }), /Unknown block/);
+
+  const asked = await workbench.requestDetails(id, { targets: [target] });
+  assert.equal(asked.canRequestDetails, undefined, 'one request at a time');
+  await assert.rejects(workbench.requestDetails(id, { targets: 'all' }), /running/);
+  const after = await settled();
+  assert.equal(after.state, 'complete', await log());
+  assert.equal(after.canRequestDetails, true);
+  assert.equal(cards(), 1);
+  const shown = await workbench.analysis(id);
+  assert.equal(shown.skippedDetails, undefined);
+  assert.equal(shown.pendingDetails, undefined);
+  assert.ok(shown.presentation!.nodes.find((n) => n.target.id === target)!.sections.length > 0);
+  assert.ok((await workbench.log(id)).some((line) => line.includes('--details_only')));
 });
 
 test('the service counts actions added to a finished log and continues the analysis with them', async (t) => {

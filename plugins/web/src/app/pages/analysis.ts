@@ -9,7 +9,7 @@ import type {
 import { decodeFrames } from '../../shared/timeline.js';
 import { api, listen } from '../api.js';
 import type { Page } from '../app.js';
-import { h, relative, stamp, toast } from '../dom.js';
+import { h, plural, relative, stamp, toast } from '../dom.js';
 import { Viewer } from '../viewer/viewer.js';
 import { agentStrip } from '../agents.js';
 import {
@@ -37,10 +37,21 @@ export const analysisPage: Page = (container, ctx, id) => {
     return;
   }
   const path = `/api/analyses/${encodeURIComponent(id)}`;
+  const requestDetails = async (targets: 'all' | readonly string[]) => {
+    try {
+      showSummary(await api.post<AnalysisSummary>(`${path}/details`, { targets }));
+    } catch (error) {
+      toast((error as Error).message, 'error');
+      throw error;
+    }
+  };
   const viewer = new Viewer({
     live: true,
     loadAction: (index) => api.get<ActionDetail>(`${path}/actions/${index}`),
+    requestDetail: (target) => requestDetails([target]),
   });
+  /** Blocks of the latest tree without a detail card that the analysis has not asked for. */
+  let skipped: readonly string[] = [];
   const title = h('h1', null, 'Loading…');
   const meta = h('span', { class: 'muted' });
   const badge = h('span');
@@ -156,19 +167,38 @@ export const analysisPage: Page = (container, ctx, id) => {
       startable && isActive(s) && watchButton(ctx, s, current, options),
     ];
   };
+  const detailsButton = (s: AnalysisSummary) => {
+    if (!s.canRequestDetails || !skipped.length) return undefined;
+    const button = h(
+      'button',
+      {
+        class: 'button small',
+        title: `${plural(skipped.length, 'block')} ${skipped.length === 1 ? 'has' : 'have'} no detail card. Write the reader questions and facts of every block with the “Write details” agent; later batches of this analysis get theirs too.`,
+        onclick: () => {
+          button.disabled = true;
+          void requestDetails('all').catch(() => (button.disabled = false));
+        },
+      },
+      'Write detail cards',
+    );
+    return button;
+  };
   const showButtons = () => {
     if (!current) return;
     const summary = current;
+    const details = detailsButton(summary);
     buttons.replaceChildren(
       ...analysisButtons(summary, {
         control,
         log: () => showLog(path, summary.title ?? summary.id),
         exportHref: `${path}/export`,
         open: false,
-        extra:
-          session && session.id === summary.session
+        extra: [
+          ...(details ? [details] : []),
+          ...(session && session.id === summary.session
             ? sessionButtons(session).filter((b) => b instanceof HTMLElement)
-            : [],
+            : []),
+        ],
       }),
     );
   };
@@ -193,6 +223,7 @@ export const analysisPage: Page = (container, ctx, id) => {
     switch (event.type) {
       case 'init':
         frames = decodeFrames(event.data.frames);
+        skipped = event.data.skippedDetails ?? [];
         viewer.load({
           summary: event.data.summary,
           actions: event.data.actions,
@@ -215,7 +246,9 @@ export const analysisPage: Page = (container, ctx, id) => {
         showSummary(event.summary);
         return;
       case 'presentation':
+        skipped = event.skippedDetails ?? [];
         viewer.setPresentation(event.presentation, event.pendingDetails);
+        showButtons();
         return;
     }
   });

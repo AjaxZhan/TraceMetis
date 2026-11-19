@@ -14,6 +14,7 @@ import {
   type AnalysisState,
   type AnalysisSummary,
   type ConfigInput,
+  type DetailRequest,
   type DiscoverModelsRequest,
   type DiscoverModelsResult,
   type ConfigView,
@@ -45,6 +46,7 @@ import {
   readConfig,
   readLegacyModels,
   type AgentSetting as SavedAgent,
+  type DetailsSetting,
   type Language,
   type UserConfig,
 } from './config.js';
@@ -113,6 +115,8 @@ interface AnalysisRecord {
   readonly agentArgs?: readonly string[];
   /** Chosen when it was started; a resume reads it from its manifest. */
   readonly language?: Language;
+  /** Whether it writes every detail card, chosen when it was started; then in its manifest. */
+  readonly details?: DetailsSetting;
 }
 
 /** Flags of `tracemetis analyze` for choices made in the start dialog. */
@@ -186,6 +190,10 @@ interface Tracked {
 }
 
 const LOG_LINES = 2000;
+
+/** The goal phase finished the latest tree, so its detail cards can be written. */
+const treeFinished = (files: AnalysisFiles | undefined) =>
+  !!files?.manifest && (files.state?.phase === 'presentation' || files.state?.phase === 'complete');
 
 export const analysisId = (directory: string) =>
   createHash('sha256').update(resolve(directory)).digest('hex').slice(0, 12);
@@ -650,6 +658,9 @@ export class Workbench implements WebHost {
           ? { language: record.language }
           : {}),
       managed: !!job,
+      ...(this.library && !job && !files?.active && treeFinished(files)
+        ? { canRequestDetails: true }
+        : {}),
       ...(error ? { error } : {}),
       ...(state === 'complete' && files?.page
         ? { page: analysisPaths(record.directory).page }
@@ -800,9 +811,12 @@ export class Workbench implements WebHost {
     const live = request.live === true;
     if (request.language !== undefined && !LANGUAGES.includes(request.language))
       throw new HostError('language must be ' + LANGUAGES.join(' or '));
+    if (request.details !== undefined && typeof request.details !== 'boolean')
+      throw new HostError('details must be a boolean');
     const config = await readConfig(this.options.configPath);
     const chosen = agentArgs(config, request.agents);
     const language = request.language ?? config.language ?? 'en';
+    const details: DetailsSetting = (request.details ?? config.details !== 'none') ? 'all' : 'none';
     const started: AnalysisSummary[] = [];
     for (const entry of entries) {
       const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
@@ -820,6 +834,7 @@ export class Workbench implements WebHost {
         origin: 'service',
         ...(chosen.length ? { agentArgs: chosen } : {}),
         language,
+        details,
       };
       await this.saveRecord(record);
       await library.linkAnalysis(entry.id, record.id);
@@ -868,10 +883,14 @@ export class Workbench implements WebHost {
   }
 
   /**
-   * Arguments of `tracemetis analyze` for a new run, a resume, or finishing a live one.
-   * Watching a started analysis resumes it live, also when it was a complete one.
+   * Arguments of `tracemetis analyze` for a new run, a resume, finishing a live one, or
+   * writing detail cards of a finished tree. Watching a started analysis resumes it live,
+   * also when it was a complete one.
    */
-  private arguments(t: Tracked, step: 'start' | 'watch' | 'resume' | 'finish'): string[] {
+  private arguments(
+    t: Tracked,
+    step: 'start' | 'watch' | 'resume' | 'finish' | 'details',
+  ): string[] {
     const { record, files } = t;
     const format = files?.manifest?.format ?? record.format;
     const source = files?.manifest?.sourcePath ?? record.source;
@@ -881,6 +900,11 @@ export class Workbench implements WebHost {
       ...args,
       ...(record.agentArgs ?? []),
       ...(record.language ? ['--language', record.language] : []),
+      ...(record.details === 'none'
+        ? ['--no_details']
+        : record.details === 'all'
+          ? ['--details', 'all']
+          : []),
     ];
     if (step === 'start') return first;
     if (step === 'watch' && !files?.manifest) return [...first, '--watch'];
@@ -904,6 +928,7 @@ export class Workbench implements WebHost {
         extra.push('--material', join(record.directory, name));
     const resume = files?.manifest ? ['--resume'] : [];
     if (step === 'finish') return [...args, ...resume, ...extra, '--finish'];
+    if (step === 'details') return [...args, ...resume, ...extra, '--details_only'];
     const live = step === 'watch' || t.summary?.mode === 'live';
     return [...args, ...resume, ...extra, ...(live ? ['--watch'] : [])];
   }
@@ -1065,6 +1090,42 @@ export class Workbench implements WebHost {
     return t.summary!;
   }
 
+  async requestDetails(id: string, request: DetailRequest): Promise<AnalysisSummary> {
+    const t = this.get(id);
+    if (this.options.mode === 'viewer')
+      throw new HostError(
+        'Ask for detail cards in the TraceMetis service, or run tracemetis analyze --resume --details_only.',
+        501,
+      );
+    if (this.jobs.has(id) || t.files?.active)
+      throw new HostError('The analysis is running; ask for detail cards once it has stopped', 409);
+    if (!treeFinished(t.files))
+      throw new HostError(
+        'Detail cards need a finished tree; continue or finish the analysis first',
+        409,
+      );
+    const targets = request?.targets;
+    let ids: string[];
+    if (targets === 'all') ids = ['all'];
+    else if (Array.isArray(targets) && targets.length) {
+      const last = (await t.reader.read(false)).frames.at(-1)?.snapshot;
+      const known = new Set([
+        ...(last?.goals ?? []).map((g) => g.id),
+        ...(last?.constraints ?? []).map((c) => c.id),
+      ]);
+      const unknown = targets.find((target) => typeof target !== 'string' || !known.has(target));
+      if (unknown !== undefined)
+        throw new HostError('Unknown block ' + String(unknown) + ' in the latest tree', 404);
+      ids = [...new Set(targets)];
+    } else throw new HostError('Expected "all" or a list of goal and constraint IDs');
+    this.enqueue(t, [
+      ...this.arguments(t, 'details'),
+      ...ids.flatMap((target) => ['--details', target]),
+    ]);
+    await this.changed(t);
+    return t.summary!;
+  }
+
   private async presentation(t: Tracked, snapshot: GoalSnapshot): Promise<PresentationState> {
     const { directory } = t.record;
     const paths = analysisPaths(directory);
@@ -1075,6 +1136,8 @@ export class Workbench implements WebHost {
       );
     const key = [
       snapshot.revision,
+      // The manifest lists the detail cards asked for.
+      await version(paths.manifest),
       await version(paths.presentation),
       await version(join(paths.presentationRun, 'display.presentation.json')),
       await acceptedCards(directory),
@@ -1092,13 +1155,16 @@ export class Workbench implements WebHost {
     void this.checkSource(t, true);
     const progress = await t.reader.read(false);
     const last = progress.frames.at(-1);
-    const shown = last ? await this.presentation(t, last.snapshot) : { pending: [] };
+    const shown: PresentationState = last
+      ? await this.presentation(t, last.snapshot)
+      : { pending: [], skipped: [] };
     return {
       summary: t.summary!,
       actions: progress.actions,
       frames: progress.frames,
       ...(shown.presentation ? { presentation: shown.presentation } : {}),
       ...(shown.presentation && shown.pending.length ? { pendingDetails: shown.pending } : {}),
+      ...(shown.presentation && shown.skipped.length ? { skippedDetails: shown.skipped } : {}),
     };
   }
 

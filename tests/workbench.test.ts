@@ -346,7 +346,7 @@ test('the configuration editor never returns stored keys and keeps them across e
   assert.equal(await readFile(path, 'utf8'), before, 'a rejected edit leaves the file unchanged');
 });
 
-test('the configuration editor shows, replaces and clears budgets', async (t) => {
+test('the configuration editor shows, replaces and clears budgets and the detail-card default', async (t) => {
   const path = join(await temporary(t), 'config.json');
   await writeFile(path, '{"budgets":{"presentation":{"maxInputTokens":9000000}}}');
   const form = { agent: {}, stages: {}, providers: [] };
@@ -357,13 +357,19 @@ test('the configuration editor shows, replaces and clears budgets', async (t) =>
 
   view = await saveConfigView(path, {
     ...form,
+    details: 'none',
     budgets: { goals: { maxOutputTokens: 800_000 }, presentation: { maxRepairRounds: 0 } },
   });
   assert.deepEqual(view.budgets, {
     goals: { maxOutputTokens: 800_000 },
     presentation: { maxRepairRounds: 0 },
   });
+  assert.equal(view.details, 'none');
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')).budgets, view.budgets);
+  await assert.rejects(
+    saveConfigView(path, { ...form, details: 'some' as 'none' }),
+    /details must be all or none/,
+  );
 
   const before = await readFile(path, 'utf8');
   for (const budgets of [
@@ -376,6 +382,7 @@ test('the configuration editor shows, replaces and clears budgets', async (t) =>
 
   view = await saveConfigView(path, { ...form, budgets: {} });
   assert.deepEqual(view.budgets, {});
+  assert.equal(view.details, undefined, 'the form replaces every setting it shows');
   assert.equal(JSON.parse(await readFile(path, 'utf8')).budgets, undefined);
 });
 
@@ -583,6 +590,7 @@ test('start dialog choices become analysis flags, are validated and are remember
   assert.equal(flag('--present_agent'), 'claude');
   assert.ok(!args.includes('--label_agent'), 'stages without a choice follow the default');
   assert.equal(flag('--language'), 'zh');
+  assert.equal(flag('--details'), 'all', 'cards are written unless Settings say otherwise');
   assert.deepEqual((await workbench.config()).lastUsed, agents);
 
   // A run that failed before writing anything starts again with the same choices.
@@ -620,6 +628,30 @@ test('start dialog choices become analysis flags, are validated and are remember
   await writeFile(configPath, JSON.stringify({ ...config, language: 'zh' }));
   assert.equal((await workbench.config()).language, 'zh');
   assert.deepEqual(await languageOf(), ['zh', 'zh']);
+
+  // The dialog's detail-card choice, else the saved default, is passed on.
+  const detailsOf = async (details?: boolean) => {
+    while ((await workbench.analyses()).some((a) => a.managed) && Date.now() < deadline)
+      await new Promise((r) => setTimeout(r, 20));
+    const count = calls.length;
+    await workbench.startAnalyses({
+      sessions: [entry.id],
+      ...(details === undefined ? {} : { details }),
+    });
+    while (calls.length === count && Date.now() < deadline)
+      await new Promise((r) => setTimeout(r, 20));
+    const last = calls.at(-1)!;
+    return last.includes('--no_details') ? 'none' : last[last.indexOf('--details') + 1];
+  };
+  assert.equal(await detailsOf(false), 'none');
+  await writeFile(configPath, JSON.stringify({ ...config, details: 'none' }));
+  assert.equal((await workbench.config()).details, 'none');
+  assert.equal(await detailsOf(), 'none');
+  assert.equal(await detailsOf(true), 'all');
+  await assert.rejects(
+    workbench.startAnalyses({ sessions: [entry.id], details: 'yes' as unknown as boolean }),
+    /details must be a boolean/,
+  );
 });
 
 test('logins and providers are checked once at start, then follow model calls until rechecked', async (t) => {

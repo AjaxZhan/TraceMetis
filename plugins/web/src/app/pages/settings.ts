@@ -49,6 +49,8 @@ interface Draft extends AgentRows {
   prefill: string;
   /** Empty means English, the default. */
   language: string;
+  /** Empty means `all`, the default. */
+  details: string;
   providers: DraftProvider[];
   /** The fields each budget has, as typed; empty means the default. */
   budgets: Record<BudgetName, Partial<Record<BudgetField, string>>>;
@@ -76,6 +78,19 @@ const PREFILL_OPTIONS: readonly ConfigOption[] = [
     id: 'settings',
     label: 'The settings below',
     description: 'The default and stage choices below, every time.',
+  },
+];
+const DETAIL_OPTIONS: readonly ConfigOption[] = [
+  {
+    id: 'all',
+    label: 'Write every card',
+    description: 'Each block gets its reader questions and facts once the tree is finished.',
+  },
+  {
+    id: 'none',
+    label: 'Only when asked',
+    description:
+      'Names and conclusions only; the analysis page writes the cards of every block or of one.',
   },
 ];
 const BUDGET_NAMES: readonly BudgetName[] = ['goals', 'presentation'];
@@ -140,6 +155,7 @@ function draftOf(view: ConfigView): Draft {
     engine: view.engine ?? '',
     prefill: view.prefill ?? '',
     language: view.language ?? '',
+    details: view.details ?? '',
     ...rowsOf(view.agent, view.stages),
     providers: view.providers.map((p) => ({
       name: p.name,
@@ -184,10 +200,12 @@ function inputOf(draft: Draft): ConfigInput {
   const engine = opt(draft.engine);
   const prefill = draft.prefill === 'last' || draft.prefill === 'settings' ? draft.prefill : '';
   const language = draft.language === 'en' || draft.language === 'zh' ? draft.language : '';
+  const details = draft.details === 'all' || draft.details === 'none' ? draft.details : '';
   return {
     ...(engine ? { engine } : {}),
     ...(prefill ? { prefill } : {}),
     ...(language ? { language } : {}),
+    ...(details ? { details } : {}),
     agent: settingOf(draft.agent),
     stages: Object.fromEntries(
       STAGES.flatMap((s) => (isEmpty(draft.stages[s]) ? [] : [[s, settingOf(draft.stages[s])]])),
@@ -247,6 +265,7 @@ function preview(draft: Draft): string {
   if (input.engine) out.engine = input.engine;
   if (input.prefill) out.prefill = input.prefill;
   if (input.language) out.language = input.language;
+  if (input.details) out.details = input.details;
   if (Object.keys(input.agent).length) out.agent = input.agent;
   if (Object.keys(input.stages).length) out.stages = input.stages;
   if (input.providers.length)
@@ -299,6 +318,7 @@ const isDefault = (d: Draft) =>
   !d.engine &&
   !d.prefill &&
   !d.language &&
+  !d.details &&
   rowsIn(d).every(isEmpty) &&
   BUDGET_NAMES.every((b) => Object.values(d.budgets[b]).every((v) => !v.trim()));
 
@@ -345,12 +365,13 @@ export const settingsPage: Page = (container, ctx) => {
     {
       class: 'button quiet',
       title:
-        'Clear what new analyses propose, their language, the default and each stage’s agent, provider, model and effort, the budgets and the engine. Providers stay. Save to apply.',
+        'Clear what new analyses propose, their language and detail cards, the default and each stage’s agent, provider, model and effort, the budgets and the engine. Providers stay. Save to apply.',
       onclick: () => {
         if (!draft) return;
         draft.engine = '';
         draft.prefill = '';
         draft.language = '';
+        draft.details = '';
         draft.agent = rowOf(undefined);
         for (const s of STAGES) draft.stages[s] = rowOf(undefined);
         for (const b of BUDGET_NAMES)
@@ -1059,6 +1080,11 @@ export const settingsPage: Page = (container, ctx) => {
           'Language of analyses',
           'The language of box names, conclusions and detail cards. The start dialog proposes the language of the session’s last analysis, else this one.',
           choices(LANGUAGE_OPTIONS, d.language, 'en', (x) => (d.language = x)),
+        ),
+        field(
+          'Detail cards',
+          'Whether new analyses write every block’s detail card with the “Write details” stage below. The start dialog proposes this choice; continuing an analysis writes again the cards it has whose block changed.',
+          choices(DETAIL_OPTIONS, d.details, 'all', (x) => (d.details = x)),
         ),
         agentsHolder,
         h(

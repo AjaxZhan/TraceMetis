@@ -7,6 +7,7 @@ import type {
   ConfigInput,
   ConfigView,
   ConsentState,
+  DetailRequest,
   DiscoverModelsRequest,
   DiscoverModelsResult,
   HealthEntry,
@@ -49,6 +50,8 @@ export interface WebHost {
   /** Shows an analysis that another process runs in `directory`. */
   attach(directory: string): Promise<AnalysisSummary>;
   control(id: string, action: AnalysisControl): Promise<AnalysisSummary>;
+  /** Writes detail cards for the finished tree of an analysis that is not running. */
+  requestDetails(id: string, request: DetailRequest): Promise<AnalysisSummary>;
   /** Committed state; never triggers analysis. */
   analysis(id: string): Promise<AnalysisSnapshot>;
   /** `index` is 1-based. */

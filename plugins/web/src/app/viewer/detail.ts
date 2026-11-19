@@ -23,6 +23,8 @@ export interface DetailContext {
   /** Targets of the presentation whose detail card is not written yet. */
   readonly pending?: ReadonlySet<string>;
   readonly pendingLabel?: string;
+  /** Asks for the card of a block without one; absent while nothing can write it. */
+  readonly requestDetail?: ((target: string) => Promise<void>) | undefined;
   readonly select: (key: string) => void;
   readonly seek: (index: number) => void;
   readonly openAction: (index: number) => void;
@@ -138,6 +140,31 @@ function block(b: DetailBlock, ctx: DetailContext): Child {
 
 function section(title: string, ...children: Child[]): HTMLElement {
   return h('section', { class: 'd-sec' }, h('h3', null, title), ...children);
+}
+
+/** Writes the detail card of a block shown without one, when the analysis can. */
+function writeButton(card: NodePresentation | undefined, ctx: DetailContext): HTMLElement | null {
+  const request = ctx.requestDetail;
+  if (!card || card.sections.length || !request) return null;
+  const label = 'Write detail card';
+  const button = h(
+    'button',
+    {
+      class: 'button small primary',
+      title:
+        'Write the reader questions and facts of this block with the “Write details” agent; the other blocks keep what they have',
+      onclick: () => {
+        button.disabled = true;
+        button.textContent = 'Asking…';
+        request(card.target.id).catch(() => {
+          button.disabled = false;
+          button.textContent = label;
+        });
+      },
+    },
+    label,
+  );
+  return button;
 }
 
 interface HistoryEntry {
@@ -333,6 +360,9 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
     card &&
     ctx.pending?.has(card.target.id) &&
     h('span', { class: 'chip pending' }, ctx.pendingLabel ?? '详情生成中');
+  /** Until its card is written, a block shows the facts the tree records for it. */
+  const written = !!card?.sections.length;
+  const write = writeButton(card, ctx);
 
   if (constraint) {
     const c = constraint.constraint;
@@ -353,6 +383,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
         h('p', null, c.description),
         constraint.result && h('p', { class: 'result-line' }, constraint.result),
         claim(c.outcome, ctx),
+        write && h('div', { class: 'd-actions' }, write),
         section(
           'Scope',
           scope
@@ -413,19 +444,21 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
       ),
       node.result && h('p', { class: 'result-line' }, node.result),
       card?.summary ? claim(card.summary, ctx) : claim(g.outcome, ctx),
-      node.children.length > 0 &&
+      (node.children.length > 0 || write) &&
         h(
           'div',
           { class: 'd-actions' },
-          h(
-            'button',
-            {
-              class: 'button small',
-              title: 'Show only this block and what is inside it in the tree',
-              onclick: () => ctx.focus(key),
-            },
-            'Focus on this block',
-          ),
+          node.children.length > 0 &&
+            h(
+              'button',
+              {
+                class: 'button small',
+                title: 'Show only this block and what is inside it in the tree',
+                onclick: () => ctx.focus(key),
+              },
+              'Focus on this block',
+            ),
+          write,
         ),
       card?.sections.map((s) =>
         section(
@@ -434,7 +467,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
           s.blocks.map((b) => block(b, ctx)),
         ),
       ),
-      !card &&
+      !written &&
         g.versions.length > 0 &&
         section(
           'Versions',
@@ -468,7 +501,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
             ),
           ),
         ),
-      !card &&
+      !written &&
         g.requirements.length > 0 &&
         section(
           'Requirements',
@@ -478,7 +511,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
             g.requirements.map((r) => h('li', null, claim(r, ctx))),
           ),
         ),
-      !card &&
+      !written &&
         (g.parameters?.length ?? 0) > 0 &&
         section(
           'Limits',
@@ -514,7 +547,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
             }),
           ),
         ),
-      !card &&
+      !written &&
         g.skippedSteps.length > 0 &&
         section(
           'Skipped steps',

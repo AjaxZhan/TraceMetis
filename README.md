@@ -104,7 +104,9 @@ Select one, several or all sessions, then choose **Analyze** for completed logs 
 **Watch live** for an agent that is still running; a session that already has a tree goes on
 from it instead of starting over. Each block appears when its batch
 is committed; changed, moved and removed blocks are marked briefly, and large trees
-fold to fit the canvas. A finished analysis replays batch by batch and exports as
+fold to fit the canvas. The start dialog asks whether to write every block's detail card;
+without them, the analysis page writes the cards of the whole tree, or of one selected block,
+when you ask. A finished analysis replays batch by batch and exports as
 one HTML file. **Settings** edits `~/.tracemetis/config.json` without showing stored
 API keys. The [web plugin guide](plugins/web/README.md) describes the viewer,
 folding, effects and the service's security rules.
@@ -153,6 +155,18 @@ Goal names, conclusions and detail cards are written in English by default. `--l
 writes them in Chinese, and `tracemetis config language zh` makes Chinese the default. A
 resumed analysis keeps the language it started with; analyses made before this option
 existed are Chinese.
+
+Every block gets a detail card once the tree is finished, three model calls each. `--no_details`
+starts an analysis without them, and `tracemetis config details none` makes that the default;
+the page then shows names and conclusions only. `--details <id>` asks for the card of one goal
+or constraint (`g3`, `c1`, repeatable) and `--details all` for every block, also in later
+batches. A resumed analysis keeps the cards it asked for, records new ones in
+`analysis.manifest.json`, and writes again those whose block changed. `--resume --details_only`
+writes the cards asked for without reading the log or analyzing new actions:
+
+```sh
+tracemetis analyze codex <rollout.jsonl> --out <directory> --resume --details_only --details g3
+```
 
 The output directory must be new. To continue an interrupted run, repeat the
 same command with `--resume`. Accepted goal batches and completed cards are
@@ -320,6 +334,7 @@ tracemetis config agent.model opus
 tracemetis config stage.name.model quick
 tracemetis config stage.present.client codex
 tracemetis config language zh                         # en (default) or zh
+tracemetis config details none                        # all (default) or none: cards on request
 tracemetis config --list
 ```
 
@@ -386,7 +401,7 @@ The published `.state.json` carries the same position as `current`
 (`{stage, from, to}`) and the agents of each stage, so the web app shows the step,
 the action count and the agents and models in use. While the detail cards are written,
 `analysis.state.json` carries `details` (`{done, total, failed}`) and the page shows
-"Writing node details 12 of 110…". Each card appears as soon as it is accepted; nodes without one keep their tree title and conclusion and are marked 详情生成中 (详情未生成 once the run has stopped).
+"Writing node details 12 of 110…". Each card appears as soon as it is accepted; nodes without one keep their tree title and conclusion and are marked 详情生成中 (详情未生成 once the run has stopped). Nodes whose card was not asked for are not marked; the analysis page offers to write it.
 
 ## Goal generation and checks
 
@@ -553,7 +568,9 @@ npm start -- generate-presentation examples/g5c/anyagent/session.goals.json \
 Use `--events <normalized-events.jsonl>` to supply raw evidence excerpts and
 enable raw-log navigation in the page. `--agent` and `--model` override the saved
 `present` stage, which falls back to the saved default agent. This command always uses AnyAgent. Native SDK login/environment
-credentials work as described above. `--concurrency` defaults to 3.
+credentials work as described above. `--concurrency` defaults to 3. `--details <id>`
+(repeatable) writes the cards of these goals and constraints only, and `--no_details` writes
+none; the other nodes keep their display text.
 
 Without `--display`, the display stage writes short titles, conclusions and
 version labels. `--display <display.json>` (passed by `analyze`) takes box names

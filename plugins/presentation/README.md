@@ -12,7 +12,10 @@ Both read `analysis.snapshot`, `trace.actions`, `trace.events` and
 `presentation.materials`. Details additionally reads `presentation.display`.
 Outputs retain the snapshot's IDs, revision and action attribution.
 
-Configure `{ model, directory, concurrency?, maxOutputTokens?, retryOutputTokens? }`. `directory` is
+Configure `{ model, directory, concurrency?, maxOutputTokens?, retryOutputTokens?, targets? }`.
+`targets` limits the details stage to these goal and constraint IDs (with or without the
+`<sessionId>/` prefix, matched by `wantsDetail`); the other nodes keep their display text
+and no model call is made for them. Without it every node gets a card. `directory` is
 the audit directory; the host must serialize writers to it. Concurrency defaults
 to 3 (maximum 8); output limits default to 8,000 tokens per call. An explicitly
 larger `retryOutputTokens` cap (at most 32,000) applies only to new attempts of
@@ -76,7 +79,7 @@ from shareable run artifacts. Credentials are not written into the audit manifes
 When using native authentication instead of a named service, the manifest records
 native mode; changes to external native configuration cannot be detected.
 
-Final `Presentation` and HTML are emitted only after every node passes. Individual
+Final `Presentation` and HTML are emitted only after every target node passes. Individual
 files are atomically replaced, but the two-file publication is not a transaction.
 The final report counts saved responses and failed requests, including repairs
 and older attempts. Token figures cover returned responses; usage missing from
