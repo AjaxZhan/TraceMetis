@@ -15,6 +15,7 @@ import { agentStrip } from '../agents.js';
 import {
   STATE_LABEL,
   analysisButtons,
+  confirmDeleteAnalysis,
   describe,
   runsBySession,
   sessionRunsHref,
@@ -107,9 +108,20 @@ export const analysisPage: Page = (container, ctx, id) => {
       () => {},
     );
   }
+  /** Leaves for the list once the analysis is deleted, here or in another window. */
+  let gone = false;
+  const leave = (message?: string) => {
+    if (gone) return;
+    gone = true;
+    if (message) toast(message);
+    const others = current?.session ? (runsBySession(all).get(current.session)?.length ?? 0) : 0;
+    ctx.navigate(others > 1 ? sessionRunsHref(current!.session!) : '#/analyses');
+  };
   let reload: ReturnType<typeof setTimeout> | undefined;
   const offEvents = ctx.on((event) => {
     if (event.type === 'analyses') {
+      if (current && !event.analyses.some((a) => a.id === id))
+        return leave('This analysis was deleted');
       all = event.analyses;
       showRuns();
       showButtons();
@@ -193,6 +205,9 @@ export const analysisPage: Page = (container, ctx, id) => {
         log: () => showLog(path, summary.title ?? summary.id),
         exportHref: `${path}/export`,
         open: false,
+        ...(ctx.state.mode === 'service'
+          ? { remove: () => confirmDeleteAnalysis(summary, () => leave()) }
+          : {}),
         extra: [
           ...(details ? [details] : []),
           ...(session && session.id === summary.session

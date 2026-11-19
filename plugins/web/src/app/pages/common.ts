@@ -1,7 +1,7 @@
 import type { AnalysisControl, AnalysisState, AnalysisSummary } from '../../shared/protocol.js';
 import { api } from '../api.js';
 import { analyzingText, detailsText, newActions, pendingActions, totalActions } from '../agents.js';
-import { h, modal, plural } from '../dom.js';
+import { h, modal, plural, toast } from '../dom.js';
 
 export const STATE_LABEL: Readonly<Record<AnalysisState, string>> = {
   queued: 'Queued',
@@ -103,6 +103,8 @@ export interface ButtonOptions {
   readonly open: boolean;
   /** More buttons, placed before Log so that Log stays last. */
   readonly extra?: readonly HTMLElement[];
+  /** Offers Delete while nothing runs the analysis. */
+  readonly remove?: () => void;
 }
 
 /**
@@ -186,8 +188,60 @@ export function analysisButtons(s: AnalysisSummary, options: ButtonOptions): HTM
       ),
     );
   result.push(...(options.extra ?? []));
+  if (options.remove && !active(s))
+    result.push(
+      button('Delete', 'Delete this analysis after a confirmation', options.remove, 'quiet danger'),
+    );
   result.push(button('Log', 'Show the analysis log', options.log, 'quiet'));
   return result;
+}
+
+/** Asks before deleting an analysis; `deleted` runs once it is gone. */
+export function confirmDeleteAnalysis(s: AnalysisSummary, deleted: () => void) {
+  const remove = h(
+    'button',
+    { class: 'button danger', title: 'Delete the analysis now' },
+    'Delete',
+  );
+  const dialog = modal(
+    h(
+      'div',
+      { class: 'confirm' },
+      h(
+        'p',
+        null,
+        s.stored
+          ? 'This removes the goal tree, the detail cards, the exported page and the log of this analysis. The session log it read is not touched.'
+          : 'This takes the analysis off the list. Its files were written outside the work directory and stay where they are:',
+      ),
+      !s.stored && h('p', { class: 'path' }, s.directory),
+      h(
+        'div',
+        { class: 'modal-actions' },
+        h(
+          'button',
+          { class: 'button quiet', title: 'Keep it', onclick: () => dialog.close() },
+          'Cancel',
+        ),
+        remove,
+      ),
+    ),
+    { title: `Delete “${s.title ?? s.id}”?` },
+  );
+  remove.addEventListener('click', () => {
+    remove.disabled = true;
+    void api.delete(`/api/analyses/${encodeURIComponent(s.id)}`).then(
+      () => {
+        dialog.close();
+        toast(s.stored ? 'Analysis deleted' : 'Analysis removed from the list');
+        deleted();
+      },
+      (error: unknown) => {
+        remove.disabled = false;
+        toast((error as Error).message, 'error');
+      },
+    );
+  });
 }
 
 export function showLog(path: string, title: string) {

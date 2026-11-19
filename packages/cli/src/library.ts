@@ -453,4 +453,12 @@ export class SessionLibrary {
     await this.save();
     this.options.onChange('sessions');
   }
+
+  async unlinkAnalysis(id: string, analysis: string): Promise<void> {
+    const entry = this.entries.get(id);
+    if (!entry?.analyses.includes(analysis)) return;
+    this.entries.set(id, { ...entry, analyses: entry.analyses.filter((a) => a !== analysis) });
+    await this.save();
+    this.options.onChange('sessions');
+  }
 }

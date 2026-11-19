@@ -7,6 +7,7 @@ import type {
   ConfigInput,
   ConfigView,
   ConsentState,
+  DeletedAnalysis,
   DetailRequest,
   DiscoverModelsRequest,
   DiscoverModelsResult,
@@ -52,6 +53,11 @@ export interface WebHost {
   control(id: string, action: AnalysisControl): Promise<AnalysisSummary>;
   /** Writes detail cards for the finished tree of an analysis that is not running. */
   requestDetails(id: string, request: DetailRequest): Promise<AnalysisSummary>;
+  /**
+   * Takes an analysis that nothing runs off the list. Its files go too when they are in the
+   * work directory; an analysis written elsewhere keeps them.
+   */
+  deleteAnalysis(id: string): Promise<DeletedAnalysis>;
   /** Committed state; never triggers analysis. */
   analysis(id: string): Promise<AnalysisSnapshot>;
   /** `index` is 1-based. */

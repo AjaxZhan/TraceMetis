@@ -941,6 +941,52 @@ test('the service writes the detail card of one block of an analysis started wit
   assert.ok((await workbench.log(id)).some((line) => line.includes('--details_only')));
 });
 
+test('deleting an analysis removes the files the service wrote and keeps those written elsewhere', async (t) => {
+  const f = await fixture(t, 'claude-code', 9);
+  const { workbench, summary } = await service(f);
+  const entry = await workbench.importSession(f.input);
+  const [started] = await workbench.startAnalyses({ sessions: [entry.id] });
+  const id = started!.id;
+  assert.equal(started!.stored, true);
+  await assert.rejects(workbench.deleteAnalysis(id), /running/);
+  const done = await until(async () => {
+    const s = await summary(id);
+    return ['complete', 'failed'].includes(s.state) && !s.managed && s;
+  }, 'the analysis to settle');
+  assert.equal(done.state, 'complete');
+  const registry = join(f.root, 'work', 'analyses', 'registry');
+  assert.ok((await readdir(registry)).includes(id + '.json'));
+
+  assert.deepEqual(await workbench.deleteAnalysis(id), { id, removedFiles: true });
+  await assert.rejects(stat(done.directory), /ENOENT/);
+  assert.deepEqual(
+    (await readdir(registry)).filter((name) => name.startsWith(id)),
+    [],
+    'the record and its log are gone',
+  );
+  assert.equal((await workbench.analyses()).length, 0);
+  assert.deepEqual((await workbench.sessions())[0]!.analyses, []);
+  await assert.rejects(workbench.analysis(id), /Unknown analysis/);
+  await assert.rejects(workbench.deleteAnalysis(id), /Unknown analysis/);
+  await workbench.flush();
+  assert.equal(
+    (await workbench.analyses()).length,
+    0,
+    'a later registry read does not bring it back',
+  );
+
+  // A command-line analysis written outside the work directory only leaves the list.
+  assert.equal(await f.run(), 0, f.errors());
+  const attached = await workbench.attach(f.out);
+  assert.equal(attached.stored, undefined);
+  assert.deepEqual(await workbench.deleteAnalysis(attached.id), {
+    id: attached.id,
+    removedFiles: false,
+  });
+  assert.ok((await stat(join(f.out, 'analysis.manifest.json'))).isFile());
+  assert.equal((await workbench.analyses()).length, 0);
+});
+
 test('the service counts actions added to a finished log and continues the analysis with them', async (t) => {
   const f = await fixture(t, 'claude-code', 9);
   const { workbench, summary } = await service(f);
