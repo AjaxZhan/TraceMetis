@@ -379,6 +379,8 @@ export async function startWebServer(
       }
       case 'GET analyses/:id':
         return json(res, 200, analysisData(await host.analysis(id!)));
+      case 'DELETE analyses/:id':
+        return json(res, 200, await host.deleteAnalysis(id!));
       case 'GET analyses/:id/stream':
         return stream(req, res, id!);
       case 'GET analyses/:id/actions/:n': {

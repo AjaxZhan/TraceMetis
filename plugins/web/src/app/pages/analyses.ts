@@ -3,7 +3,14 @@ import { api } from '../api.js';
 import type { Page } from '../app.js';
 import { h, relative, stamp, toast } from '../dom.js';
 import { agentStrip, totalActions } from '../agents.js';
-import { analysisButtons, describe, runsBySession, showLog, stateBadge } from './common.js';
+import {
+  analysisButtons,
+  confirmDeleteAnalysis,
+  describe,
+  runsBySession,
+  showLog,
+  stateBadge,
+} from './common.js';
 
 /** `session` limits the list to the analyses of one library session. */
 export const analysesPage: Page = (container, ctx, session) => {
@@ -157,6 +164,12 @@ export const analysesPage: Page = (container, ctx, session) => {
           log: () => showLog(path, s.title ?? s.id),
           exportHref: `${path}/export`,
           open: true,
+          ...(ctx.state.mode === 'service'
+            ? {
+                remove: () =>
+                  confirmDeleteAnalysis(s, () => update(all.filter((a) => a.id !== s.id))),
+              }
+            : {}),
         }),
       ),
     );

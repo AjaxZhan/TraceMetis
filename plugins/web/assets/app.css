@@ -1067,6 +1067,13 @@ table.sessions {
   font-weight: 550;
 }
 
+.confirm .path {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 /* Analyses */
 
 /* One column grid for the whole list; blocks and rows share it as subgrids so

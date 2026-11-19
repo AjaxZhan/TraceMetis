@@ -105,6 +105,13 @@ analysis running or queued links to it instead and cannot be started again, by t
 API. When a session has several analyses, **N runs** lists them (`#/analyses/<session>`),
 each row is marked "Run 2 of 3", and an analysis page links to the other runs.
 
+**Delete**, in Analyses and on an analysis page, removes an analysis that nothing runs after a
+confirmation (`DELETE /api/analyses/<id>`; a running one is stopped first). An analysis the
+service started lives in the work directory, and deleting it removes its tree, detail cards,
+exported page and log; the session log it read is never touched. One a command wrote with
+`--out` elsewhere only leaves the list and keeps its files. Other open pages of a deleted
+analysis go back to the list.
+
 ### Consent and scanning
 
 The first visit to Sessions asks before reading anything. The request names the exact

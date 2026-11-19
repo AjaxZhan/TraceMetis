@@ -166,7 +166,8 @@ function fakeHost() {
     started: StartAnalysesRequest[];
     checked: (HealthTarget | undefined)[];
     details: [string, DetailRequest][];
-  } = { frames: [], consent: false, started: [], checked: [], details: [] };
+    deleted: string[];
+  } = { frames: [], consent: false, started: [], checked: [], details: [], deleted: [] };
   const unsupported = async (): Promise<never> => {
     throw new HostError('not in this test', 501);
   };
@@ -204,6 +205,11 @@ function fakeHost() {
     async requestDetails(id, request) {
       state.details.push([id, request]);
       return summary(id, { state: 'queued' });
+    },
+    async deleteAnalysis(id) {
+      if (id !== 'x') throw new HostError('Unknown analysis', 404);
+      state.deleted.push(id);
+      return { id, removedFiles: true };
     },
     async analysis(id): Promise<AnalysisSnapshot> {
       if (id !== 'x') throw new HostError('Unknown analysis', 404);
@@ -352,6 +358,22 @@ test('the local service admits only its own pages and holders of the printed add
   });
   assert.equal(missing.status, 404);
   assert.match(JSON.parse(missing.body).error.message, /Unknown analysis/);
+});
+
+test('deleting an analysis needs the token and this origin, and reaches the host', async (t) => {
+  const { port, token, state } = await serve(t);
+  const host = `127.0.0.1:${port}`;
+  const remove = (id: string, headers: Record<string, string>) =>
+    call(port, '/api/analyses/' + id, { method: 'DELETE', headers: { host, ...headers } });
+  assert.equal((await remove('x', {})).status, 401);
+  const auth = { authorization: 'Bearer ' + token };
+  assert.equal((await remove('x', { ...auth, origin: 'https://evil.example' })).status, 403);
+  assert.equal(state.deleted.length, 0);
+  const deleted = await remove('x', { ...auth, origin: `http://${host}` });
+  assert.equal(deleted.status, 200);
+  assert.deepEqual(JSON.parse(deleted.body), { id: 'x', removedFiles: true });
+  assert.equal((await remove('nope', auth)).status, 404);
+  assert.deepEqual(state.deleted, ['x']);
 });
 
 test('start choices, detail requests and health checks reach the host as sent', async (t) => {

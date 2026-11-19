@@ -172,6 +172,8 @@ export interface AnalysisSummary {
   readonly managed: boolean;
   /** Its tree is finished and nothing runs it, so detail cards can be asked for now. */
   readonly canRequestDetails?: boolean;
+  /** Its files are in the work directory, so deleting it removes them too. */
+  readonly stored?: boolean;
   readonly error?: string;
   /** Exported page of a complete analysis. */
   readonly page?: string;
@@ -229,6 +231,12 @@ export interface StartAnalysesRequest {
  */
 export interface DetailRequest {
   readonly targets: 'all' | readonly string[];
+}
+
+/** An analysis taken off the list; `removedFiles` is false when its files were kept. */
+export interface DeletedAnalysis {
+  readonly id: string;
+  readonly removedFiles: boolean;
 }
 
 /** Languages the reader text of an analysis is written in. */

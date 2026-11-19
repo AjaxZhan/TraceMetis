@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { appendFile, mkdir, readFile, readdir, stat } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { appendFile, mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { GoalSnapshot } from '@tracemetis/runtime';
 import {
   HostError,
@@ -14,6 +14,7 @@ import {
   type AnalysisState,
   type AnalysisSummary,
   type ConfigInput,
+  type DeletedAnalysis,
   type DetailRequest,
   type DiscoverModelsRequest,
   type DiscoverModelsResult,
@@ -245,8 +246,18 @@ export class Workbench implements WebHost {
   private readonly checks = new Map<string, Promise<void>>();
   private stopObserving: (() => void) | undefined;
 
+  /** Deleted in this process; a registry read that raced the deletion must not list them again. */
+  private readonly deleted = new Set<string>();
+
   private constructor(private readonly options: WorkbenchOptions) {
     this.registry = join(options.workDirectory, 'analyses', 'registry');
+  }
+
+  /** A directory the service created under `<work>/analyses/`, never the registry itself. */
+  private stored(directory: string): boolean {
+    const path = relative(resolve(this.options.workDirectory, 'analyses'), resolve(directory));
+    const first = path.split(sep)[0];
+    return !!path && !isAbsolute(path) && first !== '..' && first !== 'registry';
   }
 
   static async open(options: WorkbenchOptions): Promise<Workbench> {
@@ -556,7 +567,7 @@ export class Workbench implements WebHost {
     for (const name of names) {
       if (!name.endsWith('.json')) continue;
       const id = name.slice(0, -5);
-      if (this.tracked.has(id)) continue;
+      if (this.tracked.has(id) || this.deleted.has(id)) continue;
       try {
         const record = JSON.parse(
           await readFile(join(this.registry, name), 'utf8'),
@@ -661,6 +672,7 @@ export class Workbench implements WebHost {
       ...(this.library && !job && !files?.active && treeFinished(files)
         ? { canRequestDetails: true }
         : {}),
+      ...(this.stored(record.directory) ? { stored: true } : {}),
       ...(error ? { error } : {}),
       ...(state === 'complete' && files?.page
         ? { page: analysisPaths(record.directory).page }
@@ -854,6 +866,7 @@ export class Workbench implements WebHost {
     const files = await readAnalysisFiles(resolved);
     if (!files.manifest) throw new HostError('Not an analysis directory: ' + resolved, 404);
     const id = analysisId(resolved);
+    this.deleted.delete(id);
     let t = this.tracked.get(id);
     if (!t) {
       const source = files.manifest.sourcePath;
@@ -1124,6 +1137,26 @@ export class Workbench implements WebHost {
     ]);
     await this.changed(t);
     return t.summary!;
+  }
+
+  async deleteAnalysis(id: string): Promise<DeletedAnalysis> {
+    const t = this.get(id);
+    if (this.options.mode === 'viewer')
+      throw new HostError('Delete analyses in the TraceMetis service', 501);
+    if (this.jobs.has(id) || t.files?.active)
+      throw new HostError('The analysis is running; stop it before deleting it', 409);
+    const { directory, session } = t.record;
+    const removedFiles = this.stored(directory);
+    // Files first: when they cannot all be removed, the analysis stays listed to try again.
+    if (removedFiles) await rm(directory, { recursive: true, force: true });
+    this.deleted.add(id);
+    await rm(join(this.registry, id + '.json'), { force: true });
+    await rm(join(this.registry, id + '.log'), { force: true }).catch(() => {});
+    this.tracked.delete(id);
+    if (session) await this.library?.unlinkAnalysis(session, id);
+    this.emit({ type: 'analysis', id });
+    this.analysesChanged();
+    return { id, removedFiles };
   }
 
   private async presentation(t: Tracked, snapshot: GoalSnapshot): Promise<PresentationState> {
