@@ -326,6 +326,7 @@ export class Viewer {
           -1,
           [],
         ),
+        actions: [],
         open: new Set(),
         fullLists: new Set(),
         changes: new Map(),
@@ -358,6 +359,7 @@ export class Viewer {
     });
     this.tree.render({
       model,
+      actions: this.actions,
       previous,
       open,
       fullLists: this.level === 'all' ? new Set(model.goals.keys()) : this.fullLists,

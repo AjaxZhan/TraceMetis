@@ -2263,6 +2263,27 @@ pre.log {
   font-size: 10.5px;
 }
 
+.user-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: 4px;
+  vertical-align: -2px;
+  color: color-mix(in srgb, var(--accent) 85%, transparent);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.user-mark .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.user-mark > .n {
+  margin-left: 1px;
+}
+
 /* Covers the chips instead of taking room, so the block keeps its size on hover. */
 .zoom-in {
   position: absolute;

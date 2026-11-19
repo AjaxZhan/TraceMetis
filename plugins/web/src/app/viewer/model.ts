@@ -19,6 +19,11 @@ export interface GoalNode {
   readonly depth: number;
   /** 1-based indexes of the actions assigned to this goal itself. */
   readonly direct: readonly number[];
+  /**
+   * User messages among `direct` that steered the run midway: never on a top-level goal, and
+   * never the first user message, which starts the task.
+   */
+  readonly users: readonly number[];
   /** Actions of the goal and its descendants. */
   readonly total: number;
   readonly descendants: number;
@@ -178,6 +183,10 @@ export function buildModel(
   };
   for (const id of goals.keys()) visit(id, new Set());
 
+  const firstUser = actions.findIndex((a) => a.kind === 'user') + 1;
+  const steering = (own: readonly number[]) =>
+    own.filter((i) => i !== firstUser && actions[i - 1]?.kind === 'user');
+
   const firstOf = (id: string) => stats.get(id)?.first ?? Infinity;
   const ordered = new Set<string>();
   const nodes = new Map<string, GoalNode>();
@@ -191,6 +200,7 @@ export function buildModel(
     }
     const label = labels[id];
     const s = stats.get(id)!;
+    const own = direct.get(goalKey(id)) ?? [];
     nodes.set(goalKey(id), {
       key: goalKey(id),
       id,
@@ -200,7 +210,8 @@ export function buildModel(
       parent: goal.parentId && goals.has(goal.parentId) ? goalKey(goal.parentId) : null,
       children: kids.map(goalKey),
       depth,
-      direct: direct.get(goalKey(id)) ?? [],
+      direct: own,
+      users: depth > 0 || goal.track === 'side' ? steering(own) : [],
       ...s,
       constraints: (scoped.get(id) ?? []).map(constraintKey),
     });

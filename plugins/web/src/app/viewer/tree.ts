@@ -1,3 +1,4 @@
+import type { Action } from '@tracemetis/core';
 import { h, plural, reducedMotion } from '../dom.js';
 import { iconic } from '../icons.js';
 import { notable, type Change } from './diff.js';
@@ -19,6 +20,7 @@ export interface TreeHandlers {
 
 export interface TreeRender {
   readonly model: TreeModel;
+  readonly actions: readonly Action[];
   readonly previous?: TreeModel | undefined;
   readonly open: ReadonlySet<string>;
   readonly fullLists: ReadonlySet<string>;
@@ -230,7 +232,7 @@ export class TreeView {
     ];
     const element = h('div', { class: classes.filter(Boolean).join(' '), 'data-key': key });
     this.register(key, element, parent);
-    element.append(this.head(node, r.focus !== key));
+    element.append(this.head(r, node, r.focus !== key));
     if (node.result) element.append(h('div', { class: 'result' }, node.result));
     if (node.constraints.length)
       element.append(
@@ -245,7 +247,7 @@ export class TreeView {
     return element;
   }
 
-  private head(node: GoalNode, zoomable: boolean): HTMLElement {
+  private head(r: TreeRender, node: GoalNode, zoomable: boolean): HTMLElement {
     const goal = node.goal;
     const versions = goal.versions.length > 1 ? goal.versions.length : 0;
     return h(
@@ -268,7 +270,7 @@ export class TreeView {
           { class: 'st', title: STATUS_LABEL[goal.status] },
           STATUS_ICON[goal.status] ?? '',
         ),
-      h('span', { class: 'title' }, node.title),
+      h('span', { class: 'title' }, node.title, this.userMark(r, node)),
       h(
         'span',
         { class: 'chips' },
@@ -305,6 +307,19 @@ export class TreeView {
           },
           iconic('move-diagonal', 'Focus on this block'),
         ),
+    );
+  }
+
+  private userMark(r: TreeRender, node: GoalNode) {
+    if (!node.users.length) return null;
+    const messages = node.users
+      .map((i) => `#${i} ${r.actions[i - 1]?.description ?? ''}`.trim())
+      .join('\n');
+    return h(
+      'span',
+      { class: 'user-mark iconic', title: messages },
+      iconic('person', node.users.length > 1 ? 'User messages' : 'User message'),
+      node.users.length > 1 && h('span', { class: 'n' }, String(node.users.length)),
     );
   }
 
