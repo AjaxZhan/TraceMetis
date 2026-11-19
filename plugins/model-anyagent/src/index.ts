@@ -12,7 +12,7 @@ import {
   type AgentAdapter,
   type AgentSession,
   type LlmServiceConfig,
-} from '@chao-peng/anyagent';
+} from '@tracemetis/anyagent';
 import type {
   Effort,
   ModelConversation,

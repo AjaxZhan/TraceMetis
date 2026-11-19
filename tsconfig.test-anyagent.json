@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.test.json",
+  "compilerOptions": {
+    // These tests drive the Cursor and CodeBuddy SDKs, whose declarations fail strict library checks.
+    "skipLibCheck": true
+  },
+  "include": ["tests/anyagent-*.ts"],
+  "exclude": []
+}

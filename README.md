@@ -46,11 +46,9 @@ Model analysis uses AnyAgent. The general plugin host is still under development
 
 ## Development
 
-Use Node.js 24+ and npm 11+. The lockfile pins the private
-`chao-peng/AnyAgent` repository by commit. Configure GitHub SSH read access
-to that repository before running `npm ci`. CI uses a fine-grained
-`ANYAGENT_READ_TOKEN` secret with Contents read on AnyAgent. The CI job runs
-on pushes and same-repository pull requests with the private dependency.
+Use Node.js 24+ and npm 11+. AnyAgent lives in the
+[`plugins/anyagent`](plugins/anyagent/README.md) workspace; `npm ci` needs no
+private repository access.
 
 ```bash
 npm ci

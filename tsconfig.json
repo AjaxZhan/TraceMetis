@@ -29,6 +29,9 @@
       "path": "plugins/model-cli"
     },
     {
+      "path": "plugins/anyagent"
+    },
+    {
       "path": "plugins/model-anyagent"
     },
     {

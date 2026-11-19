@@ -1,4 +1,4 @@
-import { CodeBuddyAdapter } from '@chao-peng/anyagent';
+import { CodeBuddyAdapter } from '@tracemetis/anyagent';
 import type { Effort } from '@tracemetis/core';
 
 type Options = { readonly [key: string]: unknown };

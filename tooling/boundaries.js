@@ -56,6 +56,13 @@ export const BOUNDARIES = [
     host: true,
   },
   {
+    workspaces: 'plugins/model-anyagent',
+    internal: ['@tracemetis/core', '@tracemetis/anyagent'],
+    node: true,
+    external: true,
+    host: false,
+  },
+  {
     workspaces: 'plugins/*',
     internal: ['@tracemetis/core', '@tracemetis/plugin-sdk'],
     node: true,
@@ -128,13 +135,18 @@ export function discoverWorkspaces(root) {
 }
 
 /**
+ * A rule naming the directory replaces a `<dir>/*` rule that also matches it.
  * @param {string} dir
  * @returns {BoundaryRule[]}
  */
 export function rulesFor(dir) {
+  const exact = BOUNDARIES.filter(({ workspaces }) => workspaces === dir);
+  if (exact.length > 0) {
+    return exact;
+  }
   return BOUNDARIES.filter(({ workspaces }) => {
     if (!workspaces.endsWith('/*')) {
-      return workspaces === dir;
+      return false;
     }
     const parent = workspaces.slice(0, -1);
     return dir.startsWith(parent) && !dir.slice(parent.length).includes('/');

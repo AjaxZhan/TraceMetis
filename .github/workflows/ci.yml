@@ -22,32 +22,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - name: Read the AnyAgent revision from the lockfile
-        id: sdk
-        shell: bash
-        run: |
-          node --input-type=module <<'NODE'
-          import {readFileSync, appendFileSync} from 'node:fs';
-          const {packages} = JSON.parse(readFileSync('package-lock.json', 'utf8'));
-          const resolved = packages['node_modules/@chao-peng/anyagent'].resolved;
-          const sha = /^git\+ssh:\/\/git@github\.com\/chao-peng\/AnyAgent\.git#([0-9a-f]{40})$/.exec(resolved)?.[1];
-          if (!sha) throw new Error('Expected a pinned AnyAgent commit');
-          appendFileSync(process.env.GITHUB_OUTPUT, 'sha=' + sha + '\n');
-          NODE
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          repository: chao-peng/AnyAgent
-          ref: ${{ steps.sdk.outputs.sha }}
-          token: ${{ secrets.ANYAGENT_READ_TOKEN }}
-          path: .ci-anyagent
-          persist-credentials: false
-      - name: Install dependencies using the checked-out private SDK
-        shell: bash
-        run: |
-          mv .ci-anyagent "$RUNNER_TEMP/anyagent"
-          local_repo="$(node -e "console.log(require('node:url').pathToFileURL(require('node:path').join(process.env.RUNNER_TEMP,'anyagent')).href)")"
-          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$local_repo.insteadOf" GIT_CONFIG_VALUE_0="ssh://git@github.com/chao-peng/AnyAgent.git"
-          npm ci
+      - run: npm ci
       - run: npm run check
       - run: npm pack --workspace tracemetis --dry-run --ignore-scripts

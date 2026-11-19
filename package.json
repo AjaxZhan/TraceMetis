@@ -3,7 +3,7 @@
   "version": "0.1.0-dev.0",
   "private": true,
   "type": "module",
-  "description": "TraceMetis — make sense of every agent run.",
+  "description": "TraceMetis \u2014 make sense of every agent run.",
   "workspaces": [
     "packages/*",
     "plugins/*"
@@ -16,7 +16,7 @@
   "scripts": {
     "build": "tsc -b && node plugins/web/scripts/bundle.mjs",
     "clean": "tsc -b --clean",
-    "typecheck": "tsc -b && tsc -p tsconfig.test.json && tsc -p plugins/web/tsconfig.app.json",
+    "typecheck": "tsc -b && tsc -p tsconfig.test.json && tsc -p tsconfig.test-anyagent.json && tsc -p plugins/web/tsconfig.app.json",
     "lint": "eslint packages plugins tests tooling",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -33,8 +33,5 @@
     "prettier": "^3.6.2",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.0.0"
-  },
-  "allowScripts": {
-    "github:chao-peng/AnyAgent#ffe69bee47ee7146008f579eb42dfb456c14a139": true
   }
 }
