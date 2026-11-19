@@ -212,6 +212,8 @@ test('analyze-goals resolves saved models per stage, resumes after key rotation 
   assert.match((await analyze('--name_model', 'different')).stderr, /do not match manifest/);
   assert.equal((await config('provider.test.baseURL', 'https://changed.example')).code, 0);
   assert.match((await analyze()).stderr, /do not match manifest/);
+  await writeFile(manifestPath, JSON.stringify({ ...manifest, version: 5 }));
+  assert.match((await analyze()).stderr, /made before manifest version 6 cannot be resumed/);
   const status = JSON.parse(await readFile(out.slice(0, -5) + '.state.json', 'utf8'));
   assert.equal(status.finished, true, 'a one-shot run treats the log as complete');
   assert.equal(status.actions, 0);

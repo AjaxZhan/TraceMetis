@@ -30,7 +30,6 @@ import { planReorgs, runReorg, type ReorgRecord, type ReorganizerOptions } from 
 import { languageRule } from './language.js';
 import { modelCaller, type ModelCaller } from './model-calls.js';
 import {
-  actionClock,
   actionRows,
   quietAction,
   renderWorkingBrief,
@@ -231,18 +230,18 @@ export function actionLine(
   n: number,
   writes: readonly string[] = actionWrites(a.description),
 ): string {
+  const clock = a.startedAt ? /T(\d\d:\d\d:\d\d)/u.exec(a.startedAt)?.[1] : undefined;
   let tag: string, body: string;
   if (a.kind === 'user') [tag, body] = ['用户', a.description];
   else if (a.kind === 'assistant') [tag, body] = ['说明', a.description];
-  else if (a.kind === 'tool') {
+  else {
     const i = a.description.indexOf(': ');
     [tag, body] =
-      i > 0 ? [a.description.slice(0, i), a.description.slice(i + 2)] : [a.description, ''];
-  } else [tag, body] = [a.kind, a.description];
+      i > 0 ? [a.description.slice(0, i), a.description.slice(i + 2)] : [a.kind, a.description];
+  }
   return (
-    `${n}. \`${actionClock(a)}\` **${tag}**：${Array.from(body).slice(0, 600).join('')}` +
-    (writes.length ? `（写出 ${writes.join(', ')}）` : '') +
-    (a.errors ? `（${a.errors} failed）` : '')
+    `${n}. ${clock ? `\`${clock}\` ` : ''}**${tag}**：${Array.from(body).slice(0, 600).join('')}` +
+    (writes.length ? `（写出 ${writes.join(', ')}）` : '')
   );
 }
 
@@ -325,7 +324,7 @@ export function batchView(input: ViewInput, tree: GoalTree, userNotes: readonly 
       `## 最新的计划（动作 ${plan.n}）`,
       '',
       ...plan.a.description
-        .replace(/^Plan(?:: ?|$)/u, '')
+        .replace(/^Plan: ?/u, '')
         .split(' / ')
         .map((x) => `- ${x}`),
       '',

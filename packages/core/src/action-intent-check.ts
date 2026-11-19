@@ -23,7 +23,7 @@ export interface ActionReviewInputs {
 }
 
 const intentCue =
-  /\b(I'll|I will|I'm going to|let me|now I|next I|so I|I need to|I should)\b|我(要|先|会|打算|接下来)/iu;
+  /\b(I['’]ll|I will|I['’]m going to|let me|now I|next I|so I|I need to|I should)\b|我(要|先|会|打算|接下来)/iu;
 
 function excerpt(text: string): Pick<ActionIntent, 'text' | 'selection'> | undefined {
   const paragraph = text

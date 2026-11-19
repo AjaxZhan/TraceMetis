@@ -18,7 +18,7 @@ const snapshot = parseGoalSnapshot(await read(path));
 const check = await read(path.slice(0, -5) + '.check.json');
 const directory = check.provenance.runDirectory;
 const manifest = await read(join(directory, 'manifest.json'));
-assert.equal(manifest.version, 5);
+assert.equal(manifest.version, 6);
 assert.equal(manifest.workflow, 'ops');
 const system = await readFile(join(directory, 'system.md'), 'utf8');
 assert.equal(digest(system), manifest.systemHash);

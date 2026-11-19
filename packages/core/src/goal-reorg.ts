@@ -383,7 +383,7 @@ function actionsMarkdown(
       out.push(`${base}  → 现标 **${String(gid)}**${flag}`);
       for (const ol of rows.get(i)!.outlines.slice(0, 1)) out.push(`   摘要：${head(ol, 140)}`);
       const intent = intents.get(i);
-      if (intent?.length) out.push('   意图：' + head(intent.join(' | '), 160));
+      if (intent?.length) out.push(head('   意图：' + intent.join(' | '), 160));
       if (l.why) out.push(`   理由：${head(oneLine(l.why), 140)}`);
     } else out.push(`${base}  → [${String(gid)}]`);
   }

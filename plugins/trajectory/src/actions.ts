@@ -114,6 +114,9 @@ export function groupActions(events: readonly TraceEvent[]): Action[] {
     const prefix = tool ? tool + (calls > 1 ? ' ×' + calls : '') : '';
     const joined = [prefix, [...labels].join(' / ')].filter(Boolean).join(': ');
     const description = joined.replace(/\s+/g, ' ').trim();
+    const shown = first.sessionId.startsWith('codex:')
+      ? Array.from(description).slice(0, CODEX_LABEL).join('')
+      : description;
     return {
       id: first.id,
       eventIds: ids,
@@ -122,10 +125,7 @@ export function groupActions(events: readonly TraceEvent[]): Action[] {
       agentId: first.agentId,
       ...(first.turnId ? { turnId: first.turnId } : {}),
       ...(first.timestamp ? { startedAt: first.timestamp } : {}),
-      description: first.sessionId.startsWith('codex:')
-        ? Array.from(description).slice(0, CODEX_LABEL).join('')
-        : description,
-      ...(errors ? { errors } : {}),
+      description: shown + (errors ? ` [${errors} failed]` : ''),
     };
   });
 }

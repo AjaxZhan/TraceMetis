@@ -122,8 +122,7 @@ test('Claude preserves blocks, groups calls and binds late results within their 
     actions.map((a) => a.kind),
     ['user', 'tool', 'tool', 'tool', 'tool', 'tool', 'user', 'assistant'],
   );
-  assert.equal(actions[1]!.description, 'Read ×2: src/例.ts');
-  assert.equal(actions[1]!.errors, 1);
+  assert.equal(actions[1]!.description, 'Read ×2: src/例.ts [1 failed]');
   assert.deepEqual(
     actions[1]!.eventIds.map((id) => events.find((e) => e.id === id)!.toolCallId),
     ['1', '2', '2', '1'],
@@ -209,13 +208,8 @@ test('Codex exec preserves command outcomes and reused item IDs across turns', a
   const { events } = await read(codexSource, source);
   assert.equal(new Set(events.map((e) => e.id)).size, events.length);
   assert.deepEqual(
-    groupActions(events).map((a) => [a.description, a.errors]),
-    [
-      ['command_execution: test', 1],
-      ['done', undefined],
-      ['command_execution: test', undefined],
-      ['done', undefined],
-    ],
+    groupActions(events).map((a) => a.description),
+    ['command_execution: test [1 failed]', 'done', 'command_execution: test', 'done'],
   );
 });
 
@@ -247,7 +241,7 @@ test('G5-C reproduces the Python action boundaries, tool families and failure co
     const calls = a.eventIds.map((id) => byId.get(id)!).filter((e) => e.kind === 'tool-call');
     assert.equal(calls.length, old.n);
     assert.ok(a.description.startsWith(old.tool + (old.n > 1 ? ' ×' : ':')));
-    assert.equal(a.errors ?? 0, old.err);
+    assert.equal(Number(/\[(\d+) failed\]$/.exec(a.description)?.[1] ?? 0), old.err);
   }
 });
 

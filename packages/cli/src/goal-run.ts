@@ -236,10 +236,9 @@ export class GoalRun {
   private async batch(
     record: Omit<GoalBatchRecord, 'directory' | 'observed'>,
     events: readonly TraceEvent[],
-    repair?: GoalRunBatch,
   ): Promise<void> {
     const { options } = this;
-    const index = this.batches.length - (repair ? 1 : 0);
+    const index = this.batches.length;
     const previous = this.batches[index - 1];
     const actions = groupActions(events);
     const directoryName = 'batch-' + String(index + 1).padStart(2, '0') + '-' + randomUUID();
@@ -342,7 +341,7 @@ export class GoalRun {
     const display = naming?.display ?? previous?.display ?? emptyDisplay();
     const committed = {
       ...record,
-      observed: repair?.record.observed ?? this.checkpoint.observed,
+      observed: this.checkpoint.observed,
       directory: directoryName,
     };
     if (naming?.tree) await writeText(join(directory, 'tree.md'), naming.tree);
@@ -368,14 +367,9 @@ export class GoalRun {
       },
     }))
       await writeJson(join(directory, name + '.json'), value);
-    const records = [...this.checkpoint.records.slice(0, index), committed];
+    const records = [...this.checkpoint.records, committed];
     await this.commit({ ...this.checkpoint, records, finished: record.last });
-    this.batches.splice(index, this.batches.length - index, {
-      record: committed,
-      input,
-      result,
-      display,
-    });
+    this.batches.push({ record: committed, input, result, display });
     await options.onUpdate(this.view);
   }
 

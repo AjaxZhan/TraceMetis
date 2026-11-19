@@ -250,15 +250,11 @@ test('WorkBuddy logs become requests, replies, reasoning and labeled tool calls'
       `Read: ${workspace}/src/parse.ts`,
       `Grep: parse\\( in ${workspace}/src`,
       `Edit: ${workspace}/src/parse.ts`,
-      'Bash: Run the tests',
+      'Bash: Run the tests [1 failed]',
       'Now the docs',
-      'DeferExecuteTool: mcp__wiki__getDocument',
+      'DeferExecuteTool: mcp__wiki__getDocument [1 failed]',
       'The page does not exist.',
     ],
-  );
-  assert.deepEqual(
-    actions.map((a) => a.errors ?? 0),
-    [0, 0, 0, 0, 0, 1, 0, 1, 0],
   );
   assert.equal(actions[0]!.startedAt, iso(0));
   const { facts } = documentFacts(events, actions, workspace);
