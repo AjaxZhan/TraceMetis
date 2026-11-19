@@ -65,7 +65,6 @@ export class Viewer {
   private readonly detail: HTMLElement;
   private readonly crumbs: HTMLElement;
   private readonly levels: HTMLElement;
-  private readonly zoomLabel: HTMLElement;
   private readonly status: HTMLElement;
   private readonly search: HTMLInputElement;
   private readonly resize: ResizeObserver;
@@ -123,7 +122,6 @@ export class Viewer {
         ),
       ),
     );
-    this.zoomLabel = h('span', { class: 'zoom-label' }, '100%');
     this.search = h('input', {
       class: 'search',
       type: 'search',
@@ -135,10 +133,6 @@ export class Viewer {
       },
     });
     this.status = h('div', { class: 'canvas-status', role: 'status' });
-    const zoom = (factor: number) => {
-      this.tree.setZoom(factor === 0 ? 1 : this.tree.scale * factor);
-      this.zoomLabel.textContent = `${Math.round(this.tree.scale * 100)}%`;
-    };
     const bar = h(
       'div',
       { class: 'viewer-bar' },
@@ -146,24 +140,6 @@ export class Viewer {
       h('span', { class: 'grow' }),
       this.search,
       this.levels,
-      h(
-        'div',
-        { class: 'seg zoom' },
-        h('button', { title: 'Zoom out', onclick: () => zoom(1 / 1.15) }, '−'),
-        h('button', { title: 'Actual size', onclick: () => zoom(0) }, this.zoomLabel),
-        h('button', { title: 'Zoom in', onclick: () => zoom(1.15) }, '+'),
-        h(
-          'button',
-          {
-            title: 'Fit the tree to the window',
-            onclick: () => {
-              this.tree.fit();
-              this.zoomLabel.textContent = `${Math.round(this.tree.scale * 100)}%`;
-            },
-          },
-          'Fit',
-        ),
-      ),
       h(
         'button',
         {

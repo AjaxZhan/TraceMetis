@@ -1818,11 +1818,6 @@ pre.log {
   max-width: 220px;
 }
 
-.zoom-label {
-  font-variant-numeric: tabular-nums;
-  min-width: 34px;
-}
-
 .viewer-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 390px;
@@ -1866,7 +1861,6 @@ pre.log {
   top: 0;
   padding: 20px 24px 40px;
   width: max-content;
-  transform-origin: 0 0;
 }
 
 .tree-overlay {

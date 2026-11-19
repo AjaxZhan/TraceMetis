@@ -62,7 +62,6 @@ export class TreeView {
   private readonly overlay: HTMLElement;
   private elements = new Map<string, HTMLElement>();
   private parents = new Map<string, string | undefined>();
-  private zoom = 1;
   private last: TreeRender | undefined;
 
   constructor(private readonly handlers: TreeHandlers) {
@@ -98,30 +97,10 @@ export class TreeView {
     if (key) this.handlers.select(key);
   }
 
-  get scale() {
-    return this.zoom;
-  }
-
-  setZoom(zoom: number) {
-    this.zoom = Math.max(0.3, Math.min(1.6, zoom));
-    this.content.style.transform = this.zoom === 1 ? '' : `scale(${this.zoom})`;
-    this.fitSizer();
-  }
-
-  /** Scale so the whole tree width fits the canvas, without enlarging it. */
-  fit() {
-    const width = this.layer.scrollWidth || 1;
-    const height = this.layer.scrollHeight || 1;
-    const w = this.element.clientWidth - 24;
-    const hgt = this.element.clientHeight - 24;
-    this.setZoom(Math.min(1, w / width, Math.max(w / width, hgt / height)));
-  }
-
   private fitSizer() {
-    const width = this.element.clientWidth / this.zoom;
-    this.content.style.minWidth = `${Math.floor(width)}px`;
-    this.sizer.style.width = `${this.content.offsetWidth * this.zoom}px`;
-    this.sizer.style.height = `${this.content.offsetHeight * this.zoom}px`;
+    this.content.style.minWidth = `${this.element.clientWidth}px`;
+    this.sizer.style.width = `${this.content.offsetWidth}px`;
+    this.sizer.style.height = `${this.content.offsetHeight}px`;
   }
 
   reveal(key: string) {
@@ -129,10 +108,10 @@ export class TreeView {
     if (!element) return;
     const box = this.box(element);
     const view = this.element;
-    const left = box.x * this.zoom;
-    const top = box.y * this.zoom;
-    const right = left + box.w * this.zoom;
-    const bottom = top + Math.min(box.h * this.zoom, view.clientHeight * 0.6);
+    const left = box.x;
+    const top = box.y;
+    const right = left + box.w;
+    const bottom = top + Math.min(box.h, view.clientHeight * 0.6);
     const x =
       left < view.scrollLeft
         ? left - 24
@@ -153,10 +132,10 @@ export class TreeView {
     const base = this.content.getBoundingClientRect();
     const rect = element.getBoundingClientRect();
     return {
-      x: (rect.left - base.left) / this.zoom,
-      y: (rect.top - base.top) / this.zoom,
-      w: rect.width / this.zoom,
-      h: rect.height / this.zoom,
+      x: rect.left - base.left,
+      y: rect.top - base.top,
+      w: rect.width,
+      h: rect.height,
     };
   }
 
