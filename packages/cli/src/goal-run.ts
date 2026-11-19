@@ -124,7 +124,6 @@ export interface GoalRunOptions {
 export class GoalRun {
   private checkpoint: GoalRunCheckpoint;
   private readonly batches: GoalRunBatch[] = [];
-  private redone = false;
 
   private constructor(
     private readonly options: GoalRunOptions,
@@ -319,19 +318,24 @@ export class GoalRun {
         },
       });
       if (models.namer) await progress('name');
+      // A failed naming keeps the previous names; the labeling is still committed.
       if (models.namer)
-        naming = await nameBatch(
-          previous?.result.state.labels,
-          result.state.labels,
-          previous?.display ?? emptyDisplay(),
-          models.namer,
-          context,
-          {
-            ...(previous ? { previousState: previous.result.state.progress } : {}),
-            state: result.state.progress,
-            last: record.last,
-          },
-        );
+        try {
+          naming = await nameBatch(
+            previous?.result.state.labels,
+            result.state.labels,
+            previous?.display ?? emptyDisplay(),
+            models.namer,
+            context,
+            {
+              ...(previous ? { previousState: previous.result.state.progress } : {}),
+              state: result.state.progress,
+              last: record.last,
+            },
+          );
+        } catch (error) {
+          if (context.signal.aborted) throw error;
+        }
     } finally {
       await models.close();
     }
@@ -407,12 +411,6 @@ export class GoalRun {
         break;
       if (prefix.length !== to) throw new Error('Unstable action boundary');
       await this.batch({ from: count + 1, to, last, updatedActions }, events);
-    }
-    const final = this.batches.at(-1);
-    // The final tree feeds presentation: an unaccepted last batch is relabeled once per invocation.
-    if (this.checkpoint.finished && final && !final.result.accepted && !this.redone) {
-      this.redone = true;
-      await this.batch(final.record, final.input.events, final);
     }
     if (finished && !groupActions(this.checkpoint.events).length && !this.checkpoint.finished)
       await this.commit({ ...this.checkpoint, finished: true });

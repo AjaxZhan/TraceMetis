@@ -129,7 +129,7 @@ test('natural batches cut before announcements and plans, force a max and permit
 test('batches default to 22–34 actions and count quiet probes as a quarter', () => {
   const run = { ...actions[1]!, description: 'Bash: run' };
   const wait = { ...actions[1]!, description: 'wait_agent: {"timeout_ms":30000}' };
-  const failedWait = { ...wait, description: wait.description + ' [1 failed]' };
+  const failedWait = { ...wait, errors: 1 };
   assert.deepEqual(goalBatches(Array.from({ length: 70 }, () => run)), [
     { from: 1, to: 34 },
     { from: 35, to: 68 },

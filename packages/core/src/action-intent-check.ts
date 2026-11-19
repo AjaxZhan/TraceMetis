@@ -23,7 +23,7 @@ export interface ActionReviewInputs {
 }
 
 const intentCue =
-  /\b(I['’]ll|I will|I['’]m going to|let me|now I|next I|so I|I need to|I should)\b|我(要|先|会|打算|接下来)/iu;
+  /\b(I'll|I will|I'm going to|let me|now I|next I|so I|I need to|I should)\b|我(要|先|会|打算|接下来)/iu;
 
 function excerpt(text: string): Pick<ActionIntent, 'text' | 'selection'> | undefined {
   const paragraph = text
@@ -32,7 +32,7 @@ function excerpt(text: string): Pick<ActionIntent, 'text' | 'selection'> | undef
     .at(-1)
     ?.trim();
   if (!paragraph) return;
-  const tail = paragraph.split(/(?<=[.!?])\s+|(?<=[。！？])\s*/u).slice(-3);
+  const tail = paragraph.split(/(?<=[.!?。！？])\s+/u).slice(-3);
   const matched = tail.filter((sentence) => intentCue.test(sentence));
   const selected = matched.length ? matched.join(' ') : tail[tail.length - 1]!;
   return {
@@ -40,6 +40,14 @@ function excerpt(text: string): Pick<ActionIntent, 'text' | 'selection'> | undef
     selection: matched.length ? 'intent-cue' : 'last-sentence',
   };
 }
+
+/** A sub-agent's report arrives on its own; the main agent's reasoning is about its next step. */
+const subagentReport = (event: TraceEvent) =>
+  event.kind === 'tool-call' &&
+  typeof event.payload === 'object' &&
+  event.payload !== null &&
+  !Array.isArray(event.payload) &&
+  (event.payload as { readonly name?: unknown }).name === 'AgentReport';
 
 export function reviewInputs(
   events: readonly TraceEvent[],
@@ -57,22 +65,25 @@ export function reviewInputs(
 
   // Look forward from each reasoning block by walking backwards once. Results,
   // including late ones, cannot take the place of the next call or assistant message.
+  // Reasoning before a user message belongs to the agent's next step after it.
   const nextByAgent = new Map<string, TraceEvent>();
   const intents: ActionIntent[] = [];
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i]!;
     if (event.sessionId !== sessionId) throw new Error('Event from a different review session');
-    if (event.kind === 'user-message' || event.kind === 'agent-finished') {
+    if (event.kind === 'agent-finished') {
       nextByAgent.delete(event.agentId);
+    } else if (subagentReport(event)) {
+      continue;
     } else if (event.kind === 'assistant-message' || event.kind === 'tool-call') {
       nextByAgent.set(event.agentId, event);
     } else if (event.kind === 'reasoning' && event.text) {
       const next = nextByAgent.get(event.agentId);
-      if (!next || next.turnId !== event.turnId) continue;
+      if (!next) continue;
       const selected = excerpt(event.text);
       if (!selected) continue;
       const action = owner.get(next.id);
-      if (!action || action.agentId !== next.agentId || action.turnId !== next.turnId) {
+      if (!action || action.agentId !== next.agentId) {
         throw new Error(`Missing action in the event's scope: ${next.id}`);
       }
       intents.push({

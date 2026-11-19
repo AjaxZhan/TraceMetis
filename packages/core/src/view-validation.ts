@@ -45,6 +45,8 @@ export function parseActions(value: unknown): readonly Action[] {
     const a = object(item);
     for (const k of ['id', 'sessionId', 'agentId', 'description']) text(a[k]);
     for (const k of ['startedAt', 'turnId']) if (a[k] !== undefined) text(a[k]);
+    if (a.errors !== undefined && (!Number.isSafeInteger(a.errors) || Number(a.errors) < 1))
+      throw new Error('Invalid action error count');
     if (!a.id || ids.has(String(a.id))) throw new Error('Duplicate or empty action ID');
     ids.add(String(a.id));
     if (!['user', 'assistant', 'tool', 'agent'].includes(String(a.kind)))

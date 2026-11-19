@@ -30,6 +30,7 @@ import { planReorgs, runReorg, type ReorgRecord, type ReorganizerOptions } from 
 import { languageRule } from './language.js';
 import { modelCaller, type ModelCaller } from './model-calls.js';
 import {
+  actionClock,
   actionRows,
   quietAction,
   renderWorkingBrief,
@@ -230,18 +231,18 @@ export function actionLine(
   n: number,
   writes: readonly string[] = actionWrites(a.description),
 ): string {
-  const clock = a.startedAt ? /T(\d\d:\d\d:\d\d)/u.exec(a.startedAt)?.[1] : undefined;
   let tag: string, body: string;
   if (a.kind === 'user') [tag, body] = ['用户', a.description];
   else if (a.kind === 'assistant') [tag, body] = ['说明', a.description];
-  else {
+  else if (a.kind === 'tool') {
     const i = a.description.indexOf(': ');
     [tag, body] =
-      i > 0 ? [a.description.slice(0, i), a.description.slice(i + 2)] : [a.kind, a.description];
-  }
+      i > 0 ? [a.description.slice(0, i), a.description.slice(i + 2)] : [a.description, ''];
+  } else [tag, body] = [a.kind, a.description];
   return (
-    `${n}. ${clock ? `\`${clock}\` ` : ''}**${tag}**：${Array.from(body).slice(0, 600).join('')}` +
-    (writes.length ? `（写出 ${writes.join(', ')}）` : '')
+    `${n}. \`${actionClock(a)}\` **${tag}**：${Array.from(body).slice(0, 600).join('')}` +
+    (writes.length ? `（写出 ${writes.join(', ')}）` : '') +
+    (a.errors ? `（${a.errors} failed）` : '')
   );
 }
 
@@ -324,7 +325,7 @@ export function batchView(input: ViewInput, tree: GoalTree, userNotes: readonly 
       `## 最新的计划（动作 ${plan.n}）`,
       '',
       ...plan.a.description
-        .replace(/^Plan: ?/u, '')
+        .replace(/^Plan(?:: ?|$)/u, '')
         .split(' / ')
         .map((x) => `- ${x}`),
       '',
@@ -508,7 +509,8 @@ async function decideUserTurns(
       })
       .join('\n');
     const recent = [];
-    for (let i = Math.max(1, n - 6); i < n; i++) recent.push(actionLine(actions[i - 1]!, i));
+    for (let i = Math.max(1, n - 6); i < n; i++)
+      recent.push(actionLine(actions[i - 1]!, i, input.rows[i - 1]?.writes));
     const answer = await ask(
       TURN_SYSTEM,
       fill(TURN_PROMPT, {
@@ -635,6 +637,9 @@ export async function analyzeGoalBatch(
     const n = position.get(intent.actionId)!;
     intents.set(n, [...(intents.get(n) ?? []), intent.text]);
   }
+  // A Codex action folds many reasoning summaries; only the latest few are shown.
+  for (const [n, list] of intents)
+    if (actions[n - 1]!.sessionId.startsWith('codex:')) intents.set(n, list.slice(-3));
   const viewInput: ViewInput = {
     k: options.k,
     from,
@@ -659,11 +664,10 @@ export async function analyzeGoalBatch(
     ...(effort ? { effort } : {}),
     messages: [{ role: 'system', content: system }, ...messages],
   });
-  const { notes, records } = await decideUserTurns(
-    viewInput,
-    tree,
-    async (system, prompt) =>
-      (
+  // A failed question gets an empty answer, so the user turn takes its default decision.
+  const { notes, records } = await decideUserTurns(viewInput, tree, async (system, prompt) => {
+    try {
+      return (
         await calls.once(
           request(
             system + languageRule(context.locale),
@@ -671,8 +675,12 @@ export async function analyzeGoalBatch(
             'low',
           ),
         )
-      ).content,
-  );
+      ).content;
+    } catch (error) {
+      if (context.signal.aborted) throw error;
+      return '';
+    }
+  });
   const view = batchView(viewInput, tree, notes);
   await options.onView?.(view);
   const valid = new Set(Array.from({ length: end }, (_, i) => i + 1));
@@ -686,7 +694,7 @@ export async function analyzeGoalBatch(
   const rounds: GoalBatchRound[] = [];
   let result:
     Omit<GoalBatchResult, 'rounds' | 'view' | 'userTurns' | 'settled' | 'reorgs'> | undefined;
-  /** Hard label issues, then snapshot issues; and the soft warnings of a candidate tree. */
+  /** Hard label issues, and the soft warnings of a candidate tree, snapshot checks included. */
   const evaluate = (L: WorkingLabels, S: WorkingState, changes: readonly Row[]) => {
     const { hard, soft } = validateLabels(actions, L, S, changes, last, previousIds);
     if (last)
@@ -694,15 +702,11 @@ export async function analyzeGoalBatch(
         if (!oneLine(g.summary)) soft.push(`最后一批 ${String(g.id)} 没有写结果（summary）`);
     const { snapshot, warnings } = labelsToSnapshot(L, actions, scope);
     const snapshotIssues = [...checkGoals(snapshot, actions, context)];
-    const issues = [...hard];
-    if (!hard.length)
-      issues.push(
-        ...snapshotIssues.map(
-          (i) =>
-            `快照检查：${i.message}${i.subject ? `（${i.subject.id.replace(context.sessionId + '/', '')}）` : ''}`,
-        ),
-      );
-    return { snapshot, snapshotIssues, issues, warnings: [...soft, ...warnings] };
+    const checks = snapshotIssues.map(
+      (i) =>
+        `快照检查：${i.message}${i.subject ? `（${i.subject.id.replace(context.sessionId + '/', '')}）` : ''}`,
+    );
+    return { snapshot, snapshotIssues, issues: hard, warnings: [...soft, ...warnings, ...checks] };
   };
   const step = async (answer: string, round: number) => {
     const { ops, errors } = parseOps(answer);
@@ -739,7 +743,7 @@ export async function analyzeGoalBatch(
     let issues = await step(conversation.answer, 0);
     for (let round = 1; issues.length && round <= (labeler.fixRounds ?? 2); round++) {
       const answer = await conversation.follow(
-        FIX_OPS.replace('{issues}', issues.map((x) => '- ' + x).join('\n')),
+        fill(FIX_OPS, { issues: issues.map((x) => '- ' + x).join('\n') }),
       );
       if (answer === undefined) break;
       issues = await step(answer, round);
@@ -775,10 +779,6 @@ export async function analyzeGoalBatch(
 
   const reorgs: ReorgRecord[] = [];
   if (options.reorganizer) {
-    const known = new Set(labeled.issues);
-    // A consolidation may not add a problem the batch did not already have.
-    const verify = (L: WorkingLabels, S: WorkingState, C: Row[]) =>
-      evaluate(L, S, [...changes, ...C]).issues.filter((x) => !known.has(x));
     for (const plan of planReorgs(labels, rows, end, from - 1, last)) {
       if (!labels.goals.some((g) => g.id === plan.goal)) continue;
       const outcome = await runReorg(
@@ -794,7 +794,6 @@ export async function analyzeGoalBatch(
           intents,
           documents,
           last,
-          verify,
         },
         options.reorganizer,
         context,

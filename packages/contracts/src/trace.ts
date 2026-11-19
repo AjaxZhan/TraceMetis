@@ -52,6 +52,8 @@ export interface Action {
   readonly turnId?: string;
   readonly startedAt?: string;
   readonly description: string;
+  /** Calls of the action whose results reported an error. */
+  readonly errors?: number;
 }
 
 export interface TraceBatch {

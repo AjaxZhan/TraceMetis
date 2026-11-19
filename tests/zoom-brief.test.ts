@@ -191,7 +191,7 @@ test('consolidation flattens a new single-child wrapper without actions', () => 
     action(2, 'tool', 'Bash: a'),
     action(3, 'tool', 'Bash: b'),
   ];
-  const { labels, violations } = sanitizeSubtree('g2', original, candidate, {}, actions);
+  const { labels, violations } = sanitizeSubtree('g2', original, candidate, {}, actions, () => '');
   assert.deepEqual(violations, []);
   assert.ok(!labels.goals.some((g) => g.id === 'g5'));
   assert.equal(labels.goals.find((g) => g.id === 'g4')!.parent, 'g2');

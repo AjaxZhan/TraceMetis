@@ -10,6 +10,8 @@ export interface ReadState {
   session?: string;
   turn?: string;
   claudeTurns?: Record<string, string>;
+  /** Last time a format that stamps only some records reported; later records inherit it. */
+  time?: string;
 }
 
 export function recordSourceDirectory(state: ReadState, value: unknown): void {
@@ -101,6 +103,7 @@ function resume(
     !object(c.state) ||
     (c.state.session !== undefined && !string(c.state.session)) ||
     (c.state.turn !== undefined && !string(c.state.turn)) ||
+    (c.state.time !== undefined && !string(c.state.time)) ||
     (c.state.claudeTurns !== undefined &&
       (!object(c.state.claudeTurns) || !Object.values(c.state.claudeTurns).every(string)))
   ) {
@@ -111,6 +114,7 @@ function resume(
   recordSourceDirectory(state, c.state.sourceDirectory);
   if (typeof c.state.session === 'string') state.session = c.state.session;
   if (typeof c.state.turn === 'string') state.turn = c.state.turn;
+  if (typeof c.state.time === 'string') state.time = c.state.time;
   if (object(c.state.claudeTurns))
     state.claudeTurns = Object.fromEntries(
       Object.entries(c.state.claudeTurns).map(([k, v]) => [k, String(v)]),
@@ -161,6 +165,7 @@ export function jsonlSource(format: string, decode: Decode): TraceSource {
               turn: state.turn,
               claudeTurns: state.claudeTurns,
               sourceDirectory: state.sourceDirectory,
+              time: state.time,
             },
           });
         let events: TraceEvent[] = [];

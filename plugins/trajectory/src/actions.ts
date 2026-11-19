@@ -9,7 +9,9 @@ const aliases = new Map([
   ['TodoWrite', 'Plan'],
   ['update_plan', 'Plan'],
 ]);
-const keepSeparate = new Set(['Plan', 'Write', 'apply_patch', 'file_change']);
+const keepSeparate = new Set(['Plan', 'Write']);
+/** Code points of a Codex action description; a folded run of exec cells can be very long. */
+const CODEX_LABEL = 2000;
 
 interface Group {
   first: TraceEvent;
@@ -42,10 +44,13 @@ function callLabel(input: JsonValue | undefined): string {
 }
 
 function sameScope(a: TraceEvent, b: TraceEvent) {
-  return a.sessionId === b.sessionId && a.agentId === b.agentId && a.turnId === b.turnId;
+  return a.sessionId === b.sessionId && a.agentId === b.agentId;
 }
 
-/** Group in source order. A late result adds evidence to the call that produced it. */
+/**
+ * Group in source order. A late result adds evidence to the call that produced it; a result
+ * whose call is not in the log is left out.
+ */
 export function groupActions(events: readonly TraceEvent[]): Action[] {
   const groups: Group[] = [];
   const pending = new Map<string, Group>();
@@ -53,17 +58,19 @@ export function groupActions(events: readonly TraceEvent[]): Action[] {
     if (event.kind === 'unknown' || event.kind === 'reasoning') continue;
     const payload = object(event.payload) ? event.payload : {};
     const callKey = event.toolCallId
-      ? JSON.stringify([event.sessionId, event.agentId, event.turnId, event.toolCallId])
+      ? JSON.stringify([event.sessionId, event.agentId, event.toolCallId])
       : undefined;
-    const previousCall = callKey && event.kind === 'tool-result' ? pending.get(callKey) : undefined;
-    if (previousCall) {
-      previousCall.ids.push(event.id);
-      if (payload.isError === true) previousCall.errors++;
-      pending.delete(callKey!);
+    if (event.kind === 'tool-result') {
+      const call = callKey && pending.get(callKey);
+      if (call) {
+        call.ids.push(event.id);
+        if (payload.isError === true) call.errors++;
+        pending.delete(callKey!);
+      }
       continue;
     }
     const name = string(payload.name) ?? event.kind;
-    const tool = aliases.get(name) ?? name;
+    const tool = string(payload.tool) ?? aliases.get(name) ?? name;
     const last = groups.at(-1);
     let group: Group;
     if (
@@ -79,7 +86,7 @@ export function groupActions(events: readonly TraceEvent[]): Action[] {
           ? 'user'
           : event.kind === 'assistant-message'
             ? 'assistant'
-            : event.kind === 'tool-call' || event.kind === 'tool-result'
+            : event.kind === 'tool-call'
               ? 'tool'
               : 'agent';
       group = {
@@ -97,19 +104,16 @@ export function groupActions(events: readonly TraceEvent[]): Action[] {
     if (event.kind === 'tool-call') {
       group.calls++;
       if (callKey) pending.set(callKey, group);
-      const label = string(payload.label) ?? callLabel(payload.input);
+      const label = typeof payload.label === 'string' ? payload.label : callLabel(payload.input);
       if (label) group.labels.add(label);
-    } else if (event.kind === 'tool-result') {
-      // Orphaned results remain inspectable even when the log omitted their call.
-      group.labels.add(name + ' result');
-      if (payload.isError === true) group.errors++;
     } else {
       group.labels.add(event.text ?? event.kind);
     }
   }
   return groups.map(({ first, kind, ids, labels, tool, calls, errors }) => {
     const prefix = tool ? tool + (calls > 1 ? ' ×' + calls : '') : '';
-    const description = [prefix, [...labels].join(' / ')].filter(Boolean).join(': ');
+    const joined = [prefix, [...labels].join(' / ')].filter(Boolean).join(': ');
+    const description = joined.replace(/\s+/g, ' ').trim();
     return {
       id: first.id,
       eventIds: ids,
@@ -118,7 +122,10 @@ export function groupActions(events: readonly TraceEvent[]): Action[] {
       agentId: first.agentId,
       ...(first.turnId ? { turnId: first.turnId } : {}),
       ...(first.timestamp ? { startedAt: first.timestamp } : {}),
-      description: description.replace(/\s+/g, ' ').trim() + (errors ? ` [${errors} failed]` : ''),
+      description: first.sessionId.startsWith('codex:')
+        ? Array.from(description).slice(0, CODEX_LABEL).join('')
+        : description,
+      ...(errors ? { errors } : {}),
     };
   });
 }

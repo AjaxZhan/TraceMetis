@@ -29,6 +29,8 @@ const STAGE_ROLE = { label: 'labeler', organize: 'reorganizer', name: 'namer' } 
 const CALL_TIMEOUT_MS = 240_000;
 /** Already labeled actions shown before each batch. */
 const CONTEXT = 6;
+/** Characters of reference documents the labeler is given in total. */
+const MATERIAL_LIMIT = 80_000;
 
 /** A stage's choice as manifests record it; older ones name a model configuration. */
 type RecordedAgent = AgentChoice & { readonly config?: string };
@@ -189,12 +191,21 @@ export async function runGoalAnalysis(
     }
     const inputPath = resolve(input);
     const materials: Record<string, string> = Object.create(null);
-    for (const path of flags.material ?? []) {
+    const materialPaths = [...(flags.material ?? [])].sort((a, b) =>
+      basename(a) < basename(b) ? -1 : basename(a) > basename(b) ? 1 : 0,
+    );
+    let materialChars = 0;
+    for (const path of materialPaths) {
       const name = basename(path);
       if (Object.hasOwn(materials, name))
         throw new Error('Duplicate reference document name ' + name);
       materials[name] = await readFile(path, 'utf8');
+      materialChars += Array.from(materials[name]).length;
     }
+    if (materialChars > MATERIAL_LIMIT)
+      throw new Error(
+        `Reference documents total ${materialChars} characters; the limit is ${MATERIAL_LIMIT}`,
+      );
     // A resumed run keeps its language; runs from before the choice existed are Chinese.
     const savedLanguage = flags.resume
       ? (
@@ -552,7 +563,8 @@ export async function runGoalAnalysis(
       },
     });
     do {
-      await run.update(flags.finish ?? false);
+      // A one-shot run of a complete log finishes it.
+      await run.update(flags.finish ?? !flags.watch);
       if (flags.watch) {
         await delay(pollMs, undefined, { signal });
         await host.refreshInput?.();

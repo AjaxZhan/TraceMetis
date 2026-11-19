@@ -393,19 +393,16 @@ test('interrupted goal labeling retains earlier accepted batches and resumes the
     [9, 17],
   );
 });
-test('a final batch left with issues blocks presentation and a resume relabels it', async (t) => {
+test('a final batch left with issues blocks presentation and is not relabeled', async (t) => {
   const f = await fixture(t, 'claude-code', 1);
-  f.model.reject(2);
+  f.model.reject(1);
   assert.equal(await f.run(['--rounds', '1']), 1, f.errors());
-  assert.deepEqual(
-    f.model.calls.filter((c) => c.phase === 'label').length,
-    2,
-    'the unaccepted final batch is relabeled once per invocation',
-  );
+  assert.deepEqual(f.model.calls.filter((c) => c.phase === 'label').length, 1);
   assert.equal((await json(join(f.out, 'session.goals.check.json'))).accepted, false);
   await assert.rejects(readFile(join(f.out, 'session.html')), /ENOENT/);
-  assert.equal(await f.run(['--resume', '--rounds', '1']), 0, f.errors());
-  assert.equal((await json(join(f.out, 'session.goals.check.json'))).accepted, true);
+  assert.equal(await f.run(['--resume', '--rounds', '1']), 1, f.errors());
+  assert.deepEqual(f.model.calls.filter((c) => c.phase === 'label').length, 1);
+  assert.equal((await json(join(f.out, 'session.goals.check.json'))).accepted, false);
 });
 test('cancellation propagates into AnyAgent and releases both pipeline and stage locks', async (t) => {
   const f = await fixture(t, 'claude-code', 1),

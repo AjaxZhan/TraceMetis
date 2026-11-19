@@ -68,16 +68,31 @@ const CODEX_QUIET = new Set([
 
 export function toolOf(a: Pick<Action, 'kind' | 'description'>): string {
   if (a.kind !== 'tool') return '';
-  return /^(.+?)(?: ×\d+)?(?:: |$| \[\d+ failed\]$)/u.exec(a.description)?.[1] ?? '';
+  return /^(.+?)(?: ×\d+)?(?:: |$)/u.exec(a.description)?.[1] ?? '';
 }
 
 /** An error-free waiting or probing action. A Codex exec cell is quiet when it calls only probes. */
-export function quietAction(a: Pick<Action, 'kind' | 'description'>): boolean {
-  if (a.kind !== 'tool' || /\[\d+ failed\]$/u.test(a.description)) return false;
+export function quietAction(a: Pick<Action, 'kind' | 'description' | 'errors'>): boolean {
+  if (a.kind !== 'tool' || a.errors) return false;
   const tool = toolOf(a);
   if (QUIET_TOOLS.has(tool)) return true;
   if (tool !== 'exec') return false;
   return [...a.description.matchAll(/tools\.(\w+)\(/gu)].every((m) => CODEX_QUIET.has(m[1]!));
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * Local wall-clock time of an action, '' when it has none. Codex logs span days, so their
+ * actions also show the date.
+ */
+export function actionClock(a: Pick<Action, 'sessionId' | 'startedAt'>): string {
+  const d = new Date(a.startedAt ?? '');
+  if (Number.isNaN(d.getTime())) return '';
+  const time = [d.getHours(), d.getMinutes(), d.getSeconds()].map(pad).join(':');
+  return a.sessionId.startsWith('codex:')
+    ? `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${time}`
+    : time;
 }
 
 export function actionRows(
@@ -93,9 +108,9 @@ export function actionRows(
       kind: a.kind,
       tool: toolOf(a),
       description: a.description,
-      clock: (a.startedAt && /T(\d\d:\d\d:\d\d)/u.exec(a.startedAt)?.[1]) || '',
+      clock: actionClock(a),
       t: Number.isFinite(at) && Number.isFinite(start) ? (at - start) / 1000 : 0,
-      failed: /\[\d+ failed\]$/u.test(a.description),
+      failed: !!a.errors,
       writes: f?.writes ?? actionWrites(a.description),
       reads: f?.reads ?? [],
       outlines: f?.outlines ?? [],
