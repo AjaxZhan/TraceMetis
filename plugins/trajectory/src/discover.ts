@@ -11,6 +11,7 @@ import {
   sideChatStart,
 } from './cursor-log.js';
 import { contentText, object, record, string, type JsonObject } from './json.js';
+import { workbuddyQuery, workbuddyRecords, workbuddyTime } from './workbuddy-log.js';
 
 /** Metadata read from the first records of a trace file. */
 export interface TraceHead {
@@ -80,6 +81,7 @@ export async function claudeHead(path: string, signal: AbortSignal): Promise<Tra
   for await (const row of headRows(path, signal)) {
     if (++rows > 400) break;
     if (row.type === 'session_meta' || row.type === 'response_item') return null;
+    if (workbuddyRecords.has(row.type)) return null;
     const session = string(row.sessionId);
     if (!session) continue;
     head ??= { sessionId: session };
@@ -172,6 +174,48 @@ export async function cursorHead(path: string, signal: AbortSignal): Promise<Tra
     }
     if (head.title) break;
   }
+  return head;
+}
+
+/** Recognize a WorkBuddy session log and read its session, project and first request. */
+export async function workbuddyHead(path: string, signal: AbortSignal): Promise<TraceHead | null> {
+  let head: { -readonly [K in keyof TraceHead]: TraceHead[K] } | null = null;
+  let recognized = false;
+  let aiTitle: string | undefined;
+  let rows = 0;
+  for await (const row of headRows(path, signal)) {
+    if (++rows > 400) break;
+    if (
+      row.type === 'user' ||
+      row.type === 'assistant' ||
+      row.type === 'session_meta' ||
+      row.type === 'response_item' ||
+      row.type === 'thread.started'
+    )
+      return null;
+    if (workbuddyRecords.has(row.type)) recognized = true;
+    if (row.type === 'ai-title') aiTitle ??= string(row.aiTitle);
+    const session = string(row.sessionId);
+    if (session) head ??= { sessionId: session };
+    if (!head) continue;
+    head.directory ??= string(row.cwd);
+    if (row.type !== 'message') continue;
+    head.startedAt ??= workbuddyTime(row.timestamp);
+    if (head.title || row.role !== 'user' || !Array.isArray(row.content)) continue;
+    for (const block of row.content) {
+      const query =
+        object(block) && typeof block.text === 'string'
+          ? workbuddyQuery(row, block.text)
+          : undefined;
+      if (query) {
+        head.title = clip(query);
+        break;
+      }
+    }
+    if (head.title && head.directory && head.startedAt) break;
+  }
+  if (!recognized || !head) return null;
+  if (!head.title && aiTitle) head.title = clip(aiTitle);
   return head;
 }
 
@@ -269,4 +313,16 @@ export const discoverCodex = discoverer({
   depth: 3,
   accept: () => true,
   head: codexHead,
+});
+
+export const workbuddyRoots = () => [
+  join(process.env.WORKBUDDY_CONFIG_DIR?.trim() || join(homedir(), '.workbuddy'), 'projects'),
+];
+
+/** `~/.workbuddy/projects/<project>/<session>.jsonl`; subagent logs stay in their session's folder. */
+export const discoverWorkBuddy = discoverer({
+  defaults: workbuddyRoots,
+  depth: 1,
+  accept: () => true,
+  head: workbuddyHead,
 });

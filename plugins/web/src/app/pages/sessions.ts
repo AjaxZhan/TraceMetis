@@ -52,7 +52,7 @@ export const sessionsPage: Page = (container, ctx) => {
     {
       class: 'button',
       title:
-        'Look again for Claude Code, Codex and Cursor sessions on this computer and convert new or grown logs; no model is called',
+        'Look again for Claude Code, Codex, Cursor and WorkBuddy sessions on this computer and convert new or grown logs; no model is called',
       onclick: () => void scan(),
     },
     'Rescan',
@@ -97,7 +97,7 @@ export const sessionsPage: Page = (container, ctx) => {
     h(
       'p',
       { class: 'muted small' },
-      'Converts only this file and adds it to the list. Claude Code keeps sessions in ~/.claude/projects/<project>/<id>.jsonl; Codex in ~/.codex/sessions/<date>/rollout-<id>.jsonl; Cursor in ~/.cursor/projects/<workspace>/agent-transcripts/<id>/<id>.jsonl.',
+      'Converts only this file and adds it to the list. Claude Code keeps sessions in ~/.claude/projects/<project>/<id>.jsonl; Codex in ~/.codex/sessions/<date>/rollout-<id>.jsonl; Cursor in ~/.cursor/projects/<workspace>/agent-transcripts/<id>/<id>.jsonl; WorkBuddy in ~/.workbuddy/projects/<project>/<id>.jsonl.',
     ),
   );
 
@@ -263,7 +263,7 @@ export const sessionsPage: Page = (container, ctx) => {
           h(
             'p',
             { class: 'lead' },
-            'TraceMetis can look for Claude Code and Codex sessions on this computer and convert them so you can analyze them.',
+            'TraceMetis can look for Claude Code, Codex, Cursor and WorkBuddy sessions on this computer and convert them so you can analyze them.',
           ),
           h(
             'ul',
@@ -377,7 +377,7 @@ export const sessionsPage: Page = (container, ctx) => {
             },
             'scan this computer',
           ),
-          ' for Claude Code and Codex sessions (read locally, nothing is uploaded).',
+          ' for agent sessions (read locally, nothing is uploaded).',
         ),
       );
     } else consentBox.replaceChildren();

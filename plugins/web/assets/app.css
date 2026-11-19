@@ -326,6 +326,11 @@ a:focus-visible,
   color: var(--text);
 }
 
+.chip.agent.workbuddy {
+  background: var(--run-soft);
+  color: color-mix(in srgb, var(--run) 75%, var(--text));
+}
+
 .chip.live {
   background: color-mix(in srgb, var(--live) 14%, transparent);
   color: var(--live);
@@ -1813,11 +1818,6 @@ pre.log {
   max-width: 220px;
 }
 
-.zoom-label {
-  font-variant-numeric: tabular-nums;
-  min-width: 34px;
-}
-
 .viewer-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 390px;
@@ -1851,62 +1851,8 @@ pre.log {
   background-size: 18px 18px;
 }
 
-.tree-canvas.panning {
-  cursor: grabbing;
-  user-select: none;
-}
-
 .tree-sizer {
   position: relative;
-}
-
-.zoom-controls {
-  position: absolute;
-  right: 16px;
-  bottom: 16px;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow: var(--shadow);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.25s ease;
-}
-
-.zoom-controls.shown,
-.zoom-controls:hover,
-.zoom-controls:focus-within {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.zoom-controls button {
-  width: 28px;
-  height: 28px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 15px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.zoom-controls button:hover {
-  background: var(--surface-3);
-  color: var(--text);
-}
-
-.zoom-controls .zoom-label {
-  min-width: 42px;
-  text-align: center;
-  font-size: 12px;
-  color: var(--muted);
 }
 
 .tree-content {
@@ -1915,7 +1861,6 @@ pre.log {
   top: 0;
   padding: 20px 24px 40px;
   width: max-content;
-  transform-origin: 0 0;
 }
 
 .tree-overlay {

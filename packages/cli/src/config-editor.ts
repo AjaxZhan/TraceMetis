@@ -38,6 +38,12 @@ const options: ConfigView['options'] = {
     },
     { id: 'pi', label: 'Pi', description: 'The Pi coding agent with its own settings.' },
     { id: 'cursor', label: 'Cursor', description: 'The Cursor agent with its own settings.' },
+    {
+      id: 'codebuddy',
+      label: 'CodeBuddy',
+      description:
+        'CodeBuddy Code. Uses your CodeBuddy login, or a provider with the Chat Completions API.',
+    },
   ],
   engines: [
     {
@@ -60,7 +66,8 @@ const options: ConfigView['options'] = {
     {
       id: 'openai-compatible',
       label: 'OpenAI compatible',
-      description: 'Endpoints that implement the OpenAI Responses API; works with Codex.',
+      description:
+        'Endpoints that implement the OpenAI APIs: Codex uses Responses, CodeBuddy Chat Completions.',
     },
     {
       id: 'litellm',

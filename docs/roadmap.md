@@ -106,9 +106,10 @@ Decisions made while porting [MIGRATION_ZOOM.md](MIGRATION_ZOOM.md):
   standards were copied verbatim.
 - `bash_reads` skips only sed scripts and addresses (see above). On G5-C, 7
   actions gain reads and the run has 69 document snapshots instead of 63.
-- Thinking effort reaches only Claude (SDK `effort` and CLI `--effort`) and the
-  Codex command (`model_reasoning_effort`). Codex, Pi and Cursor through AnyAgent
-  ignore it; a configured effort has the same limit.
+- Thinking effort reaches only Claude (SDK `effort` and CLI `--effort`), CodeBuddy
+  (the `--effort` of each turn's session) and the Codex command
+  (`model_reasoning_effort`). Codex, Pi and Cursor through AnyAgent ignore it; a
+  configured effort has the same limit.
 - Tests pin the earlier 8–14 batches with `--batch_min` / `--batch_max` so the
   multi-batch fixtures keep their shape; the default is 22–34.
 - Goal runs and analyses with an older manifest version cannot be resumed; start
@@ -198,7 +199,7 @@ Gaps:
       program guards and rollback, neighborhood naming, per-call effort and a
       240-second call timeout.
 - [x] Goal-run checkpoint recovery, append verification, live watching and explicit completion.
-- [x] Independent Claude, Codex, Pi and Cursor SDK sessions with AnyAgent records under `~/.tracemetis`; user configuration/authentication inherited by default.
+- [x] Independent Claude, Codex, Pi, Cursor and CodeBuddy SDK sessions with AnyAgent records under `~/.tracemetis`; user configuration/authentication inherited by default.
 - [x] Display and detail stage plugins with AnyAgent conversations; per-node reader
       questions, fact cards and lossless layout in three turns. The
       `generate-presentation` command publishes the presentation and offline HTML.

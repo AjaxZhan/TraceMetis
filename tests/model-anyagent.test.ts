@@ -1,23 +1,35 @@
 import assert from 'node:assert/strict';
-import { access, readdir, mkdtemp, rm, stat, readFile, writeFile } from 'node:fs/promises';
+import {
+  access,
+  readdir,
+  mkdtemp,
+  realpath,
+  rm,
+  stat,
+  readFile,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import {
   AnyAgentModelProvider,
   parseServices,
+  validateServiceBindings,
   type AgentCall,
   type AgentClient,
 } from '@tracemetis/model-anyagent';
 import { FileSessionStore, type AgentAdapter, type AdapterContext } from '@chao-peng/anyagent';
 import type { ModelRequest, RunContext } from '@tracemetis/core';
 import { claudeAdapter } from '../plugins/model-anyagent/dist/claude.js';
+import { codebuddyAdapter } from '../plugins/model-anyagent/dist/codebuddy.js';
 import type * as ClaudeSdkModule from '@anthropic-ai/claude-agent-sdk';
 
 async function storage(t: TestContext) {
   const directory = await mkdtemp(join(tmpdir(), 'tracemetis-agents-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  return directory;
+  // AnyAgent resolves workspaces; macOS keeps the temporary directory behind a symlink.
+  return realpath(directory);
 }
 
 const ctx: RunContext = {
@@ -158,6 +170,127 @@ test('each Claude turn applies the effort its request asks for', async (t) => {
     await conversation.close();
   }
   assert.deepEqual(efforts, ['low', 'medium']);
+});
+
+test('CodeBuddy keeps the user login, runs text-only sessions and applies each turn its effort', async (t) => {
+  type Options = Record<string, unknown> & { env?: Record<string, string | undefined> };
+  const opened: { resume?: string; options: Options }[] = [];
+  const before = { ...process.env };
+  const session = (options: Options, resume?: string) => {
+    opened.push({ ...(resume ? { resume } : {}), options });
+    return {
+      send: async () => {},
+      close: () => {},
+      async *stream() {
+        yield {
+          type: 'assistant',
+          session_id: 'native-codebuddy',
+          parent_tool_use_id: null,
+          message: { model: 'served-model', content: [{ type: 'text', text: '{}' }] },
+        };
+        yield {
+          type: 'result',
+          subtype: 'success',
+          session_id: 'native-codebuddy',
+          is_error: false,
+          result: '{}',
+          usage: { input_tokens: 2 * opened.length, output_tokens: 2 * opened.length },
+          _meta: {
+            'codebuddy.ai/turnUsage': {
+              scope: 'turn',
+              total: { usage: { input_tokens: 2, output_tokens: 2 } },
+            },
+          },
+        };
+      },
+    };
+  };
+  const sdk = {
+    unstable_v2_createSession: (options: Options) => session(options),
+    unstable_v2_resumeSession: (id: string, options: Options) => session(options, id),
+  };
+  const services = {
+    team: {
+      type: 'openai-compatible' as const,
+      baseURL: 'https://gateway.invalid/v1',
+      model: 'service-default',
+      apiKey: 'fixture-key',
+    },
+  };
+  for (const service of [undefined, 'team'] as const) {
+    opened.length = 0;
+    const calls: AgentCall[] = [];
+    const prompts: string[] = [];
+    const provider = new AnyAgentModelProvider({
+      client: 'codebuddy',
+      role: 'labeler',
+      stateDirectory: await storage(t),
+      adapter: (effort) => codebuddyAdapter(async () => sdk, effort),
+      ...(service ? { service, services } : {}),
+      onStart: async (_request, prompt) => {
+        prompts.push(prompt);
+      },
+      onResult: async (call) => {
+        calls.push(call);
+      },
+    });
+    try {
+      const response = await provider.generate({ ...request, effort: 'low' }, ctx);
+      await provider.generate(
+        {
+          ...request,
+          effort: 'high',
+          messages: [
+            ...request.messages,
+            { role: 'assistant', content: '{}' },
+            { role: 'user', content: 'fix it' },
+          ],
+        },
+        ctx,
+      );
+      assert.equal(response.model, 'served-model');
+      assert.equal(response.outputTokens, 2, 'usage covers the turn, not the session');
+      assert.deepEqual(
+        calls.map((c) => [c.identitySource, c.nativeSessionId, c.continued]),
+        [
+          ['sdk-reported', 'native-codebuddy', false],
+          ['sdk-reported', 'native-codebuddy', true],
+        ],
+      );
+      assert.ok(!prompts[0]!.includes('<system>'), 'the system prompt reaches CodeBuddy');
+      assert.equal(prompts[1], 'fix it');
+      assert.deepEqual(
+        opened.map((o) => [o.resume, o.options.effort]),
+        [
+          [undefined, 'low'],
+          ['native-codebuddy', 'high'],
+        ],
+      );
+      const { options } = opened[0]!;
+      assert.equal(options.systemPrompt, 'Read text only.');
+      assert.deepEqual(options.tools, []);
+      assert.deepEqual(options.mcpServers, {});
+      assert.deepEqual(options.settingSources, []);
+      assert.equal(options.model, 'alias');
+      assert.equal(options.env?.CODEBUDDY_CONFIG_DIR, before.CODEBUDDY_CONFIG_DIR);
+      assert.equal(options.env?.CODEBUDDY_CODE_MAX_OUTPUT_TOKENS, '10');
+      assert.equal(options.env?.CODEBUDDY_API_KEY, service ? 'fixture-key' : undefined);
+      assert.equal(
+        options.env?.CODEBUDDY_BASE_URL,
+        service ? 'https://gateway.invalid/v1' : undefined,
+      );
+    } finally {
+      await provider.close();
+    }
+  }
+  assert.deepEqual({ ...process.env }, before);
+  assert.throws(
+    () =>
+      validateServiceBindings({ team: { ...services.team, type: 'anthropic-compatible' } }, [
+        { client: 'codebuddy', service: 'team' },
+      ]),
+    /not compatible with codebuddy/,
+  );
 });
 
 test('unspecified models remain absent, survive resume, and are never invented in call metadata', async (t) => {
@@ -566,7 +699,7 @@ test('named service configuration requires environment references and clean cred
   );
 });
 
-for (const client of ['claude', 'codex', 'pi', 'cursor'] as const) {
+for (const client of ['claude', 'codex', 'pi', 'cursor', 'codebuddy'] as const) {
   test(`${client} keeps isolated sessions and resumes across provider instances`, async (t) => {
     const stateDirectory = await storage(t);
     const before = { ...process.env };
@@ -627,7 +760,7 @@ for (const client of ['claude', 'codex', 'pi', 'cursor'] as const) {
 test('different backends and concurrent providers never share session directories', async (t) => {
   const stateDirectory = await storage(t);
   const workspaces: string[] = [];
-  const clients: AgentClient[] = ['claude', 'codex', 'pi', 'cursor', 'claude'];
+  const clients: AgentClient[] = ['claude', 'codex', 'pi', 'cursor', 'codebuddy', 'claude'];
   await Promise.all(
     clients.map(async (client) => {
       const provider = new AnyAgentModelProvider({

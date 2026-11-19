@@ -7,14 +7,14 @@ inspectable goal structures, evidence-backed summaries, and readable views.
 
 ## Current status
 
-This branch supports a local web app that finds Claude Code, Codex and Cursor sessions,
+This branch supports a local web app that finds Claude Code, Codex, Cursor and WorkBuddy sessions,
 analyzes completed or still-running ones and shows each goal tree as it is built,
 plus a complete command from a raw log to an offline page with timeline replay.
 Model analysis uses AnyAgent. The general plugin host is still under development.
 
 - Implemented infrastructure: npm workspaces, strict TypeScript builds, a small
   explicit plugin registry, CLI help/version, and architecture checks.
-- Implemented trajectory processing: Claude Code, Codex and Cursor JSONL source plugins,
+- Implemented trajectory processing: Claude Code, Codex, Cursor and WorkBuddy JSONL source plugins,
   deterministic action grouping, intent excerpts for independent checks, and
   a persistent work directory with file-based checkpoints for automatic resume.
   See the [usage example](plugins/README.md).
@@ -85,8 +85,8 @@ npm run serve -- --port 9000 --open
 The command prints a local address; open it in a browser. Press `Ctrl+C` to stop
 the service. On the first visit, the Sessions page asks before scanning and names
 the folders it reads. The scan runs on this computer, makes no model calls and
-uploads nothing; it converts every Claude Code, Codex and Cursor session into TraceMetis
-events and actions under `~/.tracemetis/sessions`. To convert one log instead,
+uploads nothing; it converts every Claude Code, Codex, Cursor and WorkBuddy session into
+TraceMetis events and actions under `~/.tracemetis/sessions`. To convert one log instead,
 enter its path under **Add one session file**.
 
 Cursor agent transcripts (`~/.cursor/projects/<workspace>/agent-transcripts/`) record
@@ -95,6 +95,12 @@ actions therefore carry no results, user requests are timed to the minute from t
 harness's stamp, and the workspace is recovered from the project folder name. A side chat
 under `subagents/` starts with a copy of its parent's conversation; that copy is skipped,
 so a side chat shows only its own requests.
+
+WorkBuddy keeps each conversation in `~/.workbuddy/projects/<project>/<id>.jsonl`
+(`WORKBUDDY_CONFIG_DIR` moves the folder). The request is the text inside `<user_query>`;
+reminders, task notices and compaction summaries sent as user messages are kept as
+context, and a tool counts as failed when it reports an error or a nonzero exit code.
+Subagent logs under `<id>/subagents/` are not listed; import one by path to see it alone.
 
 Select one, several or all sessions, then choose **Analyze** for completed logs or
 **Watch live** for an agent that is still running; a session that already has a tree goes on
@@ -466,18 +472,23 @@ artifact layout, EOF behavior and validation procedure.
 
 ### Agent backends and persistent sessions
 
-`--engine anyagent` supports the agents `claude`, `codex`, `pi` and
-`cursor`. Each batch starts a labeler; fix rounds continue its session. Naming
+`--engine anyagent` supports the agents `claude`, `codex`, `pi`, `cursor` and
+`codebuddy`. Each batch starts a labeler; fix rounds continue its session. Naming
 and each consolidation run in their own sessions with their stage's agent and
 model. Each request carries a reasoning effort (see [stages](#stages-agents-and-models)).
-Claude applies it through the SDK and the CLI's `--effort`, and the Codex CLI
-through `model_reasoning_effort`; the other SDK backends keep their configured
-effort. With Claude on user settings, the SDK system prompt is
-not delivered, so the instructions are placed in a `<system>` block at the top
-of the first prompt instead (`inlineInstructions`). The SDK profile disables tools,
-interactive requests and project context. Claude, Pi and Cursor SDKs are installed
-with the plugin. Codex needs `codex` on PATH with environment-free App Server
-threads (tested with 0.167.2).
+Claude applies it through the SDK and the CLI's `--effort`, CodeBuddy through the
+`--effort` of each turn's session, and the Codex CLI through `model_reasoning_effort`;
+the other SDK backends keep their configured effort. With Claude on user settings,
+the SDK system prompt is not delivered, so the instructions are placed in a `<system>`
+block at the top of the first prompt instead (`inlineInstructions`). The SDK profile
+disables tools, interactive requests and project context. Claude, Pi, Cursor and
+CodeBuddy SDKs are installed with the plugin. Codex needs `codex` on PATH with
+environment-free App Server threads (tested with 0.167.2).
+
+CodeBuddy runs the CodeBuddy Code SDK (`@tencent-ai/agent-sdk`) with your CodeBuddy
+login and `CODEBUDDY_CONFIG_DIR` (default `~/.codebuddy`), where its transcripts stay.
+The instructions replace its system prompt; no tools, MCP servers, settings or
+`CODEBUDDY.md` memory reach the session.
 
 AnyAgent records and workspaces use `~/.tracemetis/agents/<backend>/`:
 
@@ -501,16 +512,16 @@ provider disables Claude user settings for that call and uses the provider's
 credentials. Child environment overrides never mutate the host's `process.env`.
 
 Providers come from the saved configuration. Claude uses Anthropic
-Messages, Codex uses Responses, and Pi supports Chat Completions and Anthropic
-Messages. Cursor does not support custom endpoints.
+Messages, Codex uses Responses, CodeBuddy uses Chat Completions, and Pi supports
+Chat Completions and Anthropic Messages. Cursor does not support custom endpoints.
 
 The default engine is AnyAgent. The optional `--engine cli` supports Claude and
 Codex and also inherits user configuration. Every call starts an independent
 process and supplies the request context again. AnyAgent provides conversation
 continuation during labeler fix rounds.
 
-Reported usage is required. Claude requests an output-token limit; all four
-SDK backends and both CLI backends check output usage at completion. Input
+Reported usage is required. Claude and CodeBuddy request an output-token limit; all
+five SDK backends and both CLI backends check output usage at completion. Input
 usage is accounted after each response. The run budget covers labeling, user-turn
 decisions, consolidation and naming. A call that takes longer than 240 seconds
 fails and is retried. SDK metadata records run/session IDs and requested/reported model
@@ -558,23 +569,23 @@ original snapshot and attribution remain unchanged. See the
 
 ## Structure
 
-| Location               | Responsibility                                                    |
-| ---------------------- | ----------------------------------------------------------------- |
-| `packages/contracts`   | Framework-independent data and wire-format types                  |
-| `packages/core`        | Stage graph, ports and pipeline contracts                         |
-| `packages/plugin-sdk`  | Extension points, configuration and lifecycle contracts           |
-| `packages/runtime`     | Explicit registration and composition boundaries                  |
-| `packages/cli`         | The `tracemetis` executable                                       |
-| `plugins/template`     | Independently packaged, compile-checked authoring template        |
-| `plugins/trajectory`   | Claude Code, Codex and Cursor sources, actions and document facts |
-| `plugins/local-store`  | Local file storage and revision-checked commits                   |
-| `plugins/presentation` | Display text from names and three-turn node details               |
-| `plugins/web`          | Local web app, live tree viewer and offline page export           |
-| `viewer`               | Viewer requirements; implemented in `plugins/web`                 |
-| `schemas`              | Plan for runtime validation of external data                      |
-| `evals`                | Separate model-quality and reader-task evaluation plan            |
-| `tests`                | Package boundaries, registry behavior and type contracts          |
-| `tooling`              | Package dependency rules shared by tests and lint                 |
+| Location               | Responsibility                                                               |
+| ---------------------- | ---------------------------------------------------------------------------- |
+| `packages/contracts`   | Framework-independent data and wire-format types                             |
+| `packages/core`        | Stage graph, ports and pipeline contracts                                    |
+| `packages/plugin-sdk`  | Extension points, configuration and lifecycle contracts                      |
+| `packages/runtime`     | Explicit registration and composition boundaries                             |
+| `packages/cli`         | The `tracemetis` executable                                                  |
+| `plugins/template`     | Independently packaged, compile-checked authoring template                   |
+| `plugins/trajectory`   | Claude Code, Codex, Cursor and WorkBuddy sources, actions and document facts |
+| `plugins/local-store`  | Local file storage and revision-checked commits                              |
+| `plugins/presentation` | Display text from names and three-turn node details                          |
+| `plugins/web`          | Local web app, live tree viewer and offline page export                      |
+| `viewer`               | Viewer requirements; implemented in `plugins/web`                            |
+| `schemas`              | Plan for runtime validation of external data                                 |
+| `evals`                | Separate model-quality and reader-task evaluation plan                       |
+| `tests`                | Package boundaries, registry behavior and type contracts                     |
+| `tooling`              | Package dependency rules shared by tests and lint                            |
 
 Dependency direction:
 

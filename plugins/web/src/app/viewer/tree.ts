@@ -14,14 +14,7 @@ export interface TreeHandlers {
   toggle(key: string, open: boolean): void;
   focus(key: string): void;
   expandList(key: string): void;
-  /** The scale changed, by the wheel or a button. */
-  zoomed(scale: number): void;
 }
-
-const MIN_ZOOM = 0.2;
-const MAX_ZOOM = 2;
-/** Pointer travel before a press on the canvas becomes a pan instead of a click. */
-const PAN_THRESHOLD = 4;
 
 export interface TreeRender {
   readonly model: TreeModel;
@@ -69,7 +62,6 @@ export class TreeView {
   private readonly overlay: HTMLElement;
   private elements = new Map<string, HTMLElement>();
   private parents = new Map<string, string | undefined>();
-  private zoom = 1;
   private last: TreeRender | undefined;
 
   constructor(private readonly handlers: TreeHandlers) {
@@ -86,60 +78,6 @@ export class TreeView {
     });
     new ResizeObserver(() => this.fitSizer()).observe(this.content);
     new ResizeObserver(() => this.fitSizer()).observe(this.element);
-    this.element.addEventListener('wheel', (event) => this.wheel(event), { passive: false });
-    this.element.addEventListener('pointerdown', (event) => this.pan(event));
-  }
-
-  /** The wheel zooms around the pointer; Shift+wheel and sideways swipes still scroll. */
-  private wheel(event: WheelEvent) {
-    if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
-    event.preventDefault();
-    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.element.clientHeight : 1;
-    const delta = Math.max(-100, Math.min(100, event.deltaY * unit));
-    this.zoomTo(this.zoom * Math.exp(-delta * 0.0015), event.clientX, event.clientY);
-  }
-
-  /** Dragging the canvas, or a block, moves the view; a press that does not move is a click. */
-  private pan(event: PointerEvent) {
-    if (event.button !== 0 || event.pointerType === 'touch') return;
-    if ((event.target as Element).closest('[data-act], a, button, input, textarea, select')) return;
-    const view = this.element;
-    const start = {
-      x: event.clientX,
-      y: event.clientY,
-      left: view.scrollLeft,
-      top: view.scrollTop,
-    };
-    let moved = false;
-    const move = (e: PointerEvent) => {
-      const dx = e.clientX - start.x;
-      const dy = e.clientY - start.y;
-      if (!moved) {
-        if (Math.hypot(dx, dy) < PAN_THRESHOLD) return;
-        moved = true;
-        view.setPointerCapture(e.pointerId);
-        view.classList.add('panning');
-      }
-      view.scrollLeft = start.left - dx;
-      view.scrollTop = start.top - dy;
-    };
-    const swallow = (e: Event) => {
-      e.stopPropagation();
-      e.preventDefault();
-    };
-    const end = () => {
-      view.removeEventListener('pointermove', move);
-      view.removeEventListener('pointerup', end);
-      view.removeEventListener('pointercancel', end);
-      if (!moved) return;
-      view.classList.remove('panning');
-      // The click that ends a pan must not select the block under the pointer.
-      view.addEventListener('click', swallow, { capture: true, once: true });
-      setTimeout(() => view.removeEventListener('click', swallow, { capture: true }), 0);
-    };
-    view.addEventListener('pointermove', move);
-    view.addEventListener('pointerup', end);
-    view.addEventListener('pointercancel', end);
   }
 
   private click(event: Event) {
@@ -159,45 +97,10 @@ export class TreeView {
     if (key) this.handlers.select(key);
   }
 
-  get scale() {
-    return this.zoom;
-  }
-
-  setZoom(zoom: number) {
-    this.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
-    if (Math.abs(this.zoom - 1) < 0.001) this.zoom = 1;
-    this.content.style.transform = this.zoom === 1 ? '' : `scale(${this.zoom})`;
-    this.fitSizer();
-    this.handlers.zoomed(this.zoom);
-  }
-
-  /** Zooms keeping the point under (clientX, clientY), or the middle of the canvas, in place. */
-  zoomTo(zoom: number, clientX?: number, clientY?: number) {
-    const view = this.element;
-    const rect = view.getBoundingClientRect();
-    const ox = clientX === undefined ? view.clientWidth / 2 : clientX - rect.left;
-    const oy = clientY === undefined ? view.clientHeight / 2 : clientY - rect.top;
-    const x = (view.scrollLeft + ox) / this.zoom;
-    const y = (view.scrollTop + oy) / this.zoom;
-    this.setZoom(zoom);
-    view.scrollLeft = x * this.zoom - ox;
-    view.scrollTop = y * this.zoom - oy;
-  }
-
-  /** Scale so the whole tree width fits the canvas, without enlarging it. */
-  fit() {
-    const width = this.layer.scrollWidth || 1;
-    const height = this.layer.scrollHeight || 1;
-    const w = this.element.clientWidth - 24;
-    const hgt = this.element.clientHeight - 24;
-    this.setZoom(Math.min(1, w / width, Math.max(w / width, hgt / height)));
-  }
-
   private fitSizer() {
-    const width = this.element.clientWidth / this.zoom;
-    this.content.style.minWidth = `${Math.floor(width)}px`;
-    this.sizer.style.width = `${this.content.offsetWidth * this.zoom}px`;
-    this.sizer.style.height = `${this.content.offsetHeight * this.zoom}px`;
+    this.content.style.minWidth = `${this.element.clientWidth}px`;
+    this.sizer.style.width = `${this.content.offsetWidth}px`;
+    this.sizer.style.height = `${this.content.offsetHeight}px`;
   }
 
   reveal(key: string) {
@@ -205,10 +108,10 @@ export class TreeView {
     if (!element) return;
     const box = this.box(element);
     const view = this.element;
-    const left = box.x * this.zoom;
-    const top = box.y * this.zoom;
-    const right = left + box.w * this.zoom;
-    const bottom = top + Math.min(box.h * this.zoom, view.clientHeight * 0.6);
+    const left = box.x;
+    const top = box.y;
+    const right = left + box.w;
+    const bottom = top + Math.min(box.h, view.clientHeight * 0.6);
     const x =
       left < view.scrollLeft
         ? left - 24
@@ -229,10 +132,10 @@ export class TreeView {
     const base = this.content.getBoundingClientRect();
     const rect = element.getBoundingClientRect();
     return {
-      x: (rect.left - base.left) / this.zoom,
-      y: (rect.top - base.top) / this.zoom,
-      w: rect.width / this.zoom,
-      h: rect.height / this.zoom,
+      x: rect.left - base.left,
+      y: rect.top - base.top,
+      w: rect.width,
+      h: rect.height,
     };
   }
 

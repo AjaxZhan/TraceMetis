@@ -1,17 +1,8 @@
 import type { JsonValue, TraceSource } from '@tracemetis/core';
 import { discoverCodex } from './discover.js';
-import { contentText, object, record, string, type JsonObject } from './json.js';
+import { contentText, object, record, string, toolArguments, type JsonObject } from './json.js';
 import { jsonlSource, recordSourceDirectory, type Decode, type Observation } from './jsonl.js';
 import { sourcePlugin } from './plugin.js';
-
-function argumentsOf(value: JsonValue | undefined): JsonValue {
-  if (typeof value !== 'string') return value ?? null;
-  try {
-    return JSON.parse(value) as JsonValue;
-  } catch {
-    return value;
-  }
-}
 
 // Match an entire harness-supplied block. A real request can share a message with one.
 function contextBlock(block: JsonValue): boolean {
@@ -62,7 +53,7 @@ function response(item: JsonObject, offset: number): Observation[] {
       const name = string(item.name) ?? String(item.type);
       const input =
         item.type === 'function_call'
-          ? argumentsOf(item.arguments)
+          ? toolArguments(item.arguments)
           : (item.input ?? item.action ?? null);
       return [{ key, ...callId, kind: 'tool-call', payload: { name, input } }];
     }

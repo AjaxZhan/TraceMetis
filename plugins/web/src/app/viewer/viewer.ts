@@ -24,8 +24,6 @@ export interface ViewerData {
 }
 
 const LEVELS: readonly Level[] = ['auto', 0, 1, 2, 3, 'all'];
-const ZOOM_STEP = 1.2;
-const ZOOM_HIDE_MS = 1500;
 
 const LEVEL_TEXT: Record<string, { label: string; title: string }> = {
   auto: {
@@ -67,9 +65,6 @@ export class Viewer {
   private readonly detail: HTMLElement;
   private readonly crumbs: HTMLElement;
   private readonly levels: HTMLElement;
-  private readonly zoomLabel: HTMLElement;
-  private readonly zoomControls: HTMLElement;
-  private zoomTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly status: HTMLElement;
   private readonly search: HTMLInputElement;
   private readonly resize: ResizeObserver;
@@ -87,10 +82,6 @@ export class Viewer {
       expandList: (key) => {
         this.fullLists.add(key);
         this.render(true);
-      },
-      zoomed: (scale) => {
-        this.zoomLabel.textContent = `${Math.round(scale * 100)}%`;
-        this.showZoom();
       },
     });
     this.timeline = new Timeline({
@@ -131,7 +122,6 @@ export class Viewer {
         ),
       ),
     );
-    this.zoomLabel = h('span', { class: 'zoom-label' }, '100%');
     this.search = h('input', {
       class: 'search',
       type: 'search',
@@ -143,17 +133,6 @@ export class Viewer {
       },
     });
     this.status = h('div', { class: 'canvas-status', role: 'status' });
-    const button = (label: string, title: string, onclick: () => void) =>
-      h('button', { type: 'button', title, 'aria-label': title, onclick }, label);
-    this.zoomControls = h(
-      'div',
-      { class: 'zoom-controls', role: 'group', 'aria-label': 'Zoom' },
-      button('−', 'Zoom out (−)', () => this.zoomBy(1 / ZOOM_STEP)),
-      this.zoomLabel,
-      button('+', 'Zoom in (+)', () => this.zoomBy(ZOOM_STEP)),
-      button('⟲', 'Back to actual size', () => this.tree.zoomTo(1)),
-      button('⤢', 'Fit the tree to the window', () => this.tree.fit()),
-    );
     const bar = h(
       'div',
       { class: 'viewer-bar' },
@@ -179,13 +158,7 @@ export class Viewer {
       h(
         'div',
         { class: 'viewer-body' },
-        h(
-          'div',
-          { class: 'viewer-main', onmousemove: () => this.showZoom() },
-          this.tree.element,
-          this.status,
-          this.zoomControls,
-        ),
+        h('div', { class: 'viewer-main' }, this.tree.element, this.status),
         this.detail,
       ),
       this.timeline.element,
@@ -208,7 +181,6 @@ export class Viewer {
   destroy() {
     this.pause();
     this.resize.disconnect();
-    clearTimeout(this.zoomTimer);
   }
 
   load(data: ViewerData) {
@@ -486,17 +458,6 @@ export class Viewer {
     this.render(true);
   }
 
-  private zoomBy(factor: number) {
-    this.tree.zoomTo(this.tree.scale * factor);
-  }
-
-  /** The zoom buttons show while the pointer moves over the canvas, then fade out. */
-  private showZoom() {
-    this.zoomControls.classList.add('shown');
-    clearTimeout(this.zoomTimer);
-    this.zoomTimer = setTimeout(() => this.zoomControls.classList.remove('shown'), ZOOM_HIDE_MS);
-  }
-
   private key(event: KeyboardEvent) {
     const target = event.target as HTMLElement;
     if (target.closest('input, select, textarea, dialog')) {
@@ -541,11 +502,6 @@ export class Viewer {
         return this.setLevel('auto');
       case 'e':
         return this.setLevel('all');
-      case '+':
-      case '=':
-        return this.zoomBy(ZOOM_STEP);
-      case '-':
-        return this.zoomBy(1 / ZOOM_STEP);
       case 'Escape':
         if (this.focus) this.setFocus(this.shown?.goals.get(this.focus)?.parent ?? undefined);
         else if (this.selected) this.select(this.selected);

@@ -98,8 +98,9 @@ each row is marked "Run 2 of 3", and an analysis page links to the other runs.
 
 The first visit to Sessions asks before reading anything. The request names the exact
 directories a scan reads (Claude Code `~/.claude/projects`, Codex `~/.codex/sessions` and
-`~/.codex/archived_sessions`, following `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, and Cursor
-`~/.cursor/projects`), where results
+`~/.codex/archived_sessions`, following `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, Cursor
+`~/.cursor/projects`, and WorkBuddy `~/.workbuddy/projects`, following `WORKBUDDY_CONFIG_DIR`),
+where results
 are stored, and that scanning makes no model calls and uploads nothing. The decision is saved
 in `sessions/consent.json`; a single file can be imported without granting it.
 
@@ -155,11 +156,6 @@ Each committed batch is diffed against the frame on screen by goal ID.
 Effects play when a live batch arrives and when stepping through the timeline. With
 `prefers-reduced-motion`, boxes appear without motion. The batch in flight is shown as a
 hatched segment on the timeline and an "Analyzing actions N–M…" indicator on the canvas.
-
-The mouse wheel zooms the tree around the pointer, from 20% to 200%; Shift+wheel scrolls
-sideways, and dragging the canvas or a block moves the view. Zoom out, zoom in, back to 100%
-and fit-to-window buttons appear in the canvas's lower right corner while the mouse moves, and
-fade out when it rests; `+` and `-` zoom from the keyboard.
 
 ### Timeline replay
 

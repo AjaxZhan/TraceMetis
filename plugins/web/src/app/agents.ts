@@ -11,6 +11,7 @@ const CLIENTS: Readonly<Record<string, string>> = {
   codex: 'Codex',
   pi: 'Pi',
   cursor: 'Cursor',
+  codebuddy: 'CodeBuddy',
 };
 
 const SHORT: Readonly<Record<AnalysisStage, string>> = {

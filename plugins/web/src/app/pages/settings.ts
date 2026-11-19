@@ -1048,7 +1048,7 @@ export const settingsPage: Page = (container, ctx) => {
         h(
           'p',
           { class: 'muted' },
-          'Turning the log into actions is mechanical. The other stages each run on a coding agent and a model; a stage without its own choice uses the default. Without a provider, the agent’s own login serves the model. With one, Discover models lists what it serves; any name can be typed, listed or not. Only Claude and the Codex command honor the thinking effort.',
+          'Turning the log into actions is mechanical. The other stages each run on a coding agent and a model; a stage without its own choice uses the default. Without a provider, the agent’s own login serves the model. With one, Discover models lists what it serves; any name can be typed, listed or not. Only Claude, CodeBuddy and the Codex command honor the thinking effort.',
         ),
         field(
           'New analyses propose',
@@ -1090,7 +1090,7 @@ export const settingsPage: Page = (container, ctx) => {
         h(
           'p',
           { class: 'muted' },
-          'Optional. By default the agent uses its own login. A provider sends requests through an API gateway or another compatible endpoint. Claude needs an Anthropic Messages endpoint; Codex needs a Responses endpoint.',
+          'Optional. By default the agent uses its own login. A provider sends requests through an API gateway or another compatible endpoint. Claude needs an Anthropic Messages endpoint; Codex needs a Responses endpoint; CodeBuddy needs a Chat Completions endpoint.',
         ),
         tabbed(
           'provider',
