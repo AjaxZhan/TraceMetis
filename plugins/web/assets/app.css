@@ -2043,6 +2043,7 @@ pre.log {
 .node {
   --st: var(--faint);
   position: relative;
+  cursor: pointer;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface);
@@ -2277,6 +2278,7 @@ pre.log {
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   background: var(--surface);
+  box-shadow: 0 0 0 4px var(--surface);
   color: var(--muted);
   cursor: pointer;
 }

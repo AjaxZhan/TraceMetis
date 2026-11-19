@@ -73,15 +73,19 @@ export class TreeView {
     this.element = h('div', { class: 'tree-canvas', tabindex: '-1' }, this.sizer);
     this.element.addEventListener('click', (event) => this.click(event));
     this.element.addEventListener('dblclick', (event) => {
-      const key = (event.target as Element).closest<HTMLElement>('.head')?.parentElement?.dataset
-        .key;
-      if (key?.startsWith('g:')) handlers.focus(key);
+      const target = event.target as Element;
+      if (target.closest('[data-act]')) return;
+      const key = target.closest<HTMLElement>('.node')?.dataset.key;
+      const node = key ? this.last?.model.goals.get(key) : undefined;
+      if (!key || !node?.children.length || key === this.last?.focus) return;
+      getSelection()?.removeAllRanges();
+      handlers.focus(key);
     });
     new ResizeObserver(() => this.fitSizer()).observe(this.content);
     new ResizeObserver(() => this.fitSizer()).observe(this.element);
   }
 
-  private click(event: Event) {
+  private click(event: MouseEvent) {
     const target = event.target as Element;
     const action = target.closest<HTMLElement>('[data-act]');
     if (action) {
@@ -94,8 +98,9 @@ export class TreeView {
       else if (action.dataset.act === 'focus') this.handlers.focus(key);
       return;
     }
-    const head = target.closest<HTMLElement>('.head');
-    const key = head?.parentElement?.dataset.key;
+    // The second click of a double-click would undo the selection the first one made.
+    if (event.detail > 1) return;
+    const key = target.closest<HTMLElement>('.node')?.dataset.key;
     if (key) this.handlers.select(key);
   }
 
@@ -298,7 +303,7 @@ export class TreeView {
             'data-key': node.key,
             title: 'Show only this block and what is inside it (double-click or F)',
           },
-          iconic('screen-full', 'Focus on this block'),
+          iconic('move-diagonal', 'Focus on this block'),
         ),
     );
   }

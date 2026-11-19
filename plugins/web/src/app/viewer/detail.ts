@@ -464,7 +464,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
                 title: 'Show only this block and what is inside it (double-click or F)',
                 onclick: () => ctx.focus(key),
               },
-              icon('screen-full'),
+              icon('move-diagonal'),
               'Focus on this block',
             ),
           write,

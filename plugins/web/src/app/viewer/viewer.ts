@@ -564,7 +564,7 @@ export class Viewer {
           title: 'Show the block that contains this one (Esc)',
           onclick: () => this.zoomOut(),
         },
-        iconic('screen-normal', 'Back to the parent block'),
+        iconic('minimize-2', 'Back to the parent block'),
       ),
       h(
         'button',
