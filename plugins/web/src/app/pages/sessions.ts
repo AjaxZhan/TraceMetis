@@ -694,7 +694,7 @@ export const sessionsPage: Page = (container, ctx) => {
                     ? `Latest analysis · ${STATE_LABEL[latest.state]} · ${stamp(latest.createdAt)}`
                     : 'Latest analysis',
                 },
-                iconic('eye', 'View'),
+                iconic('search', 'View'),
               ),
         next,
         latestId && followButton(s, () => void load()),
@@ -707,8 +707,8 @@ export const sessionsPage: Page = (container, ctx) => {
               title: 'All analyses of this session',
             },
             icon('history'),
-            h('span', { class: 'n' }, count),
-            h('span', { class: 'label' }, 'runs'),
+            h('span', { class: 'n', 'aria-hidden': 'true' }, count),
+            h('span', { class: 'label' }, `${count} runs`),
           ),
         !reason &&
           !running &&

@@ -147,7 +147,7 @@ export function analysisButtons(s: AnalysisSummary, options: ButtonOptions): HTM
           href: `#/analysis/${encodeURIComponent(s.id)}`,
           title: 'Open the goal tree, the details and the timeline',
         },
-        iconic('eye', 'Open'),
+        iconic('search', 'Open'),
       ),
     );
   if (s.managed && active(s))
