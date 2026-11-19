@@ -2268,11 +2268,22 @@ pre.log {
   align-items: center;
   gap: 1px;
   margin-left: 4px;
+  padding: 1px 2px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
   vertical-align: -2px;
   color: color-mix(in srgb, var(--accent) 85%, transparent);
+  font: inherit;
   font-size: 10px;
   font-weight: 600;
   line-height: 1;
+  cursor: pointer;
+}
+
+.user-mark:hover {
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 
 .user-mark .icon {
@@ -2905,6 +2916,30 @@ pre.log {
 
 .blk + .blk {
   margin-top: 8px;
+}
+
+.user-msg {
+  margin: 0;
+  padding: 7px 10px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+  background: var(--accent-soft);
+}
+
+.user-msg + .user-msg {
+  margin-top: 8px;
+}
+
+.user-msg .link {
+  font: 11px/18px var(--mono);
+}
+
+.user-msg p {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 blockquote.blk {

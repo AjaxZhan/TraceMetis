@@ -1,7 +1,7 @@
 import { analyzingText, detailsText } from '../agents.js';
 import type { Action, Presentation, TimelineFrame } from '@tracemetis/core';
 import type { ActionDetail, AnalysisSummary } from '../../shared/protocol.js';
-import { h, plural, replace } from '../dom.js';
+import { h, plural, reducedMotion, replace } from '../dom.js';
 import { iconic, type IconName } from '../icons.js';
 import { renderDetail, showAction } from './detail.js';
 import { diffModels, notable, type Change } from './diff.js';
@@ -86,6 +86,7 @@ export class Viewer {
         this.render(true);
       },
       focus: (key) => this.zoomIn(key),
+      showUsers: (key) => this.showUsers(key),
       expandList: (key) => {
         this.fullLists.add(key);
         this.render(true);
@@ -326,7 +327,6 @@ export class Viewer {
           -1,
           [],
         ),
-        actions: [],
         open: new Set(),
         fullLists: new Set(),
         changes: new Map(),
@@ -359,7 +359,6 @@ export class Viewer {
     });
     this.tree.render({
       model,
-      actions: this.actions,
       previous,
       open,
       fullLists: this.level === 'all' ? new Set(model.goals.keys()) : this.fullLists,
@@ -435,6 +434,13 @@ export class Viewer {
   private zoomIn(key: string) {
     this.selected = key;
     this.setFocus(key);
+  }
+
+  private showUsers(key: string) {
+    if (this.selected !== key) this.select(key);
+    this.detail
+      .querySelector('.d-users')
+      ?.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' });
   }
 
   private zoomOut() {

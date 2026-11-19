@@ -255,6 +255,32 @@ function historySection(ctx: DetailContext, key: string): Child {
   );
 }
 
+/** What the user said midway that led to this block, in their own words. */
+function userMessages(ctx: DetailContext, indexes: readonly number[]): Child {
+  if (!indexes.length) return null;
+  return h(
+    'section',
+    { class: 'd-sec d-users' },
+    h('h3', null, indexes.length > 1 ? `User messages (${indexes.length})` : 'User message'),
+    indexes.map((i) =>
+      h(
+        'blockquote',
+        { class: 'user-msg' },
+        h(
+          'button',
+          {
+            class: 'link',
+            title: `Show action #${i} with its events`,
+            onclick: () => ctx.openAction(i),
+          },
+          `#${i}`,
+        ),
+        h('p', null, ctx.actions[i - 1]?.description ?? ''),
+      ),
+    ),
+  );
+}
+
 function actionList(ctx: DetailContext, indexes: readonly number[], title: string): Child {
   if (!indexes.length) return null;
   const shown = indexes.slice(0, 60);
@@ -469,6 +495,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
             ),
           write,
         ),
+      userMessages(ctx, node.users),
       card?.sections.map((s) =>
         section(
           s.heading,

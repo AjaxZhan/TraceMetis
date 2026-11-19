@@ -1,4 +1,3 @@
-import type { Action } from '@tracemetis/core';
 import { h, plural, reducedMotion } from '../dom.js';
 import { iconic } from '../icons.js';
 import { notable, type Change } from './diff.js';
@@ -15,12 +14,12 @@ export interface TreeHandlers {
   select(key: string): void;
   toggle(key: string, open: boolean): void;
   focus(key: string): void;
+  showUsers(key: string): void;
   expandList(key: string): void;
 }
 
 export interface TreeRender {
   readonly model: TreeModel;
-  readonly actions: readonly Action[];
   readonly previous?: TreeModel | undefined;
   readonly open: ReadonlySet<string>;
   readonly fullLists: ReadonlySet<string>;
@@ -98,6 +97,7 @@ export class TreeView {
       else if (action.dataset.act === 'list') this.handlers.expandList(key);
       else if (action.dataset.act === 'select') this.handlers.select(key);
       else if (action.dataset.act === 'focus') this.handlers.focus(key);
+      else if (action.dataset.act === 'users') this.handlers.showUsers(key);
       return;
     }
     // The second click of a double-click would undo the selection the first one made.
@@ -232,7 +232,7 @@ export class TreeView {
     ];
     const element = h('div', { class: classes.filter(Boolean).join(' '), 'data-key': key });
     this.register(key, element, parent);
-    element.append(this.head(r, node, r.focus !== key));
+    element.append(this.head(node, r.focus !== key));
     if (node.result) element.append(h('div', { class: 'result' }, node.result));
     if (node.constraints.length)
       element.append(
@@ -247,7 +247,7 @@ export class TreeView {
     return element;
   }
 
-  private head(r: TreeRender, node: GoalNode, zoomable: boolean): HTMLElement {
+  private head(node: GoalNode, zoomable: boolean): HTMLElement {
     const goal = node.goal;
     const versions = goal.versions.length > 1 ? goal.versions.length : 0;
     return h(
@@ -270,7 +270,7 @@ export class TreeView {
           { class: 'st', title: STATUS_LABEL[goal.status] },
           STATUS_ICON[goal.status] ?? '',
         ),
-      h('span', { class: 'title' }, node.title, this.userMark(r, node)),
+      h('span', { class: 'title' }, node.title, this.userMark(node)),
       h(
         'span',
         { class: 'chips' },
@@ -310,16 +310,19 @@ export class TreeView {
     );
   }
 
-  private userMark(r: TreeRender, node: GoalNode) {
-    if (!node.users.length) return null;
-    const messages = node.users
-      .map((i) => `#${i} ${r.actions[i - 1]?.description ?? ''}`.trim())
-      .join('\n');
+  private userMark(node: GoalNode) {
+    const count = node.users.length;
+    if (!count) return null;
     return h(
-      'span',
-      { class: 'user-mark iconic', title: messages },
-      iconic('person', node.users.length > 1 ? 'User messages' : 'User message'),
-      node.users.length > 1 && h('span', { class: 'n' }, String(node.users.length)),
+      'button',
+      {
+        class: 'user-mark iconic',
+        'data-act': 'users',
+        'data-key': node.key,
+        title: 'Read them in the details',
+      },
+      iconic('person', plural(count, 'user message')),
+      count > 1 && h('span', { class: 'n', 'aria-hidden': 'true' }, String(count)),
     );
   }
 
