@@ -2155,6 +2155,16 @@ pre.log {
   flex-wrap: wrap;
 }
 
+/* Blocks keep their width in a row; the canvas scrolls instead of squeezing them. */
+.kids.columns > .node,
+.kids.columns > .stub {
+  flex: none;
+}
+
+.kids.columns > .stub {
+  width: auto;
+}
+
 .kids.stack {
   display: flex;
   flex-direction: column;
