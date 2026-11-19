@@ -90,6 +90,7 @@ export class TreeView {
       else if (action.dataset.act === 'open') this.handlers.toggle(key, true);
       else if (action.dataset.act === 'list') this.handlers.expandList(key);
       else if (action.dataset.act === 'select') this.handlers.select(key);
+      else if (action.dataset.act === 'focus') this.handlers.focus(key);
       return;
     }
     const head = target.closest<HTMLElement>('.head');
@@ -223,7 +224,7 @@ export class TreeView {
     ];
     const element = h('div', { class: classes.filter(Boolean).join(' '), 'data-key': key });
     this.register(key, element, parent);
-    element.append(this.head(node));
+    element.append(this.head(node, r.focus !== key));
     if (node.result) element.append(h('div', { class: 'result' }, node.result));
     if (node.constraints.length)
       element.append(
@@ -238,7 +239,7 @@ export class TreeView {
     return element;
   }
 
-  private head(node: GoalNode): HTMLElement {
+  private head(node: GoalNode, zoomable: boolean): HTMLElement {
     const goal = node.goal;
     const versions = goal.versions.length > 1 ? goal.versions.length : 0;
     return h(
@@ -286,6 +287,18 @@ export class TreeView {
             String(node.total),
           ),
       ),
+      zoomable &&
+        node.children.length > 0 &&
+        h(
+          'button',
+          {
+            class: 'zoom-in',
+            'data-act': 'focus',
+            'data-key': node.key,
+            title: 'Show only this block and what is inside it (double-click or F)',
+          },
+          'Zoom in',
+        ),
     );
   }
 

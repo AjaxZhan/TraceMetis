@@ -29,6 +29,8 @@ export interface DetailContext {
   readonly seek: (index: number) => void;
   readonly openAction: (index: number) => void;
   readonly focus: (key: string) => void;
+  /** The block the tree is zoomed into, if any. */
+  readonly focused?: string | undefined;
 }
 
 const basisLabel: Record<Claim['basis'], string> = {
@@ -292,7 +294,11 @@ function overview(ctx: DetailContext): HTMLElement {
   return h(
     'div',
     { class: 'detail-body' },
-    h('p', { class: 'hint' }, 'Select a block to see its details. Double-click to focus on it.'),
+    h(
+      'p',
+      { class: 'hint' },
+      'Select a block to see its details. Zoom in or double-click to show only what is inside it.',
+    ),
     section(
       'This batch',
       h(
@@ -444,19 +450,20 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
       ),
       node.result && h('p', { class: 'result-line' }, node.result),
       card?.summary ? claim(card.summary, ctx) : claim(g.outcome, ctx),
-      (node.children.length > 0 || write) &&
+      ((node.children.length > 0 && ctx.focused !== key) || write) &&
         h(
           'div',
           { class: 'd-actions' },
           node.children.length > 0 &&
+            ctx.focused !== key &&
             h(
               'button',
               {
                 class: 'button small',
-                title: 'Show only this block and what is inside it in the tree',
+                title: 'Show only this block and what is inside it (double-click or F)',
                 onclick: () => ctx.focus(key),
               },
-              'Focus on this block',
+              'Zoom in',
             ),
           write,
         ),

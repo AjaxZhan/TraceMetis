@@ -1954,6 +1954,10 @@ pre.log {
   color: var(--faint);
 }
 
+.crumbs .zoom-out {
+  flex: none;
+}
+
 .crumbs b,
 .crumbs .link {
   overflow: hidden;
@@ -2256,6 +2260,52 @@ pre.log {
 .chip.count {
   font-family: var(--mono);
   font-size: 10.5px;
+}
+
+/* Covers the chips instead of taking room, so the block keeps its size on hover. */
+.zoom-in {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  opacity: 0;
+  pointer-events: none;
+  padding: 1px 8px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.zoom-in:hover {
+  background: var(--accent-soft);
+}
+
+.head:hover > .zoom-in,
+.node.sel > .head > .zoom-in,
+.zoom-in:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Top-level boxes can be wider than the canvas, so the button sits by the title. */
+.node.d0 > .head > .title {
+  flex: 0 1 auto;
+}
+
+.node.d0 > .head > .chips {
+  order: 1;
+  margin-left: auto;
+}
+
+.node.d0 > .head > .zoom-in {
+  position: static;
+  flex: none;
+  margin-top: 1px;
 }
 
 .result {

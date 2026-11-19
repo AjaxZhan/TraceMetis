@@ -85,7 +85,7 @@ export class Viewer {
         this.overrides.set(key, open);
         this.render(true);
       },
-      focus: (key) => this.setFocus(key),
+      focus: (key) => this.zoomIn(key),
       expandList: (key) => {
         this.fullLists.add(key);
         this.render(true);
@@ -402,7 +402,8 @@ export class Viewer {
         this.go(index);
       },
       openAction: (index) => this.openAction(index),
-      focus: (key) => this.setFocus(key),
+      focus: (key) => this.zoomIn(key),
+      focused: this.focus,
     });
   }
 
@@ -426,6 +427,16 @@ export class Viewer {
     }
     this.render(true);
     if (this.selected) this.tree.reveal(this.selected);
+  }
+
+  /** The details follow the block the user zoomed into. */
+  private zoomIn(key: string) {
+    this.selected = key;
+    this.setFocus(key);
+  }
+
+  private zoomOut() {
+    if (this.focus) this.setFocus(this.shown?.goals.get(this.focus)?.parent ?? undefined);
   }
 
   private setFocus(key: string | undefined) {
@@ -504,7 +515,7 @@ export class Viewer {
         event.preventDefault();
         return this.search.focus();
       case 'f':
-        if (this.selected?.startsWith('g:')) this.setFocus(this.selected);
+        if (this.selected?.startsWith('g:')) this.zoomIn(this.selected);
         return;
       case '0':
       case '1':
@@ -516,7 +527,7 @@ export class Viewer {
       case 'e':
         return this.setLevel('all');
       case 'Escape':
-        if (this.focus) this.setFocus(this.shown?.goals.get(this.focus)?.parent ?? undefined);
+        if (this.focus) this.zoomOut();
         else if (this.selected) this.select(this.selected);
         return;
     }
@@ -549,6 +560,15 @@ export class Viewer {
       h(
         'button',
         {
+          class: 'button small zoom-out',
+          title: 'Show the parent block (Esc)',
+          onclick: () => this.zoomOut(),
+        },
+        'Zoom out',
+      ),
+      h(
+        'button',
+        {
           class: 'link',
           title: 'Show the whole tree again',
           onclick: () => this.setFocus(undefined),
@@ -561,7 +581,7 @@ export class Viewer {
           ? h('b', null, model.goals.get(key)!.title)
           : h(
               'button',
-              { class: 'link', title: 'Focus on this block', onclick: () => this.setFocus(key) },
+              { class: 'link', title: 'Zoom out to this block', onclick: () => this.setFocus(key) },
               model.goals.get(key)!.title,
             ),
       ]),
