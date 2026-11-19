@@ -560,11 +560,11 @@ export class Viewer {
       h(
         'button',
         {
-          class: 'button small zoom-out',
-          title: 'Show the parent block (Esc)',
+          class: 'button small iconic zoom-out',
+          title: 'Show the block that contains this one (Esc)',
           onclick: () => this.zoomOut(),
         },
-        'Zoom out',
+        iconic('screen-normal', 'Back to the parent block'),
       ),
       h(
         'button',
@@ -581,7 +581,7 @@ export class Viewer {
           ? h('b', null, model.goals.get(key)!.title)
           : h(
               'button',
-              { class: 'link', title: 'Zoom out to this block', onclick: () => this.setFocus(key) },
+              { class: 'link', title: 'Focus on this block', onclick: () => this.setFocus(key) },
               model.goals.get(key)!.title,
             ),
       ]),

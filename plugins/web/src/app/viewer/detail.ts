@@ -11,6 +11,7 @@ import type {
 } from '@tracemetis/core';
 import type { ActionDetail } from '../../shared/protocol.js';
 import { clock, h, modal, plural, stamp, type Child } from '../dom.js';
+import { icon } from '../icons.js';
 import { ancestors, goalKey, STATUS_LABEL, subtreeActions, type TreeModel } from './model.js';
 
 export interface DetailContext {
@@ -297,7 +298,7 @@ function overview(ctx: DetailContext): HTMLElement {
     h(
       'p',
       { class: 'hint' },
-      'Select a block to see its details. Zoom in or double-click to show only what is inside it.',
+      'Select a block to see its details. Double-click it, or use its focus button, to show only what is inside it.',
     ),
     section(
       'This batch',
@@ -463,7 +464,8 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
                 title: 'Show only this block and what is inside it (double-click or F)',
                 onclick: () => ctx.focus(key),
               },
-              'Zoom in',
+              icon('screen-full'),
+              'Focus on this block',
             ),
           write,
         ),

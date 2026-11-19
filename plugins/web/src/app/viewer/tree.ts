@@ -1,4 +1,5 @@
 import { h, plural, reducedMotion } from '../dom.js';
+import { iconic } from '../icons.js';
 import { notable, type Change } from './diff.js';
 import { slots } from './fold.js';
 import {
@@ -292,12 +293,12 @@ export class TreeView {
         h(
           'button',
           {
-            class: 'zoom-in',
+            class: 'zoom-in iconic',
             'data-act': 'focus',
             'data-key': node.key,
             title: 'Show only this block and what is inside it (double-click or F)',
           },
-          'Zoom in',
+          iconic('screen-full', 'Focus on this block'),
         ),
     );
   }

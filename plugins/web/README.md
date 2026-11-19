@@ -163,8 +163,8 @@ you folded it yourself.
 - **Collapse all** shows only the top blocks, `1`, `2` and `3` unfold that many levels below
   the top, **Expand all** unfolds everything including long lists, and **Auto** returns to the
   budget (keys `0`–`3`, `e` and `a`). The chevron on a box overrides any mode until the
-  mode changes. **Zoom in** on a hovered or selected box (or a double-click) shows only that subtree;
-  **Zoom out** (`Esc`) and the breadcrumb lead back out.
+  mode changes. The focus button on a hovered or selected box (or a double-click) shows only that
+  subtree; the back button by the breadcrumb (`Esc`) and the breadcrumb lead back out.
 - `Find a block` (`/`) searches goal titles and results and constraint text, and opens the
   paths to the matches.
 
@@ -188,7 +188,7 @@ hatched segment on the timeline and an "Analyzing actions N–M…" indicator on
 
 Every committed batch is one frame (tree snapshot, box labels, action range, commit time).
 The timeline steps, scrubs and plays through frames at 0.5× to 8×; the keyboard uses `←`,
-`→`, `Home`, `End` and space (`/` searches, `f` zooms into the selected goal). A live analysis follows new batches until you move away from
+`→`, `Home`, `End` and space (`/` searches, `f` focuses the selected goal). A live analysis follows new batches until you move away from
 the last frame; **Live** returns to it. Selecting a goal marks its actions on the timeline.
 
 ## Static export
