@@ -22,8 +22,13 @@ export interface DiscoveryRequest {
 export interface DiscoveredTrace {
   /** Passed unchanged to `read`. The source resolves related files, such as child-agent logs. */
   readonly source: SourceRef;
-  /** Short label for the list, such as the project directory or the first user message. */
+  /**
+   * Short label for the list: the name the agent gave the session, else something such as the
+   * project directory or the first user message.
+   */
   readonly title?: string;
+  /** The first user message, when the title is something else. */
+  readonly request?: string;
   readonly startedAt?: string;
   readonly updatedAt?: string;
   /** Total size of the files behind the trace. */

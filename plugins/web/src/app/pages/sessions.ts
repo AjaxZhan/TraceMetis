@@ -11,6 +11,7 @@ import { api } from '../api.js';
 import type { Page } from '../app.js';
 import { bytes, compact, h, plural, relative, replace, stamp, toast } from '../dom.js';
 import { healthLights } from '../health.js';
+import { icon, iconic } from '../icons.js';
 import { STATE_LABEL, active, continueButton, runsBySession, sessionRunsHref } from './common.js';
 import {
   basename,
@@ -170,17 +171,21 @@ export const sessionsPage: Page = (container, ctx) => {
     shown,
     h(
       'button',
-      { class: 'button small quiet', onclick: () => foldAll(true), title: 'Fold every directory' },
-      'Collapse all',
+      {
+        class: 'button small quiet iconic',
+        onclick: () => foldAll(true),
+        title: 'Fold every directory',
+      },
+      iconic('collapse-all', 'Collapse all'),
     ),
     h(
       'button',
       {
-        class: 'button small quiet',
+        class: 'button small quiet iconic',
         onclick: () => foldAll(false),
         title: 'Show the sessions of every directory',
       },
-      'Expand all',
+      iconic('expand-all', 'Expand all'),
     ),
   );
 
@@ -188,7 +193,7 @@ export const sessionsPage: Page = (container, ctx) => {
     h(
       'div',
       { class: 'page-head' },
-      h('h1', null, 'Sessions'),
+      h('h1', null, icon('comment-discussion'), 'Sessions'),
       count,
       h('span', { class: 'grow' }),
       scanStatus,
@@ -278,7 +283,7 @@ export const sessionsPage: Page = (container, ctx) => {
               'li',
               null,
               h('b', null, 'What is read. '),
-              'Session logs in these folders, and nothing else:',
+              'Session logs in these folders, and the names Codex and each installed Cursor app keep for those sessions; nothing else:',
               h(
                 'ul',
                 { class: 'roots' },
@@ -427,7 +432,8 @@ export const sessionsPage: Page = (container, ctx) => {
       if (!filter.subagents && s.parentSession) return false;
       if (filter.active && !isActive(s)) return false;
       if (filter.q) {
-        const text = `${s.title ?? ''} ${s.directory ?? ''} ${s.path}`.toLowerCase();
+        const text =
+          `${s.title ?? ''} ${s.request ?? ''} ${s.directory ?? ''} ${s.path}`.toLowerCase();
         if (!text.includes(filter.q)) return false;
       }
       return true;
@@ -574,7 +580,8 @@ export const sessionsPage: Page = (container, ctx) => {
             title: folded ? 'Show these sessions' : 'Fold these sessions',
             onclick: toggle,
           },
-          h('span', { class: 'chevron' }, folded ? '▸' : '▾'),
+          icon(folded ? 'chevron-right' : 'chevron-down'),
+          icon(folded ? 'folder' : 'folder-opened'),
           h('b', null, key ? basename(key) : 'No working directory'),
           key && h('span', { class: 'dir-path', title: key }, key),
           h('span', { class: 'muted small' }, plural(items.length, 'session')),
@@ -629,7 +636,11 @@ export const sessionsPage: Page = (container, ctx) => {
         { class: 'c-main' },
         h(
           'div',
-          { class: 'title', title: s.title ?? '' },
+          {
+            class: 'title',
+            title: s.request ? `${s.title}\n\nFirst request: ${s.request}` : (s.title ?? ''),
+          },
+          icon(s.parentSession ? 'robot' : 'comment-discussion'),
           s.title ?? h('span', { class: 'muted' }, 'Untitled session'),
         ),
         h(
@@ -677,13 +688,13 @@ export const sessionsPage: Page = (container, ctx) => {
               h(
                 'a',
                 {
-                  class: 'button small soft',
+                  class: 'button small soft iconic',
                   href: `#/analysis/${encodeURIComponent(latestId)}`,
                   title: latest
                     ? `Latest analysis · ${STATE_LABEL[latest.state]} · ${stamp(latest.createdAt)}`
                     : 'Latest analysis',
                 },
-                'View',
+                iconic('search', 'View'),
               ),
         next,
         latestId && followButton(s, () => void load()),
@@ -691,24 +702,26 @@ export const sessionsPage: Page = (container, ctx) => {
           h(
             'a',
             {
-              class: 'button small',
+              class: 'button small iconic',
               href: sessionRunsHref(s.id),
               title: 'All analyses of this session',
             },
-            `${count} runs`,
+            icon('history'),
+            h('span', { class: 'n', 'aria-hidden': 'true' }, count),
+            h('span', { class: 'label' }, `${count} runs`),
           ),
         !reason &&
           !running &&
           h(
             'button',
             {
-              class: count ? 'button small' : 'button small soft',
+              class: count ? 'button small iconic' : 'button small soft iconic',
               onclick: () => confirmStart([s], false),
               title: count
                 ? 'Start another analysis from the beginning; earlier ones are kept'
                 : 'Build the goal tree of this session',
             },
-            count ? 'Re-analyze' : 'Analyze',
+            count ? iconic('debug-restart', 'Re-analyze') : iconic('play', 'Analyze'),
           ),
         !reason && !running && live && watchButton(ctx, s, latest, startOptions),
       ),

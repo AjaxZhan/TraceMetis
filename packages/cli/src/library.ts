@@ -339,6 +339,7 @@ export class SessionLibrary {
       ...(old?.conversion ? { conversion: old.conversion } : {}),
       ...(old?.error && old.sizeBytes === trace.sizeBytes ? { error: old.error } : {}),
       ...(trace.title ? { title: trace.title } : {}),
+      ...(trace.request ? { request: trace.request } : {}),
       ...(trace.directory ? { directory: trace.directory } : {}),
       ...(trace.startedAt ? { startedAt: trace.startedAt } : {}),
       ...(trace.updatedAt ? { updatedAt: trace.updatedAt } : {}),
@@ -407,6 +408,7 @@ export class SessionLibrary {
       {
         source: { uri: pathToFileURL(path).href, locator: 'file' },
         ...(head.title ? { title: head.title } : {}),
+        ...(head.request ? { request: head.request } : {}),
         ...(head.startedAt ? { startedAt: head.startedAt } : {}),
         ...(head.directory ? { directory: head.directory } : {}),
         ...(head.parentSession ? { parentSession: head.parentSession } : {}),

@@ -1,6 +1,7 @@
-import { open, readdir, stat } from 'node:fs/promises';
+import { open, readFile, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join, sep } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { DiscoveredTrace, DiscoveryRequest, OperationContext } from '@tracemetis/core';
 import {
@@ -16,13 +17,19 @@ import { workbuddyQuery, workbuddyRecords, workbuddyTime } from './workbuddy-log
 /** Metadata read from the first records of a trace file. */
 export interface TraceHead {
   readonly sessionId?: string | undefined;
+  /** The name the agent or the user gave the session, else its first request. */
   readonly title?: string | undefined;
+  /** The first request, when the title is a name. */
+  readonly request?: string | undefined;
   readonly startedAt?: string | undefined;
   readonly directory?: string | undefined;
   readonly parentSession?: string | undefined;
 }
 
+type Head = { -readonly [K in keyof TraceHead]: TraceHead[K] };
+
 const HEAD_BYTES = 256 * 1024;
+const NAME_BYTES = 256 * 1024;
 const MAX_LINE_BYTES = 8 * 1024 * 1024;
 
 /**
@@ -71,12 +78,166 @@ const clip = (text: string) => {
   return chars.length > 160 ? chars.slice(0, 159).join('') + '…' : chars.join('');
 };
 
+/** Titles the session by its name and keeps the first request beside it. */
+function rename(head: Head, name: string | undefined) {
+  const title = name && clip(name);
+  if (!title) return;
+  if (head.title && head.title !== title) head.request = head.title;
+  head.title = title;
+}
+
+/**
+ * Records holding `marker` within the first and last bytes of a file, in file order. Claude Code
+ * and WorkBuddy append the names of a session while it runs and again at its end.
+ */
+async function markedRows(
+  path: string,
+  marker: string,
+  signal: AbortSignal,
+): Promise<JsonObject[]> {
+  const file = await open(path, 'r');
+  try {
+    const { size } = await file.stat();
+    const spans: [start: number, length: number][] =
+      size > 2 * NAME_BYTES
+        ? [
+            [0, NAME_BYTES],
+            [size - NAME_BYTES, NAME_BYTES],
+          ]
+        : [[0, size]];
+    const rows: JsonObject[] = [];
+    for (const [start, length] of spans) {
+      signal.throwIfAborted();
+      const buffer = Buffer.alloc(length);
+      const { bytesRead } = await file.read(buffer, 0, length, start);
+      const text = buffer.subarray(0, bytesRead);
+      let at = text.indexOf(marker);
+      while (at >= 0) {
+        const end = text.indexOf(10, at);
+        const line = text.subarray(text.lastIndexOf(10, at) + 1, end < 0 ? undefined : end);
+        try {
+          const value: unknown = JSON.parse(line.toString('utf8'));
+          if (object(value)) rows.push(value);
+        } catch {
+          // A line cut off by the window, or one still being written.
+        }
+        at = end < 0 ? -1 : text.indexOf(marker, end);
+      }
+    }
+    return rows;
+  } finally {
+    await file.close();
+  }
+}
+
+/** The title the user set with /rename, else the one the agent generated; the last of each. */
+async function appendedName(path: string, signal: AbortSignal): Promise<string | undefined> {
+  let custom: string | undefined, generated: string | undefined;
+  for (const row of await markedRows(path, '-title"', signal)) {
+    if (row.type === 'custom-title') custom = string(row.customTitle) ?? custom;
+    else if (row.type === 'ai-title') generated = string(row.aiTitle) ?? generated;
+  }
+  return custom ?? generated;
+}
+
+const codexIndexes = new Map<string, { stamp: string; names: ReadonlyMap<string, string> }>();
+
+/**
+ * Codex names its threads in `<home>/session_index.jsonl`, beside the `sessions` and
+ * `archived_sessions` folders; a later line renames the thread.
+ */
+async function codexName(path: string, thread: string): Promise<string | undefined> {
+  let dir = dirname(path);
+  while (basename(dir) !== 'sessions' && basename(dir) !== 'archived_sessions') {
+    const parent = dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+  }
+  const index = join(dirname(dir), 'session_index.jsonl');
+  const info = await stat(index).catch(() => undefined);
+  if (!info) return undefined;
+  const stamp = `${info.mtimeMs}:${info.size}`;
+  let cached = codexIndexes.get(index);
+  if (cached?.stamp !== stamp) {
+    const names = new Map<string, string>();
+    for (const line of (await readFile(index, 'utf8')).split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const row: unknown = JSON.parse(line);
+        if (!object(row)) continue;
+        const id = string(row.id),
+          name = string(row.thread_name);
+        if (id && name) names.set(id, name);
+      } catch {
+        // Codex may be appending this line right now.
+      }
+    }
+    cached = { stamp, names };
+    codexIndexes.set(index, cached);
+  }
+  return cached.names.get(thread);
+}
+
+/** Where apps keep their data below a home directory, per platform. */
+const APP_DATA = [['Library', 'Application Support'], ['.config'], ['AppData', 'Roaming']];
+
+/**
+ * Global state databases of the Cursor apps below a home directory: `Cursor`, then other
+ * instances with their own data directory, such as `Cursor-Second`. Every instance writes its
+ * transcripts to the same `~/.cursor/projects`.
+ */
+async function cursorStates(home: string): Promise<string[]> {
+  const states: string[] = [];
+  for (const base of APP_DATA) {
+    const directory = join(home, ...base);
+    const names = await readdir(directory).catch(() => [] as string[]);
+    const apps = names
+      .filter((name) => /^Cursor(?:[- ].+)?$/u.test(name))
+      .sort((a, b) => (a === 'Cursor' ? -1 : b === 'Cursor' ? 1 : a.localeCompare(b)));
+    for (const app of apps) {
+      const state = join(directory, app, 'User', 'globalStorage', 'state.vscdb');
+      if (await stat(state).catch(() => undefined)) states.push(state);
+    }
+  }
+  return states;
+}
+
+/**
+ * Cursor names its chats in the app's state database, in the `composerData:<id>` rows of
+ * `cursorDiskKV`, of the app instance the chat ran in. The app keeps it on the computer it runs
+ * on, so the transcripts of a remote workspace have no name beside them.
+ */
+async function cursorName(path: string, chat: string): Promise<string | undefined> {
+  const parts = path.split(sep);
+  const at = parts.findLastIndex((part, i) => part === '.cursor' && parts[i + 1] === 'projects');
+  if (at < 0) return undefined;
+  const home = parts.slice(0, at).join(sep) || sep;
+  for (const database of await cursorStates(home)) {
+    let db: DatabaseSync | undefined;
+    try {
+      db = new DatabaseSync(database, { readOnly: true, timeout: 1000 });
+      const row = db
+        .prepare(
+          "SELECT json_extract(CAST(value AS TEXT), '$.name') AS name FROM cursorDiskKV WHERE key = ?",
+        )
+        .get('composerData:' + chat);
+      const name = string(row?.name);
+      if (name) return name;
+    } catch {
+      // Another version of the app, or one writing its database right now.
+    } finally {
+      db?.close();
+    }
+  }
+  return undefined;
+}
+
 const claudeInternal =
   /^\s*<(?:local-command-(?:caveat|stdout|stderr)|command-(?:name|message|args)|system-reminder)(?:\s|>)/;
 
-/** Recognize a Claude Code transcript and read its session, project and first request. */
+/** Recognize a Claude Code transcript and read its session, project, name and first request. */
 export async function claudeHead(path: string, signal: AbortSignal): Promise<TraceHead | null> {
-  let head: { -readonly [K in keyof TraceHead]: TraceHead[K] } | null = null;
+  let head: Head | null = null;
   let rows = 0;
   for await (const row of headRows(path, signal)) {
     if (++rows > 400) break;
@@ -101,15 +262,16 @@ export async function claudeHead(path: string, signal: AbortSignal): Promise<Tra
     if (text) head.title = clip(text);
     if (head.title && head.directory && head.startedAt) break;
   }
+  if (head) rename(head, await appendedName(path, signal));
   return head;
 }
 
 const codexContext =
   /^\s*(?:<([\w -]+)(?:\s[^>]*)?>[\s\S]*<\/\1>\s*$|# AGENTS\.md instructions|<environment_context>)/;
 
-/** Recognize a Codex rollout or exec stream and read its session, project and first request. */
+/** Recognize a Codex rollout or exec stream and read its session, project, name and first request. */
 export async function codexHead(path: string, signal: AbortSignal): Promise<TraceHead | null> {
-  let head: { -readonly [K in keyof TraceHead]: TraceHead[K] } | null = null;
+  let head: Head | null = null;
   let rows = 0;
   for await (const row of headRows(path, signal)) {
     if (++rows > 400) break;
@@ -143,6 +305,7 @@ export async function codexHead(path: string, signal: AbortSignal): Promise<Trac
       if (text && !codexContext.test(text)) head.title = clip(text);
     }
   }
+  if (head?.sessionId) rename(head, await codexName(path, head.sessionId));
   return head;
 }
 
@@ -151,7 +314,7 @@ export async function cursorHead(path: string, signal: AbortSignal): Promise<Tra
   const origin = await cursorOrigin(path);
   // A side chat is titled by its own first request, after the copy of its parent.
   const start = origin.parent ? await sideChatStart(path) : 0;
-  let head: { -readonly [K in keyof TraceHead]: TraceHead[K] } | null = null;
+  let head: Head | null = null;
   let rows = 0;
   for await (const row of headRows(path, signal, start)) {
     if (++rows > 400) break;
@@ -174,14 +337,14 @@ export async function cursorHead(path: string, signal: AbortSignal): Promise<Tra
     }
     if (head.title) break;
   }
+  if (head?.sessionId) rename(head, await cursorName(path, head.sessionId));
   return head;
 }
 
-/** Recognize a WorkBuddy session log and read its session, project and first request. */
+/** Recognize a WorkBuddy session log and read its session, project, name and first request. */
 export async function workbuddyHead(path: string, signal: AbortSignal): Promise<TraceHead | null> {
-  let head: { -readonly [K in keyof TraceHead]: TraceHead[K] } | null = null;
+  let head: Head | null = null;
   let recognized = false;
-  let aiTitle: string | undefined;
   let rows = 0;
   for await (const row of headRows(path, signal)) {
     if (++rows > 400) break;
@@ -194,7 +357,6 @@ export async function workbuddyHead(path: string, signal: AbortSignal): Promise<
     )
       return null;
     if (workbuddyRecords.has(row.type)) recognized = true;
-    if (row.type === 'ai-title') aiTitle ??= string(row.aiTitle);
     const session = string(row.sessionId);
     if (session) head ??= { sessionId: session };
     if (!head) continue;
@@ -215,7 +377,7 @@ export async function workbuddyHead(path: string, signal: AbortSignal): Promise<
     if (head.title && head.directory && head.startedAt) break;
   }
   if (!recognized || !head) return null;
-  if (!head.title && aiTitle) head.title = clip(aiTitle);
+  rename(head, await appendedName(path, signal));
   return head;
 }
 
@@ -269,6 +431,7 @@ function discoverer(layout: Layout) {
         yield {
           source: { uri: pathToFileURL(path).href, locator: 'file' },
           ...(head.title ? { title: head.title } : {}),
+          ...(head.request ? { request: head.request } : {}),
           ...(head.startedAt ? { startedAt: head.startedAt } : {}),
           updatedAt: info.mtime.toISOString(),
           sizeBytes: info.size,

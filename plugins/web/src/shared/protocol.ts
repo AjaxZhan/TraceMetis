@@ -32,7 +32,10 @@ export interface SessionEntry {
   readonly id: string;
   readonly format: AgentFormat;
   readonly path: string;
+  /** The name the agent gave the session, else its first request. */
   readonly title?: string;
+  /** The first request, when the title is a name. */
+  readonly request?: string;
   readonly directory?: string;
   readonly startedAt?: string;
   readonly updatedAt?: string;

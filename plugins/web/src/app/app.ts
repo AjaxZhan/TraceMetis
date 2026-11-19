@@ -2,6 +2,7 @@ import type { ServiceEvent, ServiceState } from '../shared/protocol.js';
 import { api, ApiError, listen } from './api.js';
 import { h } from './dom.js';
 import { healthLights } from './health.js';
+import { icon, type IconName } from './icons.js';
 import { analysesPage } from './pages/analyses.js';
 import { analysisPage } from './pages/analysis.js';
 import { sessionsPage } from './pages/sessions.js';
@@ -79,15 +80,30 @@ async function mountService(root: HTMLElement) {
     },
   };
   const viewer = state.mode === 'viewer';
-  const link = (hash: string, label: string, title: string) =>
-    h('a', { href: `#/${hash}`, 'data-page': hash, title }, label);
+  const link = (hash: string, name: IconName, label: string, title: string) =>
+    h('a', { href: `#/${hash}`, 'data-page': hash, title }, icon(name), label);
   const nav = h(
     'nav',
     { class: 'tabs' },
     !viewer && [
-      link('sessions', 'Sessions', 'Agent sessions found on this computer; start analyses here'),
-      link('analyses', 'Analyses', 'Every analysis with its progress, grouped by session'),
-      link('settings', 'Settings', 'Agents, models, providers and budgets for new analyses'),
+      link(
+        'sessions',
+        'comment-discussion',
+        'Sessions',
+        'Agent sessions found on this computer; start analyses here',
+      ),
+      link(
+        'analyses',
+        'type-hierarchy',
+        'Analyses',
+        'Every analysis with its progress, grouped by session',
+      ),
+      link(
+        'settings',
+        'settings-gear',
+        'Settings',
+        'Agents, models, providers and budgets for new analyses',
+      ),
     ],
   );
   const connection = h('span', { class: 'conn', title: 'Connected to the local service' });

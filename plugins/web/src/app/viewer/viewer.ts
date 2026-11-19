@@ -2,6 +2,7 @@ import { analyzingText, detailsText } from '../agents.js';
 import type { Action, Presentation, TimelineFrame } from '@tracemetis/core';
 import type { ActionDetail, AnalysisSummary } from '../../shared/protocol.js';
 import { h, plural, replace } from '../dom.js';
+import { iconic, type IconName } from '../icons.js';
 import { renderDetail, showAction } from './detail.js';
 import { diffModels, notable, type Change } from './diff.js';
 import { budgetFor, openGoals, type Level } from './fold.js';
@@ -31,16 +32,16 @@ const detailState = (s: AnalysisSummary | undefined) =>
 
 const LEVELS: readonly Level[] = ['auto', 0, 1, 2, 3, 'all'];
 
-const LEVEL_TEXT: Record<string, { label: string; title: string }> = {
+const LEVEL_TEXT: Record<string, { label: string; title: string; icon?: IconName }> = {
   auto: {
     label: 'Auto',
     title: 'Unfold what fits, favouring large, troubled and changing blocks (A)',
   },
-  0: { label: 'Collapse all', title: 'Show only the top blocks (0)' },
+  0: { label: 'Collapse all', title: 'Show only the top blocks (0)', icon: 'collapse-all' },
   1: { label: '1', title: 'Unfold the first level below the top (1)' },
   2: { label: '2', title: 'Unfold two levels below the top (2)' },
   3: { label: '3', title: 'Unfold three levels below the top (3)' },
-  all: { label: 'Expand all', title: 'Unfold everything (E)' },
+  all: { label: 'Expand all', title: 'Unfold everything (E)', icon: 'expand-all' },
 };
 
 export class Viewer {
@@ -116,17 +117,19 @@ export class Viewer {
     this.levels = h(
       'div',
       { class: 'seg', role: 'group', 'aria-label': 'Expand levels' },
-      LEVELS.map((level) =>
-        h(
+      LEVELS.map((level) => {
+        const text = LEVEL_TEXT[level]!;
+        return h(
           'button',
           {
+            ...(text.icon ? { class: 'iconic' } : {}),
             'data-level': String(level),
-            title: LEVEL_TEXT[level]!.title,
+            title: text.title,
             onclick: () => this.setLevel(level),
           },
-          LEVEL_TEXT[level]!.label,
-        ),
-      ),
+          text.icon ? iconic(text.icon, text.label) : text.label,
+        );
+      }),
     );
     this.search = h('input', {
       class: 'search',

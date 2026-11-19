@@ -2,6 +2,7 @@ import type { AnalysisControl, AnalysisState, AnalysisSummary } from '../../shar
 import { api } from '../api.js';
 import { analyzingText, detailsText, newActions, pendingActions, totalActions } from '../agents.js';
 import { h, modal, plural, toast } from '../dom.js';
+import { iconic, type IconName } from '../icons.js';
 
 export const STATE_LABEL: Readonly<Record<AnalysisState, string>> = {
   queued: 'Queued',
@@ -126,32 +127,33 @@ export function continueButton(s: AnalysisSummary, onclick: () => void): HTMLEle
     .join('\n');
   return h(
     'button',
-    { class: 'button small primary', title, onclick },
-    watch ? 'Resume watching' : 'Continue',
+    { class: 'button small primary iconic', title, onclick },
+    iconic('debug-continue', watch ? 'Resume watching' : 'Continue'),
     pending > 0 && h('span', { class: 'new-count' }, `+${pending.toLocaleString()}`),
   );
 }
 
 export function analysisButtons(s: AnalysisSummary, options: ButtonOptions): HTMLElement[] {
   const result: HTMLElement[] = [];
-  const button = (label: string, title: string, onclick: () => void, kind = '') =>
-    h('button', { class: `button small ${kind}`, title, onclick }, label);
+  const button = (name: IconName, label: string, title: string, onclick: () => void, kind = '') =>
+    h('button', { class: `button small iconic ${kind}`, title, onclick }, iconic(name, label));
   const next = continueButton(s, () => options.control('resume'));
   if (options.open)
     result.push(
       h(
         'a',
         {
-          class: 'button small soft',
+          class: 'button small soft iconic',
           href: `#/analysis/${encodeURIComponent(s.id)}`,
           title: 'Open the goal tree, the details and the timeline',
         },
-        'Open',
+        iconic('search', 'Open'),
       ),
     );
   if (s.managed && active(s))
     result.push(
       button(
+        'debug-stop',
         s.mode === 'live' ? 'Stop watching' : 'Stop',
         'Stop after saving the committed batches; you can resume later',
         () => options.control('cancel'),
@@ -167,6 +169,7 @@ export function analysisButtons(s: AnalysisSummary, options: ButtonOptions): HTM
   )
     result.push(
       button(
+        'check',
         'Finish',
         'The session has ended: analyze the remaining actions, write the details and export the page',
         () => options.control('finish'),
@@ -179,20 +182,26 @@ export function analysisButtons(s: AnalysisSummary, options: ButtonOptions): HTM
       h(
         'a',
         {
-          class: 'button small',
+          class: 'button small iconic',
           href: options.exportHref,
           download: '',
           title: 'Download a self-contained HTML page with timeline replay',
         },
-        'Export HTML',
+        iconic('export', 'Export HTML'),
       ),
     );
   result.push(...(options.extra ?? []));
   if (options.remove && !active(s))
     result.push(
-      button('Delete', 'Delete this analysis after a confirmation', options.remove, 'quiet danger'),
+      button(
+        'trash',
+        'Delete',
+        'Delete this analysis after a confirmation',
+        options.remove,
+        'quiet danger',
+      ),
     );
-  result.push(button('Log', 'Show the analysis log', options.log, 'quiet'));
+  result.push(button('output', 'Log', 'Show the analysis log', options.log, 'quiet'));
   return result;
 }
 

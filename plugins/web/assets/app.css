@@ -268,6 +268,86 @@ a:focus-visible,
   background: color-mix(in srgb, var(--ok) 22%, var(--surface));
 }
 
+.icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+/* Actions show their icon; their label is read aloud and shown in the tooltip, not in the row. */
+.button.iconic {
+  position: relative;
+  gap: 0;
+  padding: 0 7px;
+}
+
+.iconic > .label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (hover: none) {
+  .iconic > .label {
+    position: static;
+    width: auto;
+    height: auto;
+    margin-left: 6px;
+    clip-path: none;
+  }
+
+  .iconic > .n {
+    display: none;
+  }
+}
+
+.tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
+  display: grid;
+  gap: 2px;
+  max-width: 340px;
+  padding: 7px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.45;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity 0.12s,
+    visibility 0s 0.12s;
+}
+
+.tooltip.on {
+  visibility: visible;
+  opacity: 1;
+  transition: opacity 0.12s;
+}
+
+.tooltip b {
+  font-weight: 600;
+}
+
+.tooltip span {
+  color: var(--muted);
+  white-space: pre-line;
+}
+
+.iconic > .n {
+  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
 .icon-button {
   width: 30px;
   height: 30px;
@@ -503,10 +583,17 @@ a.chip.run:hover {
 }
 
 .tabs a {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   padding: 6px 12px;
   border-radius: 8px;
   color: var(--muted);
   font-weight: 550;
+}
+
+.tabs a.on .icon {
+  color: var(--accent);
 }
 
 .tabs a:hover {
@@ -666,6 +753,18 @@ a.chip.run:hover {
 .page-head .count {
   color: var(--muted);
   font-size: 15px;
+}
+
+.page-head h1 {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.page-head h1 .icon {
+  width: 20px;
+  height: 20px;
+  color: var(--accent);
 }
 
 .screen {
@@ -898,9 +997,16 @@ table.sessions {
   cursor: pointer;
 }
 
-.group-toggle .chevron {
-  width: 12px;
+.group-toggle .icon-chevron-right,
+.group-toggle .icon-chevron-down {
+  margin-right: -6px;
   color: var(--muted);
+}
+
+.group-toggle .icon-folder,
+.group-toggle .icon-folder-opened {
+  margin-right: -4px;
+  color: var(--warn);
 }
 
 .group-toggle .dir-path {
@@ -936,13 +1042,26 @@ table.sessions {
   white-space: nowrap;
 }
 
+.sessions .c-main .title .icon,
+.session-block-head .row-title .icon {
+  margin-right: 7px;
+  vertical-align: -3px;
+  color: var(--muted);
+}
+
 .sessions .sub {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 10px;
   margin-top: 2px;
+  padding-left: 23px;
   font-size: 12px;
   color: var(--muted);
+}
+
+.sessions .c-main .row-error,
+.session-block-head .row-sub {
+  padding-left: 23px;
 }
 
 .sessions .project {
@@ -1604,6 +1723,12 @@ pre.log {
   border-left: 0;
 }
 
+.seg button.iconic {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+}
+
 .seg button:hover {
   background: var(--surface-3);
   color: var(--text);
@@ -1735,9 +1860,20 @@ pre.log {
 }
 
 .analysis-head .back {
-  font-size: 18px;
+  display: inline-flex;
+  padding: 4px;
+  border-radius: 6px;
   color: var(--muted);
-  padding: 0 4px;
+}
+
+.analysis-head .back:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.analysis-head > .icon {
+  margin-right: -4px;
+  color: var(--accent);
 }
 
 .analysis-runs {

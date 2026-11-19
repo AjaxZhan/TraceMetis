@@ -312,8 +312,24 @@ export class Workbench implements WebHost {
   private libraryChanged(change: 'sessions' | 'scan' | 'consent') {
     if (change === 'scan' && this.library)
       this.emit({ type: 'scan', scan: this.library.scanProgress });
-    else if (change === 'sessions') this.emit({ type: 'sessions' });
-    else void this.state().then((state) => this.emit({ type: 'state', state }));
+    else if (change === 'sessions') {
+      this.retitle();
+      this.emit({ type: 'sessions' });
+    } else void this.state().then((state) => this.emit({ type: 'state', state }));
+  }
+
+  /** Analyses carry their session's title, so a scan that renames a session renames them too. */
+  private retitle() {
+    let changed = false;
+    for (const t of this.tracked.values()) {
+      const session = t.record.session && this.library?.get(t.record.session);
+      if (!t.summary || !session || session.title === undefined) continue;
+      if (session.title === t.summary.title) continue;
+      t.summary = this.summarize(t);
+      this.emit({ type: 'analysis', id: t.record.id });
+      changed = true;
+    }
+    if (changed) this.analysesChanged();
   }
 
   private requireLibrary(): SessionLibrary {
@@ -624,9 +640,8 @@ export class Workbench implements WebHost {
         ? (files?.state?.error ?? t.lastError ?? record.error)
         : t.lastError;
     const analyzed = files?.goals?.actions ?? 0;
-    const source = record.session
-      ? this.library?.get(record.session)?.conversion?.actions
-      : undefined;
+    const entry = record.session ? this.library?.get(record.session) : undefined;
+    const source = entry?.conversion?.actions;
     return {
       id: record.id,
       directory: record.directory,
@@ -643,7 +658,9 @@ export class Workbench implements WebHost {
         ? { source: (record.source ?? files?.manifest?.sourcePath)! }
         : {}),
       title:
-        record.title ?? basename(record.source ?? files?.manifest?.sourcePath ?? record.directory),
+        entry?.title ??
+        record.title ??
+        basename(record.source ?? files?.manifest?.sourcePath ?? record.directory),
       ...(record.session ? { session: record.session } : {}),
       createdAt: record.createdAt,
       ...(files?.updatedAt ? { updatedAt: files.updatedAt } : {}),

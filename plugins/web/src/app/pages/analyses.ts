@@ -3,6 +3,7 @@ import { api } from '../api.js';
 import type { Page } from '../app.js';
 import { h, relative, stamp, toast } from '../dom.js';
 import { agentStrip, totalActions } from '../agents.js';
+import { icon } from '../icons.js';
 import {
   analysisButtons,
   confirmDeleteAnalysis,
@@ -15,7 +16,7 @@ import {
 /** `session` limits the list to the analyses of one library session. */
 export const analysesPage: Page = (container, ctx, session) => {
   const list = h('div', { class: 'analysis-list' });
-  const heading = h('h1', null, 'Analyses');
+  const heading = h('h1', null, icon('type-hierarchy'), 'Analyses');
   container.append(
     h(
       'div',
@@ -54,7 +55,10 @@ export const analysesPage: Page = (container, ctx, session) => {
     runs = runsBySession(all);
     analyses = session ? all.filter((s) => s.session === session) : all;
     const title = analyses.find((s) => s.title)?.title;
-    heading.textContent = session ? `Analyses of “${title ?? 'this session'}”` : 'Analyses';
+    heading.replaceChildren(
+      icon('type-hierarchy'),
+      session ? `Analyses of “${title ?? 'this session'}”` : 'Analyses',
+    );
     render();
   };
   const control = async (id: string, action: AnalysisControl) => {
@@ -104,6 +108,7 @@ export const analysesPage: Page = (container, ctx, session) => {
                 href: `#/analysis/${encodeURIComponent(first.id)}`,
                 title: several ? 'Open the latest analysis' : 'Open the analysis',
               },
+              icon('comment-discussion'),
               first.title ?? first.id,
             ),
             h(
