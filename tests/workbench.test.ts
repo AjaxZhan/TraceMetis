@@ -322,6 +322,52 @@ test('importing one log detects its format and rejects files that are not agent 
   await assert.rejects(library.import(join(root, 'missing.jsonl')), /No such file/);
 });
 
+test('a session reads its converted actions and converts the log again once it has grown', async (t) => {
+  const root = await temporary(t);
+  const changes: string[] = [];
+  const library = await SessionLibrary.open({
+    workDirectory: join(root, 'work'),
+    onChange: (change) => changes.push(change),
+  });
+  t.after(() => library.close());
+  const file = join(root, 'rollout.jsonl');
+  await writeFile(file, jsonl(codexRows('read', 'Refactor the cache')));
+  const entry = await library.import(file);
+  const first = await library.trajectory(entry.id);
+  assert.equal(first.actions.length, entry.conversion!.actions);
+  assert.equal(first.actions[0]!.kind, 'user');
+  assert.equal(first.actions[0]!.description, 'Refactor the cache');
+  const firstEvents = new Set(first.actions.flatMap((a) => a.eventIds));
+  assert.ok(first.events.some((e) => firstEvents.has(e.id)));
+  changes.length = 0;
+  assert.equal((await library.trajectory(entry.id)).actions, first.actions, 'kept in memory');
+  assert.equal(changes.length, 0, 'an unchanged log is not converted into a new entry');
+
+  await appendFile(
+    file,
+    jsonl([
+      {
+        type: 'response_item',
+        payload: {
+          type: 'message',
+          role: 'user',
+          id: 'read-u2',
+          content: [{ type: 'input_text', text: 'Now add tests' }],
+        },
+      },
+    ]),
+  );
+  const grown = await library.trajectory(entry.id);
+  assert.equal(grown.actions.at(-1)!.description, 'Now add tests');
+  assert.equal(grown.entry.conversion!.actions, grown.actions.length);
+  assert.ok(grown.entry.conversion!.revision > entry.conversion!.revision);
+  assert.equal(library.get(entry.id)!.conversion!.actions, grown.actions.length);
+  assert.ok(changes.includes('sessions'), 'the list learns the new count');
+  await assert.rejects(library.trajectory('nope'), /Unknown session/);
+  await rm(file);
+  await assert.rejects(library.trajectory(entry.id), /session log is gone/);
+});
+
 test('the configuration editor never returns stored keys and keeps them across edits', async (t) => {
   const root = await temporary(t);
   const path = join(root, 'config.json');

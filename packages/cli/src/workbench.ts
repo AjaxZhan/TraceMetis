@@ -25,6 +25,7 @@ import {
   type HostEvent,
   type ScanProgress,
   type ServiceState,
+  type SessionActions,
   type SessionEntry,
   type StartAnalysesRequest,
   type Theme,
@@ -224,6 +225,17 @@ async function signatureOf(paths: readonly string[], directory: string): Promise
     () => -1,
   );
   return parts.join('|') + '|' + entries;
+}
+
+function detailOf(
+  actions: readonly ActionDetail['action'][],
+  events: readonly ActionDetail['events'][number][],
+  index: number,
+): ActionDetail {
+  const action = actions[index - 1];
+  if (!Number.isSafeInteger(index) || !action) throw new HostError('Unknown action ' + index, 404);
+  const wanted = new Set(action.eventIds);
+  return { index, action, events: events.filter((e) => wanted.has(e.id)) };
 }
 
 /** Runs and watches analyses for the web service; one instance per process. */
@@ -515,6 +527,16 @@ export class Workbench implements WebHost {
     const entry = await this.requireLibrary().setFollow(id, follow);
     if (follow) void this.followUp();
     return entry;
+  }
+
+  async sessionActions(id: string): Promise<SessionActions> {
+    const { entry, actions } = await this.requireLibrary().trajectory(id);
+    return { session: entry, actions };
+  }
+
+  async sessionActionDetail(id: string, index: number): Promise<ActionDetail> {
+    const { actions, events } = await this.requireLibrary().trajectory(id);
+    return detailOf(actions, events, index);
   }
 
   /**
@@ -1241,11 +1263,7 @@ export class Workbench implements WebHost {
 
   async actionDetail(id: string, index: number): Promise<ActionDetail> {
     const { events, actions } = await this.get(id).reader.latestInput();
-    const action = actions[index - 1];
-    if (!Number.isSafeInteger(index) || !action)
-      throw new HostError('Unknown action ' + index, 404);
-    const wanted = new Set(action.eventIds);
-    return { index, action, events: events.filter((e) => wanted.has(e.id)) };
+    return detailOf(actions, events, index);
   }
 
   async exportPage(id: string): Promise<{ filename: string; html: string }> {

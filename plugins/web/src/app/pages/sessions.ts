@@ -20,6 +20,7 @@ import {
   runsBySession,
   sessionRunsHref,
 } from './common.js';
+import { showSessionActions } from './session-actions.js';
 import {
   basename,
   blocked,
@@ -632,10 +633,21 @@ export const sessionsPage: Page = (container, ctx) => {
       },
     });
     check.checked = selected.has(s.id);
+    const openActions = s.conversion && (() => showSessionActions(s));
     return h(
       'tr',
       {
-        class: `${live ? 'active' : ''}${reason ? ' blocked' : ''}${selected.has(s.id) ? ' selected' : ''}`,
+        class: `${live ? 'active' : ''}${reason ? ' blocked' : ''}${selected.has(s.id) ? ' selected' : ''}${openActions ? ' openable' : ''}`,
+        onclick:
+          openActions &&
+          ((event: Event) => {
+            const target = event.target as Element;
+            // The checkbox, the buttons and a text selection keep their own meaning.
+            if (target.closest('a, button, input, select, label, summary, .c-check, .c-actions'))
+              return;
+            if (getSelection()?.isCollapsed === false) return;
+            openActions();
+          }),
       },
       h('td', { class: 'c-check' }, check),
       h(
@@ -646,6 +658,19 @@ export const sessionsPage: Page = (container, ctx) => {
           {
             class: 'title',
             title: s.request ? `${s.title}\n\nFirst request: ${s.request}` : (s.title ?? ''),
+            ...(openActions
+              ? {
+                  role: 'button',
+                  tabindex: '0',
+                  'aria-label': `Read the actions of ${s.title ?? 'this session'}`,
+                  onkeydown: (event: Event) => {
+                    const key = (event as KeyboardEvent).key;
+                    if (key !== 'Enter' && key !== ' ') return;
+                    event.preventDefault();
+                    openActions();
+                  },
+                }
+              : {}),
           },
           icon(s.parentSession ? 'robot' : 'comment-discussion'),
           s.title ?? h('span', { class: 'muted' }, 'Untitled session'),

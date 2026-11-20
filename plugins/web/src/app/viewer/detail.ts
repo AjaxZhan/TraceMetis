@@ -645,7 +645,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
 
 const MAX_TEXT = 12_000;
 
-function eventView(event: TraceEvent): HTMLElement {
+export function eventView(event: TraceEvent): HTMLElement {
   const text = event.text ?? '';
   const long = text.length > MAX_TEXT;
   const body = h('pre', { class: 'ev-text' }, long ? text.slice(0, MAX_TEXT) + '…' : text);

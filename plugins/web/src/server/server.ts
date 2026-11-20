@@ -333,6 +333,13 @@ export async function startWebServer(
         if (typeof follow !== 'boolean') throw new HostError('follow must be a boolean');
         return json(res, 200, await host.followSession(id!, follow));
       }
+      case 'GET sessions/:id/actions':
+        return json(res, 200, await host.sessionActions(id!));
+      case 'GET sessions/:id/actions/:n': {
+        const index = Number(arg);
+        if (!Number.isSafeInteger(index) || index < 1) throw new HostError('Invalid action index');
+        return json(res, 200, await host.sessionActionDetail(id!, index));
+      }
       case 'GET analyses':
         return json(res, 200, await host.analyses());
       case 'POST analyses': {

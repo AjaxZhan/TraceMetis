@@ -87,11 +87,19 @@ export const reducedMotion = () =>
 /** A modal dialog that removes itself when closed. */
 export function modal(
   content: Child,
-  options: { readonly title?: string; readonly wide?: boolean; readonly onClose?: () => void } = {},
+  options: {
+    readonly title?: string;
+    readonly wide?: boolean;
+    /** Extra classes of the dialog. */
+    readonly className?: string;
+    readonly onClose?: () => void;
+  } = {},
 ): { readonly dialog: HTMLDialogElement; close(): void } {
   const dialog = h(
     'dialog',
-    { class: options.wide ? 'modal wide' : 'modal' },
+    {
+      class: ['modal', options.wide && 'wide', options.className].filter(Boolean).join(' '),
+    },
     h(
       'div',
       { class: 'modal-head' },

@@ -1,0 +1,364 @@
+import type { Action, ActionKind } from '@tracemetis/core';
+import {
+  AGENT_NAMES,
+  type ActionDetail,
+  type SessionActions,
+  type SessionEntry,
+} from '../../shared/protocol.js';
+import { api } from '../api.js';
+import { clock, h, modal, plural, relative, replace, stamp, type Child } from '../dom.js';
+import { icon, type IconName } from '../icons.js';
+import { eventView } from '../viewer/detail.js';
+import { isActive } from './start.js';
+
+const PAGE = 300;
+
+const KINDS: readonly {
+  readonly kind: ActionKind;
+  readonly label: string;
+  readonly icon: IconName;
+}[] = [
+  { kind: 'user', label: 'User', icon: 'person' },
+  { kind: 'assistant', label: 'Assistant', icon: 'message-square' },
+  { kind: 'tool', label: 'Tools', icon: 'wrench' },
+  { kind: 'agent', label: 'Agents', icon: 'robot' },
+];
+const KIND = new Map(KINDS.map((k) => [k.kind, k]));
+
+const FAILED = / \[(\d+) failed\]$/;
+const failed = (a: Action) => a.kind === 'tool' && FAILED.test(a.description);
+
+/** A tool action reads `Tool ×N: input / input [K failed]`, as the conversion groups calls. */
+function toolParts(description: string) {
+  const failure = FAILED.exec(description);
+  const text = failure ? description.slice(0, failure.index) : description;
+  const colon = text.indexOf(': ');
+  const named = /^(\S+?)(?: ×(\d+))?$/.exec(colon > 0 ? text.slice(0, colon) : text);
+  return {
+    name: named?.[1],
+    calls: named?.[2] ? Number(named[2]) : 1,
+    input: named ? (colon > 0 ? text.slice(colon + 2) : '') : text,
+    failed: failure ? Number(failure[1]) : 0,
+  };
+}
+
+/** The text with every match of the lowercased query marked. */
+function marked(text: string, query: string): Child {
+  if (!query) return text;
+  const lower = text.toLowerCase();
+  // Lowercasing can change the length of some letters; their offsets would not line up.
+  if (lower.length !== text.length) return text;
+  const parts: Child[] = [];
+  let at = 0;
+  for (let i = lower.indexOf(query); i >= 0; i = lower.indexOf(query, at)) {
+    parts.push(text.slice(at, i), h('mark', null, text.slice(i, i + query.length)));
+    at = i + query.length;
+  }
+  parts.push(text.slice(at));
+  return parts;
+}
+
+/** The text is clamped inside its box, so a bubble's padding never shows a cut line. */
+function content(a: Action, query: string): HTMLElement {
+  const agent =
+    a.agentId !== 'main' &&
+    h('span', { class: 'chip sa-agent', title: 'Agent ' + a.agentId }, a.agentId);
+  const box = (...children: Child[]) =>
+    h('div', { class: 'sa-text' }, h('div', { class: 'sa-clamp' }, ...children));
+  if (a.kind !== 'tool') return box(agent, marked(a.description, query));
+  const tool = toolParts(a.description);
+  return box(
+    agent,
+    tool.name &&
+      h(
+        'span',
+        { class: 'sa-tool' },
+        marked(tool.name, query),
+        tool.calls > 1 &&
+          h('span', { class: 'sa-calls', title: `${tool.calls} calls` }, `×${tool.calls}`),
+      ),
+    tool.input && h('span', { class: 'sa-input' }, marked(tool.input, query)),
+    tool.failed > 0 && h('span', { class: 'chip sa-fail' }, `${tool.failed} failed`),
+  );
+}
+
+/**
+ * Shows the actions converted from a session's log, the units an analysis groups into goals,
+ * without starting one. An action opens to the events it was made of.
+ */
+export function showSessionActions(entry: SessionEntry) {
+  const base = `/api/sessions/${encodeURIComponent(entry.id)}/actions`;
+  let session = entry;
+  let actions: readonly Action[] = [];
+  let loaded = false;
+  let limit = PAGE;
+  const filter = { q: '', kind: 'all' as 'all' | ActionKind, failed: false };
+  /** Opened actions by 1-based index; they stay open across filters and reloads. */
+  const open = new Set<number>();
+  const details = new Map<number, Promise<ActionDetail>>();
+
+  const meta = h('div', { class: 'sa-meta' });
+  const search = h('input', {
+    type: 'search',
+    placeholder: 'Search actions',
+    'aria-label': 'Search actions',
+    spellcheck: 'false',
+    oninput: () => {
+      filter.q = search.value.trim().toLowerCase();
+      limit = PAGE;
+      render();
+    },
+  });
+  const kinds = h('div', { class: 'seg small', role: 'group', 'aria-label': 'Kind of action' });
+  const failedBox = h('input', {
+    type: 'checkbox',
+    onchange: () => {
+      filter.failed = failedBox.checked;
+      limit = PAGE;
+      render();
+    },
+  });
+  const failedToggle = h(
+    'label',
+    { class: 'check', title: 'Only tool calls that reported an error', hidden: true },
+    failedBox,
+    'Failed only',
+  );
+  const shown = h('span', { class: 'muted small' });
+  const reload = h(
+    'button',
+    {
+      class: 'button small quiet',
+      title: 'Convert the log again and show the actions written since',
+      hidden: true,
+      onclick: () => void load(),
+    },
+    'Reload',
+  );
+  const list = h('div', { class: 'sa-list' }, h('p', { class: 'muted' }, 'Loading actions…'));
+  modal(
+    h(
+      'div',
+      { class: 'sa' },
+      meta,
+      h(
+        'div',
+        { class: 'sa-bar' },
+        search,
+        kinds,
+        failedToggle,
+        h('span', { class: 'grow' }),
+        shown,
+        reload,
+      ),
+      list,
+    ),
+    { title: entry.title ?? 'Untitled session', wide: true, className: 'session-actions' },
+  );
+  search.focus();
+
+  function renderMeta() {
+    const c = session.conversion;
+    replace(
+      meta,
+      h(
+        'div',
+        { class: 'sa-facts' },
+        h('span', { class: `chip agent ${session.format}` }, AGENT_NAMES[session.format]),
+        session.parentSession && h('span', { class: 'chip' }, 'subagent'),
+        c && h('span', null, plural(c.actions, 'action')),
+        c && h('span', null, plural(c.userMessages, 'user message')),
+        c && h('span', null, plural(c.events, 'event')),
+        session.startedAt && h('span', null, `Started ${stamp(session.startedAt)}`),
+        session.updatedAt &&
+          h('span', { title: stamp(session.updatedAt) }, `Updated ${relative(session.updatedAt)}`),
+      ),
+      h(
+        'div',
+        { class: 'sa-path', title: session.path },
+        icon('note'),
+        h('span', null, session.path),
+      ),
+    );
+    reload.hidden = !isActive(session);
+  }
+
+  const setKind = (kind: typeof filter.kind) => {
+    filter.kind = kind;
+    limit = PAGE;
+    render();
+  };
+
+  function render() {
+    if (!loaded) return;
+    const searched: (readonly [Action, number])[] = [];
+    actions.forEach((a, i) => {
+      if (filter.failed && !failed(a)) return;
+      if (filter.q && !a.description.toLowerCase().includes(filter.q)) return;
+      searched.push([a, i + 1]);
+    });
+    const counts = new Map<ActionKind, number>();
+    for (const [a] of searched) counts.set(a.kind, (counts.get(a.kind) ?? 0) + 1);
+    const present = KINDS.filter((k) => actions.some((a) => a.kind === k.kind));
+    const kindButton = (kind: typeof filter.kind, label: Child, n: number, title: string) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          class: filter.kind === kind ? 'on' : '',
+          'aria-pressed': String(filter.kind === kind),
+          title,
+          onclick: () => setKind(kind),
+        },
+        label,
+        h('span', { class: 'n' }, n.toLocaleString()),
+      );
+    replace(
+      kinds,
+      kindButton('all', 'All', searched.length, 'Every kind of action'),
+      present.map((k) =>
+        kindButton(
+          k.kind,
+          [icon(k.icon), k.label],
+          counts.get(k.kind) ?? 0,
+          `${k.label} actions only`,
+        ),
+      ),
+    );
+    failedToggle.hidden = !actions.some(failed);
+
+    const visible =
+      filter.kind === 'all' ? searched : searched.filter(([a]) => a.kind === filter.kind);
+    shown.textContent =
+      visible.length === actions.length
+        ? plural(actions.length, 'action')
+        : `${visible.length.toLocaleString()} of ${plural(actions.length, 'action')}`;
+    if (!visible.length) {
+      replace(
+        list,
+        h(
+          'div',
+          { class: 'empty' },
+          actions.length ? 'No actions match.' : 'The log has no actions yet.',
+        ),
+      );
+      return;
+    }
+    let last = '';
+    replace(
+      list,
+      h(
+        'ol',
+        { class: 'sa-items' },
+        visible.slice(0, limit).map(([a, n]) => {
+          // A time is shown where it changes, so a burst of actions reads as one moment.
+          const time = clock(a.startedAt);
+          const changed = time !== last;
+          last = time;
+          return item(a, n, changed ? time : '');
+        }),
+      ),
+      visible.length > limit &&
+        h(
+          'button',
+          {
+            class: 'button quiet more',
+            title: 'List more actions',
+            onclick: () => {
+              limit += PAGE;
+              render();
+            },
+          },
+          `Show ${Math.min(PAGE, visible.length - limit).toLocaleString()} more of ${(visible.length - limit).toLocaleString()}`,
+        ),
+    );
+  }
+
+  function item(a: Action, n: number, time: string): HTMLElement {
+    const kind = KIND.get(a.kind) ?? KINDS[3]!;
+    const events = h('div', { class: 'sa-events' });
+    const toggle = () => {
+      if (open.has(n)) open.delete(n);
+      else open.add(n);
+      sync();
+    };
+    const row = h(
+      'div',
+      {
+        class: 'sa-row',
+        role: 'button',
+        tabindex: '0',
+        'aria-expanded': 'false',
+        onclick: () => {
+          // Selecting text in a row must not open or close it.
+          if (getSelection()?.isCollapsed === false) return;
+          toggle();
+        },
+        onkeydown: (event: Event) => {
+          const key = (event as KeyboardEvent).key;
+          if (key !== 'Enter' && key !== ' ') return;
+          event.preventDefault();
+          toggle();
+        },
+      },
+      h('span', { class: 'sa-n' }, `#${n}`),
+      h('span', { class: 'sa-icon', title: kind.label }, icon(kind.icon)),
+      content(a, filter.q),
+      h('span', { class: 'sa-time', title: stamp(a.startedAt) }, time),
+    );
+    const li = h('li', { class: `sa-item k-${a.kind}${failed(a) ? ' failed' : ''}` }, row, events);
+    function sync() {
+      const on = open.has(n);
+      li.classList.toggle('open', on);
+      row.setAttribute('aria-expanded', String(on));
+      if (!on) {
+        events.replaceChildren();
+        return;
+      }
+      let detail = details.get(n);
+      if (!detail) {
+        detail = api.get<ActionDetail>(`${base}/${n}`);
+        details.set(n, detail);
+        detail.catch(() => details.delete(n));
+      }
+      events.replaceChildren(h('p', { class: 'muted small' }, 'Loading events…'));
+      detail.then(
+        (d) => {
+          if (!open.has(n) || !events.isConnected) return;
+          events.replaceChildren(
+            d.events.length
+              ? h('ol', { class: 'events' }, d.events.map(eventView))
+              : h('p', { class: 'muted small' }, 'No events are recorded for this action.'),
+          );
+        },
+        (error: Error) => {
+          if (events.isConnected)
+            events.replaceChildren(h('p', { class: 'warn small' }, error.message));
+        },
+      );
+    }
+    if (open.has(n)) sync();
+    return li;
+  }
+
+  async function load() {
+    reload.disabled = true;
+    try {
+      const data = await api.get<SessionActions>(base);
+      session = data.session;
+      actions = data.actions;
+      loaded = true;
+      // The last action can gain events while the log is written.
+      details.clear();
+      renderMeta();
+      render();
+    } catch (error) {
+      replace(list, h('p', { class: 'warn' }, (error as Error).message));
+    } finally {
+      reload.disabled = false;
+    }
+  }
+
+  renderMeta();
+  void load();
+}

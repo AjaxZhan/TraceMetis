@@ -16,6 +16,7 @@ import type {
   ScanProgress,
   ServiceEvent,
   ServiceState,
+  SessionActions,
   SessionEntry,
   StartAnalysesRequest,
   Theme,
@@ -49,6 +50,10 @@ export interface WebHost {
   importSession(path: string, format?: AgentFormat): Promise<SessionEntry>;
   /** A followed session's latest complete analysis continues by itself when its log grows. */
   followSession(id: string, follow: boolean): Promise<SessionEntry>;
+  /** The converted actions of a session; a log that has grown is converted again first. */
+  sessionActions(id: string): Promise<SessionActions>;
+  /** `index` is 1-based, counted over `sessionActions`. */
+  sessionActionDetail(id: string, index: number): Promise<ActionDetail>;
   analyses(): Promise<readonly AnalysisSummary[]>;
   startAnalyses(request: StartAnalysesRequest): Promise<readonly AnalysisSummary[]>;
   /** Shows an analysis that another process runs in `directory`. */

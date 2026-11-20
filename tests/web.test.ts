@@ -170,6 +170,7 @@ function fakeHost() {
     details: [string, DetailRequest][];
     deleted: string[];
     theme: Theme;
+    actionDetails: [string, number][];
   } = {
     frames: [],
     consent: false,
@@ -178,6 +179,7 @@ function fakeHost() {
     details: [],
     deleted: [],
     theme: 'auto',
+    actionDetails: [],
   };
   const unsupported = async (): Promise<never> => {
     throw new HostError('not in this test', 501);
@@ -209,6 +211,18 @@ function fakeHost() {
     scan: unsupported,
     importSession: unsupported,
     followSession: unsupported,
+    async sessionActions(id) {
+      if (id !== 's1') throw new HostError('Unknown session ' + id, 404);
+      return {
+        session: { id, format: 'codex', path: '/logs/s1.jsonl', origin: 'scan', analyses: [] },
+        actions,
+      };
+    },
+    async sessionActionDetail(id, index) {
+      state.actionDetails.push([id, index]);
+      if (id !== 's1' || !actions[index - 1]) throw new HostError('Unknown action', 404);
+      return { index, action: actions[index - 1]!, events: [] };
+    },
     async analyses() {
       return [summary('x')];
     },
@@ -391,6 +405,34 @@ test('deleting an analysis needs the token and this origin, and reaches the host
   assert.deepEqual(JSON.parse(deleted.body), { id: 'x', removedFiles: true });
   assert.equal((await remove('nope', auth)).status, 404);
   assert.deepEqual(state.deleted, ['x']);
+});
+
+test('a session lists its converted actions and opens one with its events', async (t) => {
+  const { port, token, state } = await serve(t);
+  const get = (
+    path: string,
+    headers: Record<string, string> = { authorization: 'Bearer ' + token },
+  ) => call(port, path, { headers });
+  assert.equal((await get('/api/sessions/s1/actions', {})).status, 401);
+  const list = await get('/api/sessions/s1/actions');
+  assert.equal(list.status, 200);
+  const body = JSON.parse(list.body);
+  assert.equal(body.session.id, 's1');
+  assert.deepEqual(
+    body.actions.map((a: Action) => a.description),
+    ['go'],
+  );
+  assert.equal((await get('/api/sessions/nope/actions')).status, 404);
+  const one = await get('/api/sessions/s1/actions/1');
+  assert.equal(one.status, 200);
+  assert.equal(JSON.parse(one.body).action.id, 'a0');
+  for (const index of ['0', '-1', '1.5', 'x'])
+    assert.equal((await get('/api/sessions/s1/actions/' + index)).status, 400);
+  assert.equal((await get('/api/sessions/s1/actions/9')).status, 404);
+  assert.deepEqual(state.actionDetails, [
+    ['s1', 1],
+    ['s1', 9],
+  ]);
 });
 
 test('the saved theme reaches the host and colors the page before its script runs', async (t) => {

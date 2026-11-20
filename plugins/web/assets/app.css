@@ -1142,10 +1142,42 @@ table.sessions {
   white-space: nowrap;
 }
 
+/*
+ * Buttons with a label and buttons with only an icon have different baselines, so they hang from
+ * the top instead; the smaller top padding centers them on the first line of the other cells.
+ */
+.sessions td.c-actions {
+  padding-top: 6px;
+}
+
+.sessions .c-actions .button {
+  vertical-align: top;
+}
+
 .sessions .c-actions .button + .button,
 .sessions .c-actions .button + a,
 .sessions .c-actions a + .button {
   margin-left: 4px;
+}
+
+/* A converted session opens its actions; the checkbox and the action buttons keep their cells. */
+.sessions tr.openable {
+  cursor: pointer;
+}
+
+.sessions tr.openable .c-check,
+.sessions tr.openable .c-actions {
+  cursor: default;
+}
+
+.sessions tr.openable:hover .c-main .title {
+  color: var(--accent-text);
+}
+
+.sessions .c-main .title[role='button']:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 4px;
 }
 
 .row-error {
@@ -1839,6 +1871,15 @@ pre.log {
 
 /* Modal and toasts */
 
+/*
+ * The page under an open modal does not scroll, also where the modal cannot scroll itself, and
+ * a modal that reaches its end does not hand the scroll on to the page.
+ */
+html:has(dialog.modal[open]) {
+  overflow: hidden;
+  scrollbar-gutter: stable;
+}
+
 .modal {
   width: min(560px, calc(100vw - 32px));
   max-height: calc(100vh - 64px);
@@ -1848,6 +1889,7 @@ pre.log {
   background: var(--surface);
   color: var(--text);
   box-shadow: var(--shadow-lg);
+  overscroll-behavior: contain;
 }
 
 .modal.wide {
@@ -3292,6 +3334,337 @@ blockquote.blk {
   cursor: pointer;
   font-size: 12px;
   color: var(--muted);
+}
+
+/* The actions of a session, read before any analysis */
+
+.modal.session-actions {
+  width: min(1080px, calc(100vw - 32px));
+  height: calc(100vh - 64px);
+}
+
+.modal.session-actions[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.modal.session-actions .modal-head h2 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modal.session-actions .modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-top: 0;
+}
+
+.sa-meta {
+  display: grid;
+  gap: 6px;
+  padding: 12px 0 10px;
+}
+
+.sa-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.sa-path {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font: 11.5px var(--mono);
+  color: var(--faint);
+}
+
+.sa-path .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.sa-path span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sa-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 -20px;
+  padding: 10px 20px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.sa-bar input[type='search'] {
+  width: 240px;
+  height: 28px;
+}
+
+.sa-bar .seg:empty {
+  display: none;
+}
+
+.sa-bar .seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sa-bar .seg .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.sa-bar .seg .n {
+  color: var(--faint);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.sa-bar .seg button.on .n {
+  color: inherit;
+  opacity: 0.7;
+}
+
+.sa-list {
+  padding: 10px 0 4px;
+}
+
+.sa-list .empty {
+  margin-top: 8px;
+}
+
+.sa-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Each kind has a color; the icons sit on a rail that a user message breaks into turns. */
+.sa-item {
+  --k: var(--faint);
+  position: relative;
+}
+
+.sa-item.k-user {
+  --k: var(--accent);
+}
+
+.sa-item.k-assistant {
+  --k: var(--muted);
+}
+
+.sa-item.k-tool {
+  --k: var(--run);
+}
+
+.sa-item.k-agent {
+  --k: var(--warn);
+}
+
+.sa-item.failed {
+  --k: var(--bad);
+}
+
+.sa-item::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 72px;
+  width: 1px;
+  background: var(--border);
+}
+
+.sa-item:first-child::before,
+.sa-item.k-user::before {
+  top: 16px;
+}
+
+.sa-item:last-child::before,
+.sa-item:has(+ .k-user)::before {
+  bottom: auto;
+  height: 16px;
+}
+
+.sa-item.k-user:last-child::before,
+.sa-item.k-user:has(+ .k-user)::before,
+.sa-item:first-child:last-child::before,
+.sa-item:first-child:has(+ .k-user)::before {
+  display: none;
+}
+
+.sa-item.k-user:not(:first-child) {
+  margin-top: 16px;
+}
+
+.sa-row {
+  display: grid;
+  grid-template-columns: 44px 22px minmax(0, 1fr) 76px;
+  align-items: start;
+  gap: 0 10px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.sa-row:hover,
+.sa-item.open > .sa-row {
+  background: var(--surface-2);
+}
+
+.sa-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.sa-n {
+  font: 11px/22px var(--mono);
+  color: var(--faint);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.sa-icon {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--k) 14%, var(--surface));
+  color: var(--k);
+}
+
+.sa-icon .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.sa-text {
+  min-width: 0;
+  padding-top: 2px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.sa-clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.sa-item.k-assistant .sa-text {
+  color: color-mix(in srgb, var(--text) 82%, var(--muted));
+}
+
+.sa-item.k-assistant .sa-clamp {
+  -webkit-line-clamp: 3;
+}
+
+.sa-item.k-user .sa-text {
+  justify-self: start;
+  max-width: 100%;
+  padding: 6px 11px;
+  border-radius: 4px 12px 12px 12px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.sa-item.k-user .sa-clamp {
+  -webkit-line-clamp: 6;
+}
+
+.sa-item.open .sa-clamp {
+  display: block;
+}
+
+.sa-tool {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  margin-right: 7px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--k) 12%, transparent);
+  color: color-mix(in srgb, var(--k) 78%, var(--text));
+  font: 600 11.5px/18px var(--mono);
+}
+
+.sa-calls {
+  font-weight: 500;
+  opacity: 0.75;
+}
+
+.sa-input {
+  font: 12px/18px var(--mono);
+  color: var(--muted);
+}
+
+.sa-agent {
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+
+.sa-fail {
+  margin-left: 7px;
+  background: var(--bad-soft);
+  color: var(--bad);
+  vertical-align: 1px;
+}
+
+.sa-time {
+  font: 11px/22px var(--mono);
+  color: var(--faint);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.sa-events {
+  margin: 4px 8px 12px 94px;
+}
+
+.sa-events:empty {
+  display: none;
+}
+
+.sa-events .events {
+  gap: 8px;
+}
+
+.sa-events .ev {
+  background: var(--surface);
+}
+
+.sa mark {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--warn) 32%, transparent);
+  color: inherit;
 }
 
 /* Timeline */

@@ -18,6 +18,7 @@ import {
   workbuddyRoots,
   workbuddySource,
   type TraceHead,
+  type TrajectorySession,
 } from '@tracemetis/trajectory';
 import {
   AGENT_FORMATS,
@@ -59,6 +60,13 @@ export interface LibraryOptions {
   /** Sessions a scan converts at once; 8 when omitted. */
   readonly concurrency?: number;
   readonly onChange: (change: 'sessions' | 'scan' | 'consent') => void;
+}
+
+/** What a session's log converts to, in log order across the sessions the file holds. */
+export interface SessionTrajectory {
+  readonly entry: SessionEntry;
+  readonly actions: TrajectorySession['actions'];
+  readonly events: TrajectorySession['events'];
 }
 
 export const sessionId = (format: AgentFormat, path: string) =>
@@ -127,6 +135,9 @@ export class SessionLibrary {
   private readonly watchers = new Set<(progress: ScanProgress) => void>();
   /** Sessions TraceMetis itself started, such as labelers, run in these directories. */
   private readonly ownDirectories: readonly string[];
+  private opened:
+    | (Omit<SessionTrajectory, 'entry'> & { readonly id: string; readonly sizeBytes: number })
+    | undefined;
 
   private constructor(private readonly options: LibraryOptions) {
     this.directory = join(options.workDirectory, 'sessions');
@@ -281,7 +292,7 @@ export class SessionLibrary {
         for (let entry = queue.shift(); entry; entry = queue.shift()) {
           signal.throwIfAborted();
           this.report({ current: entry.title ?? entry.path });
-          const result = await this.convert(entry, signal);
+          const result = (await this.convert(entry, signal)).entry;
           if (result.error) failed++;
           else converted++;
           this.report({ converted, failed });
@@ -351,12 +362,16 @@ export class SessionLibrary {
     return entry;
   }
 
-  private async convert(entry: SessionEntry, signal: AbortSignal): Promise<SessionEntry> {
+  private async convert(
+    entry: SessionEntry,
+    signal: AbortSignal,
+  ): Promise<{ readonly entry: SessionEntry; readonly conversion?: Conversion }> {
     let result: Pick<SessionEntry, 'conversion' | 'error' | 'sizeBytes'>;
+    let conversion: Conversion | undefined;
     try {
       // Measure first: bytes appended during the read are picked up by the next conversion.
       const size = (await stat(entry.path)).size;
-      const conversion = await convertTrajectory(
+      conversion = await convertTrajectory(
         entry.format,
         entry.path,
         this.options.workDirectory,
@@ -373,7 +388,7 @@ export class SessionLibrary {
       ...result,
     };
     this.entries.set(entry.id, merged);
-    return merged;
+    return { entry: merged, ...(conversion ? { conversion } : {}) };
   }
 
   /** Adds one log without scanning anything else; the format is detected when omitted. */
@@ -419,7 +434,7 @@ export class SessionLibrary {
       'import',
     );
     this.options.onChange('sessions');
-    const converted = await this.convert(entry, signal);
+    const converted = (await this.convert(entry, signal)).entry;
     await this.save();
     this.options.onChange('sessions');
     return converted;
@@ -432,11 +447,45 @@ export class SessionLibrary {
     const size = (await stat(entry.path).catch(() => undefined))?.size;
     if (size === undefined) return entry;
     if (entry.conversion && entry.conversion.sizeBytes === size) return entry;
-    const converted = await this.convert({ ...entry, sizeBytes: size }, this.abort.signal);
+    const converted = (await this.convert({ ...entry, sizeBytes: size }, this.abort.signal)).entry;
     if (this.abort.signal.aborted) return converted;
     await this.save();
     this.options.onChange('sessions');
     return converted;
+  }
+
+  /**
+   * The actions and events a session's log converts to, for reading it before any analysis. A
+   * log that has grown is converted again first. The last session read stays in memory, so
+   * opening its actions one by one does not read the store again.
+   */
+  async trajectory(id: string): Promise<SessionTrajectory> {
+    let entry = this.entries.get(id);
+    if (!entry) throw new HostError('Unknown session ' + id, 404);
+    const size = (await stat(entry.path).catch(() => undefined))?.size;
+    if (size === undefined) throw new HostError('The session log is gone: ' + entry.path, 404);
+    const kept = this.opened;
+    if (kept?.id === id && kept.sizeBytes === size)
+      return { entry, actions: kept.actions, events: kept.events };
+    const signal = this.abort.signal;
+    let conversion: Conversion | undefined;
+    if (entry.conversion?.sizeBytes === size && !entry.error)
+      conversion = await convertTrajectory(
+        entry.format,
+        entry.path,
+        this.options.workDirectory,
+        signal,
+      );
+    else {
+      ({ entry, conversion } = await this.convert({ ...entry, sizeBytes: size }, signal));
+      await this.save();
+      this.options.onChange('sessions');
+    }
+    if (!conversion) throw new HostError(entry.error ?? 'The session could not be converted', 409);
+    const actions = conversion.sessions.flatMap((s) => s.actions);
+    const events = conversion.sessions.flatMap((s) => s.events);
+    this.opened = { id, sizeBytes: size, actions, events };
+    return { entry, actions, events };
   }
 
   async setFollow(id: string, follow: boolean): Promise<SessionEntry> {

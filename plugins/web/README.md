@@ -17,7 +17,7 @@ tracemetis serve --open     # also opens the browser
 
 | Page     | What it does                                                                                                                                              |
 | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Sessions | Asks once before scanning, lists converted sessions, imports one file by path                                                                             |
+| Sessions | Asks once before scanning, lists converted sessions, imports one file by path, shows the actions a session converts to                                    |
 | Analyses | Every analysis the service or the command line started, with its state and log                                                                            |
 | Analysis | The tree as it is built (new boxes green, updated blue), progress, the agents and models used, details, actions with raw events, replay, HTML export      |
 | Settings | Providers, and each stage's agent, provider, model (with **Discover models**) and effort in `~/.tracemetis/config.json`; API keys never reach the browser |
@@ -101,6 +101,14 @@ latest session first. A directory folds from its header, whose checkbox selects 
 **Collapse all** and **Expand all** act on every listed directory, and the folding is kept in
 the browser. A search shows its matches in folded directories too. Analyses shows one block
 per session with its analyses inside, newest first.
+
+Clicking a converted session's row, or Enter on its title, opens the actions its log converts
+to, the units an analysis groups into goals, without starting one. Each user message starts a
+turn; the assistant's text and the tool calls follow, a tool action shows the tool, how many
+calls it groups and their inputs, and failed calls are marked. The popup searches the actions,
+filters them by kind or to failed calls, and opens an action to the events it was made of
+(`GET /api/sessions/<id>/actions` and `/actions/<n>`). A log that has grown is converted again
+first, so the session's counts in the list follow.
 
 A session analyzed before shows **View** (its latest analysis), **Continue** when that
 analysis can go on, and **Re-analyze**, which starts another analysis from the beginning after

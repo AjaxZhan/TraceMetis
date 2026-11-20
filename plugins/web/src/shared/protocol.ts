@@ -215,6 +215,13 @@ export interface ActionDetail {
   readonly events: readonly TraceEvent[];
 }
 
+/** The actions converted from a library session's log, readable before any analysis. */
+export interface SessionActions {
+  readonly session: SessionEntry;
+  /** In log order; files that hold several sessions list them one after another. */
+  readonly actions: readonly Action[];
+}
+
 export interface StartAnalysesRequest {
   readonly sessions: readonly string[];
   /** Follow growing logs instead of analyzing a fixed copy. */
