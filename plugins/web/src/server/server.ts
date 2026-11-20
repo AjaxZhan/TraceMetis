@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Action, TimelineFrame } from '@tracemetis/core';
-import { appAssets } from '../assets.js';
+import { appAssets, faviconLink } from '../assets.js';
 import {
   AGENT_FORMATS,
   type AgentFormat,
@@ -47,7 +47,7 @@ const loopback = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 /** The page carries its theme so it does not flash the system's colors before the script runs. */
 const shell = (theme: Theme) => `<!doctype html>
 <html lang="en"${theme === 'light' || theme === 'dark' ? ` data-theme="${theme}"` : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TraceMetis</title><link rel="stylesheet" href="/app.css"></head>
+<title>TraceMetis</title>${faviconLink}<link rel="stylesheet" href="/app.css"></head>
 <body><div id="app"></div><script src="/app.js"></script></body></html>\n`;
 
 const security = {

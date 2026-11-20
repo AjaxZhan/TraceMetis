@@ -101,6 +101,7 @@ test('static pages are self-contained and cannot be broken out of by recorded te
   });
   assert.match(html, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'/);
   assert.ok(html.includes('<title>A &lt;b&gt;title&lt;/b&gt;</title>'));
+  assert.match(html, /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/);
   const hostile = await renderStaticPage({
     title: 't',
     generatedAt: '2026-01-01T00:00:00.000Z',
@@ -367,6 +368,7 @@ test('the local service admits only its own pages and holders of the printed add
   const shell = await call(port, '/', { headers: { host } });
   assert.equal(shell.status, 200);
   assert.match(String(shell.headers['content-security-policy']), /script-src 'self'/);
+  assert.match(shell.body, /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/);
   assert.equal((await call(port, '/app.js', { headers: { host } })).status, 200);
   const missing = await call(port, '/api/analyses/nope', {
     headers: { host, authorization: 'Bearer ' + token },
