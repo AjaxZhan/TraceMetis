@@ -1,7 +1,7 @@
 import { analyzingText, detailsText } from '../agents.js';
 import type { Action, Presentation, TimelineFrame } from '@tracemetis/core';
 import type { ActionDetail, AnalysisSummary } from '../../shared/protocol.js';
-import { h, plural, replace } from '../dom.js';
+import { h, plural, reducedMotion, replace } from '../dom.js';
 import { iconic, type IconName } from '../icons.js';
 import { renderDetail, showAction } from './detail.js';
 import { diffModels, notable, type Change } from './diff.js';
@@ -58,6 +58,8 @@ export class Viewer {
   private speed = 1;
   private timer: ReturnType<typeof setInterval> | undefined;
   private selected: string | undefined;
+  /** The block whose user messages are open in the details. */
+  private usersOpen: string | undefined;
   private focus: string | undefined;
   private level: Level = 'auto';
   private overrides = new Map<string, boolean>();
@@ -85,7 +87,8 @@ export class Viewer {
         this.overrides.set(key, open);
         this.render(true);
       },
-      focus: (key) => this.setFocus(key),
+      focus: (key) => this.zoomIn(key),
+      showUsers: (key) => this.showUsers(key),
       expandList: (key) => {
         this.fullLists.add(key);
         this.render(true);
@@ -402,7 +405,10 @@ export class Viewer {
         this.go(index);
       },
       openAction: (index) => this.openAction(index),
-      focus: (key) => this.setFocus(key),
+      focus: (key) => this.zoomIn(key),
+      focused: this.focus,
+      usersOpen: !!this.selected && this.usersOpen === this.selected,
+      toggleUsers: (open) => (this.usersOpen = open ? this.selected : undefined),
     });
   }
 
@@ -426,6 +432,25 @@ export class Viewer {
     }
     this.render(true);
     if (this.selected) this.tree.reveal(this.selected);
+  }
+
+  /** The details follow the block the user zoomed into. */
+  private zoomIn(key: string) {
+    this.selected = key;
+    this.setFocus(key);
+  }
+
+  private showUsers(key: string) {
+    this.usersOpen = key;
+    if (this.selected !== key) this.select(key);
+    else this.renderDetail();
+    this.detail
+      .querySelector('.d-users')
+      ?.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' });
+  }
+
+  private zoomOut() {
+    if (this.focus) this.setFocus(this.shown?.goals.get(this.focus)?.parent ?? undefined);
   }
 
   private setFocus(key: string | undefined) {
@@ -504,7 +529,7 @@ export class Viewer {
         event.preventDefault();
         return this.search.focus();
       case 'f':
-        if (this.selected?.startsWith('g:')) this.setFocus(this.selected);
+        if (this.selected?.startsWith('g:')) this.zoomIn(this.selected);
         return;
       case '0':
       case '1':
@@ -516,7 +541,7 @@ export class Viewer {
       case 'e':
         return this.setLevel('all');
       case 'Escape':
-        if (this.focus) this.setFocus(this.shown?.goals.get(this.focus)?.parent ?? undefined);
+        if (this.focus) this.zoomOut();
         else if (this.selected) this.select(this.selected);
         return;
     }
@@ -546,6 +571,15 @@ export class Viewer {
     const path = [...ancestors(model, this.focus), this.focus];
     replace(
       this.crumbs,
+      h(
+        'button',
+        {
+          class: 'button small iconic zoom-out',
+          title: 'Show the block that contains this one (Esc)',
+          onclick: () => this.zoomOut(),
+        },
+        iconic('minimize-2', 'Back to the parent block'),
+      ),
       h(
         'button',
         {

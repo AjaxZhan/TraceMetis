@@ -163,7 +163,8 @@ you folded it yourself.
 - **Collapse all** shows only the top blocks, `1`, `2` and `3` unfold that many levels below
   the top, **Expand all** unfolds everything including long lists, and **Auto** returns to the
   budget (keys `0`–`3`, `e` and `a`). The chevron on a box overrides any mode until the
-  mode changes. Double-click focuses on one subtree; the breadcrumb leads back out.
+  mode changes. The focus button on a hovered or selected box (or a double-click) shows only that
+  subtree; the back button by the breadcrumb (`Esc`) and the breadcrumb lead back out.
 - `Find a block` (`/`) searches goal titles and results and constraint text, and opens the
   paths to the matches.
 

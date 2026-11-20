@@ -3,6 +3,8 @@ import { h } from './dom.js';
 /*
  * Icons from Codicons, the icon set of VS Code: https://github.com/microsoft/vscode-codicons
  * Copyright (c) Microsoft Corporation, licensed under CC BY 4.0.
+ * The ones marked "From Lucide" come from https://lucide.dev, licensed under ISC:
+ * Copyright (c) Lucide Icons and Contributors.
  */
 const ICONS = {
   'comment-discussion': [
@@ -100,6 +102,21 @@ const ICONS = {
   note: [
     '0 0 16 16',
     '<path d="M4.5 2C3.11929 2 2 3.11929 2 4.5V11.5C2 12.8807 3.11929 14 4.5 14H8.17157C8.83461 14 9.4705 13.7366 9.93934 13.2678L13.2678 9.93934C13.7366 9.4705 14 8.83461 14 8.17157V4.5C14 3.11929 12.8807 2 11.5 2H4.5ZM3 4.5C3 3.67157 3.67157 3 4.5 3H11.5C12.3284 3 13 3.67157 13 4.5V8H10.5C9.11929 8 8 9.11929 8 10.5V13H4.5C3.67157 13 3 12.3284 3 11.5V4.5ZM9 12.7505V10.5C9 9.67157 9.67157 9 10.5 9H12.7505C12.6955 9.08295 12.6321 9.16082 12.5607 9.23223L9.23223 12.5607C9.16082 12.6321 9.08295 12.6955 9 12.7505Z"/>',
+  ],
+  // Drawn for this project.
+  person: [
+    '0 0 16 16',
+    '<circle cx="8" cy="5" r="2.8"/><path d="M2.5 14.2c.4-3 2.7-4.8 5.5-4.8s5.1 1.8 5.5 4.8z"/>',
+  ],
+  // From Lucide.
+  'move-diagonal': [
+    '0 0 24 24',
+    '<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 19H5v-6"/><path d="M13 5h6v6"/><path d="M19 5 5 19"/></g>',
+  ],
+  // From Lucide.
+  'minimize-2': [
+    '0 0 24 24',
+    '<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14 10 7-7"/><path d="M20 10h-6V4"/><path d="m3 21 7-7"/><path d="M4 14h6v6"/></g>',
   ],
   'arrow-left': [
     '0 0 16 16',

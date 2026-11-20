@@ -19,6 +19,8 @@ export interface GoalNode {
   readonly depth: number;
   /** 1-based indexes of the actions assigned to this goal itself. */
   readonly direct: readonly number[];
+  /** The user messages among `direct`. */
+  readonly users: readonly number[];
   /** Actions of the goal and its descendants. */
   readonly total: number;
   readonly descendants: number;
@@ -191,6 +193,7 @@ export function buildModel(
     }
     const label = labels[id];
     const s = stats.get(id)!;
+    const own = direct.get(goalKey(id)) ?? [];
     nodes.set(goalKey(id), {
       key: goalKey(id),
       id,
@@ -200,7 +203,8 @@ export function buildModel(
       parent: goal.parentId && goals.has(goal.parentId) ? goalKey(goal.parentId) : null,
       children: kids.map(goalKey),
       depth,
-      direct: direct.get(goalKey(id)) ?? [],
+      direct: own,
+      users: own.filter((i) => actions[i - 1]?.kind === 'user'),
       ...s,
       constraints: (scoped.get(id) ?? []).map(constraintKey),
     });

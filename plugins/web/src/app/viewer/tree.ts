@@ -1,4 +1,5 @@
 import { h, plural, reducedMotion } from '../dom.js';
+import { iconic } from '../icons.js';
 import { notable, type Change } from './diff.js';
 import { slots } from './fold.js';
 import {
@@ -13,6 +14,7 @@ export interface TreeHandlers {
   select(key: string): void;
   toggle(key: string, open: boolean): void;
   focus(key: string): void;
+  showUsers(key: string): void;
   expandList(key: string): void;
 }
 
@@ -72,15 +74,19 @@ export class TreeView {
     this.element = h('div', { class: 'tree-canvas', tabindex: '-1' }, this.sizer);
     this.element.addEventListener('click', (event) => this.click(event));
     this.element.addEventListener('dblclick', (event) => {
-      const key = (event.target as Element).closest<HTMLElement>('.head')?.parentElement?.dataset
-        .key;
-      if (key?.startsWith('g:')) handlers.focus(key);
+      const target = event.target as Element;
+      if (target.closest('[data-act]')) return;
+      const key = target.closest<HTMLElement>('.node')?.dataset.key;
+      const node = key ? this.last?.model.goals.get(key) : undefined;
+      if (!key || !node?.children.length || key === this.last?.focus) return;
+      getSelection()?.removeAllRanges();
+      handlers.focus(key);
     });
     new ResizeObserver(() => this.fitSizer()).observe(this.content);
     new ResizeObserver(() => this.fitSizer()).observe(this.element);
   }
 
-  private click(event: Event) {
+  private click(event: MouseEvent) {
     const target = event.target as Element;
     const action = target.closest<HTMLElement>('[data-act]');
     if (action) {
@@ -90,10 +96,13 @@ export class TreeView {
       else if (action.dataset.act === 'open') this.handlers.toggle(key, true);
       else if (action.dataset.act === 'list') this.handlers.expandList(key);
       else if (action.dataset.act === 'select') this.handlers.select(key);
+      else if (action.dataset.act === 'focus') this.handlers.focus(key);
+      else if (action.dataset.act === 'users') this.handlers.showUsers(key);
       return;
     }
-    const head = target.closest<HTMLElement>('.head');
-    const key = head?.parentElement?.dataset.key;
+    // The second click of a double-click would undo the selection the first one made.
+    if (event.detail > 1) return;
+    const key = target.closest<HTMLElement>('.node')?.dataset.key;
     if (key) this.handlers.select(key);
   }
 
@@ -112,12 +121,19 @@ export class TreeView {
     const top = box.y;
     const right = left + box.w;
     const bottom = top + Math.min(box.h, view.clientHeight * 0.6);
+    const shown =
+      Math.min(right, view.scrollLeft + view.clientWidth) - Math.max(left, view.scrollLeft);
+    // A box wider than the view cannot fit; scrolling to show all of it would jump to its far end.
     const x =
-      left < view.scrollLeft
-        ? left - 24
-        : right > view.scrollLeft + view.clientWidth
-          ? right - view.clientWidth + 24
-          : view.scrollLeft;
+      box.w > view.clientWidth - 48
+        ? shown > 160
+          ? view.scrollLeft
+          : left - 24
+        : left < view.scrollLeft
+          ? left - 24
+          : right > view.scrollLeft + view.clientWidth
+            ? right - view.clientWidth + 24
+            : view.scrollLeft;
     const y =
       top < view.scrollTop
         ? top - 24
@@ -223,7 +239,7 @@ export class TreeView {
     ];
     const element = h('div', { class: classes.filter(Boolean).join(' '), 'data-key': key });
     this.register(key, element, parent);
-    element.append(this.head(node));
+    element.append(this.head(node, r.focus !== key));
     if (node.result) element.append(h('div', { class: 'result' }, node.result));
     if (node.constraints.length)
       element.append(
@@ -238,7 +254,7 @@ export class TreeView {
     return element;
   }
 
-  private head(node: GoalNode): HTMLElement {
+  private head(node: GoalNode, zoomable: boolean): HTMLElement {
     const goal = node.goal;
     const versions = goal.versions.length > 1 ? goal.versions.length : 0;
     return h(
@@ -261,7 +277,7 @@ export class TreeView {
           { class: 'st', title: STATUS_LABEL[goal.status] },
           STATUS_ICON[goal.status] ?? '',
         ),
-      h('span', { class: 'title' }, node.title),
+      h('span', { class: 'title' }, node.title, this.userMark(node)),
       h(
         'span',
         { class: 'chips' },
@@ -286,6 +302,34 @@ export class TreeView {
             String(node.total),
           ),
       ),
+      zoomable &&
+        node.children.length > 0 &&
+        h(
+          'button',
+          {
+            class: 'zoom-in iconic',
+            'data-act': 'focus',
+            'data-key': node.key,
+            title: 'Show only this block and what is inside it (double-click or F)',
+          },
+          iconic('move-diagonal', 'Focus on this block'),
+        ),
+    );
+  }
+
+  private userMark(node: GoalNode) {
+    const count = node.users.length;
+    if (!count) return null;
+    return h(
+      'button',
+      {
+        class: 'user-mark iconic',
+        'data-act': 'users',
+        'data-key': node.key,
+        title: 'Read them in the details',
+      },
+      iconic('person', plural(count, 'user message')),
+      count > 1 && h('span', { class: 'n', 'aria-hidden': 'true' }, String(count)),
     );
   }
 

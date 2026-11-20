@@ -1983,6 +1983,10 @@ pre.log {
   color: var(--faint);
 }
 
+.crumbs .zoom-out {
+  flex: none;
+}
+
 .crumbs b,
 .crumbs .link {
   overflow: hidden;
@@ -2068,6 +2072,7 @@ pre.log {
 .node {
   --st: var(--faint);
   position: relative;
+  cursor: pointer;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface);
@@ -2285,6 +2290,92 @@ pre.log {
 .chip.count {
   font-family: var(--mono);
   font-size: 10.5px;
+}
+
+.user-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: 4px;
+  padding: 1px 2px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  vertical-align: -2px;
+  color: color-mix(in srgb, var(--accent) 85%, transparent);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.user-mark:hover {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.user-mark .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.user-mark > .n {
+  margin-left: 1px;
+}
+
+/* Covers the chips instead of taking room, so the block keeps its size on hover. */
+.zoom-in {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: 0 0 0 4px var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.zoom-in .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.zoom-in:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.head:hover > .zoom-in,
+.node.sel > .head > .zoom-in,
+.zoom-in:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Top-level boxes can be wider than the canvas, so the button sits by the title. */
+.node.d0 > .head > .title {
+  flex: 0 1 auto;
+}
+
+.node.d0 > .head > .chips {
+  order: 1;
+  margin-left: auto;
+}
+
+.node.d0 > .head > .zoom-in {
+  position: static;
+  flex: none;
+  margin-top: 1px;
 }
 
 .result {
@@ -2854,6 +2945,57 @@ pre.log {
 
 .blk + .blk {
   margin-top: 8px;
+}
+
+.d-users > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.d-users > summary::-webkit-details-marker {
+  display: none;
+}
+
+.d-users > summary::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  margin: 0 2px 8px 1px;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(-45deg);
+  transition: transform 0.2s var(--ease);
+}
+
+.d-users[open] > summary::before {
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.user-msg {
+  margin: 0;
+  padding: 7px 10px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+  background: var(--accent-soft);
+}
+
+.user-msg + .user-msg {
+  margin-top: 8px;
+}
+
+.user-msg .link {
+  font: 11px/18px var(--mono);
+}
+
+.user-msg p {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 blockquote.blk {

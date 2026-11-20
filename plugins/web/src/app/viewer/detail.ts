@@ -11,6 +11,7 @@ import type {
 } from '@tracemetis/core';
 import type { ActionDetail } from '../../shared/protocol.js';
 import { clock, h, modal, plural, stamp, type Child } from '../dom.js';
+import { icon } from '../icons.js';
 import { ancestors, goalKey, STATUS_LABEL, subtreeActions, type TreeModel } from './model.js';
 
 export interface DetailContext {
@@ -29,6 +30,11 @@ export interface DetailContext {
   readonly seek: (index: number) => void;
   readonly openAction: (index: number) => void;
   readonly focus: (key: string) => void;
+  /** The block the tree is zoomed into, if any. */
+  readonly focused?: string | undefined;
+  /** The user messages of the shown block start open. */
+  readonly usersOpen?: boolean;
+  readonly toggleUsers?: (open: boolean) => void;
 }
 
 const basisLabel: Record<Claim['basis'], string> = {
@@ -252,6 +258,41 @@ function historySection(ctx: DetailContext, key: string): Child {
   );
 }
 
+/** What the user said midway that led to this block, in their own words. */
+function userMessages(ctx: DetailContext, indexes: readonly number[]): Child {
+  if (!indexes.length) return null;
+  const details: HTMLDetailsElement = h(
+    'details',
+    {
+      class: 'd-sec d-users',
+      open: !!ctx.usersOpen,
+      ontoggle: () => ctx.toggleUsers?.(details.open),
+    },
+    h(
+      'summary',
+      { title: 'Show or hide what the user said' },
+      h('h3', null, indexes.length > 1 ? `User messages (${indexes.length})` : 'User message'),
+    ),
+    indexes.map((i) =>
+      h(
+        'blockquote',
+        { class: 'user-msg' },
+        h(
+          'button',
+          {
+            class: 'link',
+            title: `Show action #${i} with its events`,
+            onclick: () => ctx.openAction(i),
+          },
+          `#${i}`,
+        ),
+        h('p', null, ctx.actions[i - 1]?.description ?? ''),
+      ),
+    ),
+  );
+  return details;
+}
+
 function actionList(ctx: DetailContext, indexes: readonly number[], title: string): Child {
   if (!indexes.length) return null;
   const shown = indexes.slice(0, 60);
@@ -292,7 +333,11 @@ function overview(ctx: DetailContext): HTMLElement {
   return h(
     'div',
     { class: 'detail-body' },
-    h('p', { class: 'hint' }, 'Select a block to see its details. Double-click to focus on it.'),
+    h(
+      'p',
+      { class: 'hint' },
+      'Select a block to see its details. Double-click it, or use its focus button, to show only what is inside it.',
+    ),
     section(
       'This batch',
       h(
@@ -444,22 +489,25 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
       ),
       node.result && h('p', { class: 'result-line' }, node.result),
       card?.summary ? claim(card.summary, ctx) : claim(g.outcome, ctx),
-      (node.children.length > 0 || write) &&
+      ((node.children.length > 0 && ctx.focused !== key) || write) &&
         h(
           'div',
           { class: 'd-actions' },
           node.children.length > 0 &&
+            ctx.focused !== key &&
             h(
               'button',
               {
                 class: 'button small',
-                title: 'Show only this block and what is inside it in the tree',
+                title: 'Show only this block and what is inside it (double-click or F)',
                 onclick: () => ctx.focus(key),
               },
+              icon('move-diagonal'),
               'Focus on this block',
             ),
           write,
         ),
+      userMessages(ctx, node.users),
       card?.sections.map((s) =>
         section(
           s.heading,
