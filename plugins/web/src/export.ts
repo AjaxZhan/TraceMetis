@@ -8,7 +8,7 @@ import type {
 } from '@tracemetis/core';
 import { validateExportInput } from '@tracemetis/core';
 import { PLUGIN_API_VERSION, type PluginDefinition } from '@tracemetis/plugin-sdk';
-import { appAssets } from './assets.js';
+import { appAssets, faviconLink } from './assets.js';
 import type { AnalysisData, AnalysisSummary } from './shared/protocol.js';
 import { encodeFrames } from './shared/timeline.js';
 
@@ -39,7 +39,7 @@ export async function renderStaticPage(page: StaticPage): Promise<string> {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="generator" content="TraceMetis">
-<title>${escapeHtml(page.title)}</title><style>${style}</style></head><body>
+<title>${escapeHtml(page.title)}</title>${faviconLink}<style>${style}</style></head><body>
 <div id="app"></div>
 <noscript>This offline page needs JavaScript to show the goal tree and its timeline.</noscript>
 <script id="tracemetis-page" type="application/json">${scriptJson(page)}</script>
