@@ -4,9 +4,11 @@ import type { Effort, ModelProvider } from './ports.js';
 import {
   GoalTree,
   checkLabels,
+  narrowIssue,
   oneLine,
   parseOps,
   ranges,
+  type LabelIssue,
   type Row,
   type WorkingLabels,
   type WorkingState,
@@ -448,6 +450,67 @@ const HARD_RULES = [
   '根目标上直接挂了',
 ];
 
+interface HardItem {
+  readonly key: string;
+  readonly issue: LabelIssue;
+  readonly action?: number;
+}
+
+function hardItems(actions: readonly Action[], L: WorkingLabels): HardItem[] {
+  const out: HardItem[] = [];
+  for (const x of checkLabels(actions, L)) {
+    if (!HARD_RULES.some((k) => x.problem.includes(k))) continue;
+    if (x.list)
+      for (const a of x.actions ?? [])
+        out.push({ key: `${x.req}|${x.list}|${a}`, issue: x, action: a });
+    else out.push({ key: `${x.req}|${x.target}|${x.problem}`, issue: x });
+  }
+  return out;
+}
+
+/**
+ * Hard rule issues a consolidation of `top` must leave fixed: those about the subtree before or
+ * after it, and any that are new since `before`. Old issues elsewhere are not its to fix.
+ */
+function blockingIssues(
+  top: string,
+  before: WorkingLabels,
+  after: WorkingLabels,
+  actions: readonly Action[],
+): string[] {
+  const subOf = (L: WorkingLabels) => new Set(treeMetrics(L).subtree.get(top) ?? [top]);
+  const labOf = (L: WorkingLabels) =>
+    new Map((L.labels ?? []).map((l) => [Number(l.action), l.goal as string]));
+  const [subA, subB, labA, labB] = [subOf(before), subOf(after), labOf(before), labOf(after)];
+  const goalIn = (g: string) => subA.has(g) || subB.has(g);
+  const actIn = (a: number) => subA.has(labA.get(a)!) || subB.has(labB.get(a)!);
+  const known = new Set(hardItems(actions, before).map((i) => i.key));
+  return renderItems(
+    hardItems(actions, after).filter(
+      (i) =>
+        !known.has(i.key) ||
+        (i.action !== undefined
+          ? actIn(i.action)
+          : (i.issue.goals ?? []).some(goalIn) || (i.issue.actions ?? []).some(actIn)),
+    ),
+  );
+}
+
+function renderItems(kept: readonly HardItem[]): string[] {
+  const out: string[] = [];
+  const lists = new Map<LabelIssue, number[]>();
+  for (const i of kept) {
+    if (i.action === undefined)
+      out.push(`[要求 ${i.issue.req}] ${i.issue.target}：${i.issue.problem}`);
+    else lists.set(i.issue, [...(lists.get(i.issue) ?? []), i.action]);
+  }
+  for (const [x, acts] of lists) {
+    const n = narrowIssue(x, acts);
+    out.push(`[要求 ${n.req}] ${n.target}：${n.problem}`);
+  }
+  return out;
+}
+
 /**
  * Program guards after a consolidation: flatten new single-child wrappers without actions, repair
  * evidence, and verify that nothing outside the subtree changed.
@@ -570,9 +633,7 @@ export function sanitizeSubtree(
   );
   if (leaked.length)
     violations.push(`属于子树 ${top} 的动作被标到了子树外：${JSON.stringify(leaked.slice(0, 10))}`);
-  for (const x of checkLabels(actions, labels))
-    if (HARD_RULES.some((k) => x.problem.includes(k)))
-      violations.push(`[要求 ${x.req}] ${x.target}：${x.problem}`);
+  violations.push(...blockingIssues(top, original, labels, actions));
   return { labels, state, violations };
 }
 
@@ -638,7 +699,12 @@ export async function runReorg(
     mode === 'skeleton' ? 5 : 4,
     mode === 'skeleton' ? 8500 : 6500,
   );
-  const subtree = subtreeMarkdown(top, L, S, input.boxes, byN, mode, upto, last);
+  const known = blockingIssues(top, L, L, input.actions);
+  const subtree =
+    subtreeMarkdown(top, L, S, input.boxes, byN, mode, upto, last) +
+    (known.length
+      ? `\n## 程序检查在这棵子树里已发现的问题（这次整理要一并修好）\n\n${known.map((x) => '- ' + x).join('\n')}\n`
+      : '');
   const containers = new Set(
     [...sub].filter((g) => m.kids.get(g)?.length || (m.direct.get(g) ?? []).length <= 2),
   );

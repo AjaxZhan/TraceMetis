@@ -680,6 +680,7 @@ export async function analyzeGoalBatch(
       return '';
     }
   });
+  for (const [id, g] of tree.goals) if (g.parent == null && !g.side) tree.lockedRoots.add(id);
   const view = batchView(viewInput, tree, notes);
   await options.onView?.(view);
   const valid = new Set(Array.from({ length: end }, (_, i) => i + 1));

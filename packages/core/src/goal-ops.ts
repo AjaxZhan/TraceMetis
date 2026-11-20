@@ -158,6 +158,9 @@ function short(o: unknown) {
   return s.length <= 160 ? s : s.slice(0, 157) + '…';
 }
 
+const ROOT_LOCKED = (id: string) =>
+  `${id} 是用户交代的根目标，不能挂到别的目标下面、合并掉或删除；根目标之间是否属于同一件任务由程序另行复查`;
+
 export class GoalTree {
   readonly goals = new Map<string, Row>();
   readonly cons = new Map<string, Row>();
@@ -169,6 +172,8 @@ export class GoalTree {
   readonly state = new Map<string, Row>();
   readonly changes: Row[] = [];
   readonly used: Set<string>;
+  /** Roots the operations may not put under another goal, merge away or delete. */
+  readonly lockedRoots = new Set<string>();
   // Operation numbers refer to the lists shown at batch start; earlier operations do not shift them.
   private readonly numbered = new Map<string, Item[]>();
   private readonly numberedU: Item[];
@@ -473,6 +478,7 @@ export class GoalTree {
       const p = o.parent;
       if (typeof p !== 'string' || !this.goals.has(p))
         throw new OpError(`父目标 ${text(p)} 不存在`);
+      if (this.lockedRoots.has(nid)) throw new OpError(ROOT_LOCKED(nid));
       if (isC) {
         if (this.goals.get(p)!.parent != null)
           throw new OpError(`约束的 parent 只能是根目标，${p} 不是根目标`);
@@ -561,6 +567,7 @@ export class GoalTree {
       [nb, cb] = this.node(b);
     if (a === b) throw new OpError('from 和 into 是同一个');
     if (ca !== cb) throw new OpError('目标和约束不能合并');
+    if (this.lockedRoots.has(a)) throw new OpError(ROOT_LOCKED(a));
     if (!ca && this.ancestors(b).includes(a)) nb.parent = na.parent ?? null;
     for (const g of this.goals.values()) if (g.parent === a) g.parent = b;
     for (const l of this.labels.values()) if (l.goal === a) l.goal = b;
@@ -603,6 +610,7 @@ export class GoalTree {
   private opDelete(o: Row) {
     const nid = o.id as string;
     const [, isC] = this.node(nid);
+    if (this.lockedRoots.has(nid)) throw new OpError(ROOT_LOCKED(nid));
     const acts = [...this.labels].filter(([, l]) => l.goal === nid).map(([i]) => i);
     const kids = [...this.goals].filter(([, x]) => x.parent === nid).map(([g]) => g);
     if (acts.length || kids.length)
@@ -1090,26 +1098,54 @@ export function nextIds(tree: GoalTree): string {
 
 // ---------- program checks (REQUIREMENTS.md, only what a program can verify) ----------
 
+type ActionList = 'unlabeled' | 'repeated' | 'unknown' | 'onRoot';
+
 export interface LabelIssue {
   readonly req: number;
   readonly target: string;
   readonly problem: string;
+  /** Goals and constraints the issue is about. */
+  readonly goals?: readonly string[];
+  /** Actions the issue is about. */
+  readonly actions?: readonly number[];
+  /** Set when the problem lists `actions`; `narrowIssue` rewrites it for a subset. */
+  readonly list?: ActionList;
+}
+
+const LIST_TEXT: Record<ActionList, (a: readonly number[]) => string> = {
+  unlabeled: (a) => `${a.length} 个动作没有标注：${JSON.stringify(a)}`,
+  repeated: (a) => `这些动作被标了不止一次：${JSON.stringify(a)}`,
+  unknown: (a) => `标注里有不存在的动作编号：${JSON.stringify(a)}`,
+  onRoot: (a) =>
+    `根目标上直接挂了这些动作：${JSON.stringify(a)}。弄清整个任务的动作应归到弄清任务的那一块；不是这类的，标到它直接推进的目标，并在理由里说明`,
+};
+
+/** The same list issue limited to `actions`. */
+export function narrowIssue(x: LabelIssue, actions: readonly number[]): LabelIssue {
+  return x.list ? { ...x, actions, problem: LIST_TEXT[x.list](actions) } : x;
 }
 
 export function checkLabels(actions: readonly Action[], L: WorkingLabels): LabelIssue[] {
   const issues: LabelIssue[] = [];
-  const add = (req: number, target: string, problem: string) =>
-    issues.push({ req, target, problem });
+  const add = (
+    req: number,
+    target: string,
+    problem: string,
+    about: Pick<LabelIssue, 'goals' | 'actions'> = {},
+  ) => issues.push({ req, target, problem, ...about });
+  const addList = (req: number, list: ActionList, a: readonly number[]) =>
+    issues.push({ req, target: 'labels', problem: LIST_TEXT[list](a), actions: a, list });
   const acts = new Map(actions.map((a, i) => [i + 1, a]));
   const goals = L.goals ?? [];
   const ids = goals.map((g) => g.id);
   const counts = new Map<unknown, number>();
   for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
-  for (const [gid, n] of counts) if (n > 1) add(0, text(gid), `目标 id 重复 ${n} 次`);
+  for (const [gid, n] of counts)
+    if (n > 1) add(0, text(gid), `目标 id 重复 ${n} 次`, { goals: [text(gid)] });
   const G = new Map(goals.filter((g) => g.id).map((g) => [g.id as string, g]));
   for (const g of goals) {
     if (g.parent != null && !G.has(g.parent as string))
-      add(2, text(g.id), `父目标 ${text(g.parent)} 不存在`);
+      add(2, text(g.id), `父目标 ${text(g.parent)} 不存在`, { goals: [text(g.id)] });
     if (!norm(g.name)) add(1, text(g.id), '目标没有名字');
   }
   const ancestors = (gid: string): string[] | null => {
@@ -1122,29 +1158,32 @@ export function checkLabels(actions: readonly Action[], L: WorkingLabels): Label
     }
     return seen;
   };
-  for (const gid of G.keys()) if (ancestors(gid) === null) add(2, gid, '父子关系成环');
+  for (const gid of G.keys())
+    if (ancestors(gid) === null) add(2, gid, '父子关系成环', { goals: [gid] });
   const labels = L.labels ?? [];
   const count = new Map<unknown, number>();
   for (const l of labels) count.set(l.action, (count.get(l.action) ?? 0) + 1);
   const missing = [...acts].filter(([i, a]) => a.kind !== 'user' && !count.get(i)).map(([i]) => i);
-  if (missing.length)
-    add(8, 'labels', `${missing.length} 个动作没有标注：${JSON.stringify(missing)}`);
-  const dup = [...count].filter(([, n]) => n > 1).map(([i]) => i);
-  if (dup.length) add(8, 'labels', `这些动作被标了不止一次：${JSON.stringify(dup)}`);
-  const unknown = labels.map((l) => l.action).filter((i) => !acts.has(i as number));
-  if (unknown.length) add(8, 'labels', `标注里有不存在的动作编号：${JSON.stringify(unknown)}`);
+  if (missing.length) addList(8, 'unlabeled', missing);
+  const dup = [...count].filter(([, n]) => n > 1).map(([i]) => i as number);
+  if (dup.length) addList(8, 'repeated', dup);
+  const unknown = labels.map((l) => l.action as number).filter((i) => !acts.has(i));
+  if (unknown.length) addList(8, 'unknown', unknown);
   const C = new Map((L.constraints ?? []).filter((c) => c.id).map((c) => [c.id as string, c]));
-  for (const cid of C.keys()) if (G.has(cid)) add(0, cid, '约束和目标用了同一个 id');
+  for (const cid of C.keys())
+    if (G.has(cid)) add(0, cid, '约束和目标用了同一个 id', { goals: [cid] });
   for (const l of labels) {
     if (l.goal != null && !G.has(l.goal as string) && !C.has(l.goal as string))
-      add(8, `action ${text(l.action)}`, `标到了不存在的目标 ${text(l.goal)}`);
+      add(8, `action ${text(l.action)}`, `标到了不存在的目标 ${text(l.goal)}`, {
+        actions: [l.action as number],
+      });
     if (!norm(l.why)) add(9, `action ${text(l.action)}`, '标注没有理由');
   }
-  const quotes = (owner: string, ev: unknown) => {
+  const quotes = (owner: string, ev: unknown, gid: string) => {
     for (const e of Array.isArray(ev) ? ev.filter(isRow) : []) {
       if ('material' in e) continue;
       const a = acts.get(e.action as number);
-      if (!a) add(6, owner, `依据引用了不存在的动作 ${text(e.action)}`);
+      if (!a) add(6, owner, `依据引用了不存在的动作 ${text(e.action)}`, { goals: [gid] });
       else if (e.quote && !norm(a.description).includes(norm(e.quote)))
         add(6, owner, `引文在动作 ${text(e.action)} 里找不到：${text(e.quote).slice(0, 60)}`);
     }
@@ -1153,13 +1192,13 @@ export function checkLabels(actions: readonly Action[], L: WorkingLabels): Label
     const id = text(g.id);
     const ev = Array.isArray(g.evidence) ? g.evidence : [];
     if (!ev.length) add(6, id, '没有依据');
-    quotes(id, ev);
+    quotes(id, ev, id);
     (Array.isArray(g.requires) ? g.requires : []).forEach((r: unknown, k: number) => {
       const row = isRow(r) ? r : { text: r };
       if (!norm(row.text)) add(0, id, `第 ${k + 1} 条 requires 没有内容`);
       if (!Array.isArray(row.evidence) || !row.evidence.length)
         add(6, id, `第 ${k + 1} 条 requires 没有依据`);
-      quotes(`${id} requires ${k + 1}`, row.evidence);
+      quotes(`${id} requires ${k + 1}`, row.evidence, id);
     });
     if (g.side && g.parent != null) add(5, id, 'side 只能用在根上');
     if (g.status != null && g.status !== 'failed')
@@ -1172,27 +1211,31 @@ export function checkLabels(actions: readonly Action[], L: WorkingLabels): Label
   }
   for (const g of goals) {
     const n = under.get(g.id as string) ?? 0;
-    if (!n && !g.unrealized) add(7, text(g.id), '没有任何动作在推进这个目标，也没有标为未实现');
+    if (!n && !g.unrealized)
+      add(7, text(g.id), '没有任何动作在推进这个目标，也没有标为未实现', {
+        goals: [text(g.id)],
+      });
     if (n && g.unrealized) add(7, text(g.id), `标为未实现，但有 ${n} 个动作在推进它`);
   }
   for (const o of L.order ?? []) {
     const a = o.before as string,
       b = o.after as string;
+    const pair = { goals: [text(a), text(b)] };
     if (!G.has(a) || !G.has(b)) {
-      add(3, `${text(a)}->${text(b)}`, '先后关系里的目标不存在');
+      add(3, `${text(a)}->${text(b)}`, '先后关系里的目标不存在', pair);
       continue;
     }
     if ((ancestors(b) ?? []).includes(a) || (ancestors(a) ?? []).includes(b))
-      add(3, `${a}->${b}`, '先后关系连在了上下级之间；上下级只能是包含');
+      add(3, `${a}->${b}`, '先后关系连在了上下级之间；上下级只能是包含', pair);
     else if (G.get(a)!.parent !== G.get(b)!.parent)
-      add(4, `${a}->${b}`, '先后关系连接的两个目标不在同一个父目标下');
+      add(4, `${a}->${b}`, '先后关系连接的两个目标不在同一个父目标下', pair);
     else if (ids.indexOf(a) > ids.indexOf(b))
       add(4, `${a}->${b}`, '先后关系和 goals 里的排列顺序相反');
   }
   for (const [cid, c] of C) {
     const cp = c.parent;
     if (cp != null) {
-      if (!G.has(cp as string)) add(0, cid, `约束的父目标 ${text(cp)} 不存在`);
+      if (!G.has(cp as string)) add(0, cid, `约束的父目标 ${text(cp)} 不存在`, { goals: [cid] });
       else if (G.get(cp as string)!.parent != null)
         add(0, cid, `约束的 parent 只能指向根目标，${text(cp)} 不是根目标`);
     }
@@ -1202,12 +1245,7 @@ export function checkLabels(actions: readonly Action[], L: WorkingLabels): Label
     .filter((l) => roots.has(l.goal) && acts.get(l.action as number)?.kind !== 'user')
     .map((l) => l.action as number)
     .sort((a, b) => a - b);
-  if (onRoot.length)
-    add(
-      8,
-      'labels',
-      `根目标上直接挂了这些动作：${JSON.stringify(onRoot)}。弄清整个任务的动作应归到弄清任务的那一块；不是这类的，标到它直接推进的目标，并在理由里说明`,
-    );
+  if (onRoot.length) addList(8, 'onRoot', onRoot);
   return issues;
 }
 
