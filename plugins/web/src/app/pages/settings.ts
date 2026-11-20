@@ -597,7 +597,12 @@ export const settingsPage: Page = (container, ctx) => {
 
   /** The agents table of the last render; provider renames rebuild it in place. */
   let agents: ReturnType<typeof agentTable> | undefined;
-  const agentsHolder = h('div');
+  /**
+   * Each render fills a new holder before the swap. Moving the old one into the new tree would
+   * take the table out of the page early, and the layout the browser runs when the clicked
+   * control loses focus would scroll the shorter page.
+   */
+  let agentsHolder = h('div');
   function renderAgents() {
     if (!draft || !view) return;
     const d = draft;
@@ -1053,7 +1058,10 @@ export const settingsPage: Page = (container, ctx) => {
     const d = draft;
     const v = view;
     const topIssues = v.issues.filter((i) => !i.field.startsWith('providers.'));
+    const opened = (selector: string) => !!body.querySelector<HTMLDetailsElement>(selector)?.open;
     container.querySelector('.path-note')!.textContent = v.path;
+    agentsHolder = h('div');
+    renderAgents();
     replace(
       body,
       !v.exists &&
@@ -1090,7 +1098,7 @@ export const settingsPage: Page = (container, ctx) => {
         agentsHolder,
         h(
           'details',
-          { class: 'advanced' },
+          { class: 'advanced', open: opened('details.advanced') },
           h('summary', null, 'Advanced'),
           field(
             'Engine for analyze-goals',
@@ -1139,7 +1147,12 @@ export const settingsPage: Page = (container, ctx) => {
       ),
       h(
         'details',
-        { class: 'card preview', id: 'settings-preview', 'data-nav': 'File preview' },
+        {
+          class: 'card preview',
+          id: 'settings-preview',
+          'data-nav': 'File preview',
+          open: opened('#settings-preview'),
+        },
         h('summary', null, 'File preview'),
         h(
           'p',
@@ -1149,7 +1162,6 @@ export const settingsPage: Page = (container, ctx) => {
         h('pre', { class: 'json-preview' }),
       ),
     );
-    renderAgents();
     buildNav();
     update();
   }
