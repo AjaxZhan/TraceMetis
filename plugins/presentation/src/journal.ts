@@ -32,6 +32,11 @@ function document(content: string): unknown {
 }
 export interface ConversationJob {
   ask<T>(phase: string, prompt: string, parse: (value: unknown) => T): Promise<T>;
+  /**
+   * A turn answered in free text. `check` throws an error whose message is sent as the
+   * follow-up request in the same conversation.
+   */
+  say<T>(phase: string, prompt: string, check: (text: string) => T): Promise<T>;
   save(name: string, value: unknown): Promise<void>;
   text(name: string, value: string): Promise<void>;
 }
@@ -55,7 +60,8 @@ export async function job<T>(options: {
   /** Saved with the result, so readers can tell whether it is still current. */
   key?: string;
   model?: string | undefined;
-  system: string;
+  /** Absent for jobs whose prompts carry their own framing. */
+  system?: string | undefined;
   maxOutputTokens: number;
   /** Explicitly increased cap for fresh attempts after an interruption or failure. */
   retryOutputTokens?: number;
@@ -91,9 +97,16 @@ export async function job<T>(options: {
   await mkdir(attempt);
   await save(join(attempt, 'input.json'), { inputHash: hash, input: options.identity });
   const conversation = await provider.openConversation(context);
-  const history: ModelRequest['messages'][number][] = [{ role: 'system', content: options.system }];
+  const history: ModelRequest['messages'][number][] = options.system
+    ? [{ role: 'system', content: options.system }]
+    : [];
   let sequence = 0;
-  const ask: ConversationJob['ask'] = async (phase, prompt, parse) => {
+  const turn = async <T>(
+    phase: string,
+    prompt: string,
+    parse: (content: string) => T,
+    text: boolean,
+  ): Promise<T> => {
     history.push({ role: 'user', content: prompt });
     for (let repair = 0; ; repair++) {
       context.signal.throwIfAborted();
@@ -142,9 +155,9 @@ export async function job<T>(options: {
         throw new Error('Presentation model budget exceeded');
       history.push({ role: 'assistant', content: response.content });
       try {
-        const result = parse(document(response.content));
+        const result = parse(response.content);
         await save(prefix + '.check.json', { passed: true, repair });
-        await save(join(attempt, phase + '.json'), result);
+        if (!text) await save(join(attempt, phase + '.json'), result);
         return result;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -153,17 +166,22 @@ export async function job<T>(options: {
           throw new Error(phase + ' validation failed: ' + message, { cause: error });
         history.push({
           role: 'user',
-          content:
-            '程序检查发现以下问题。请在本对话中修正，返回完整 JSON，不改变当前阶段的任务：\n' +
-            message,
+          content: text
+            ? message
+            : '程序检查发现以下问题。请在本对话中修正，返回完整 JSON，不改变当前阶段的任务：\n' +
+              message,
         });
       }
     }
   };
+  const ask: ConversationJob['ask'] = (phase, prompt, parse) =>
+    turn(phase, prompt, (content) => parse(document(content)), false);
+  const say: ConversationJob['say'] = (phase, prompt, check) => turn(phase, prompt, check, true);
   try {
     const result = options.parse(
       await options.run({
         ask,
+        say,
         save: (name, value) => save(join(attempt, name), value),
         text: (name, value) => writeFile(join(attempt, name), value),
       }),

@@ -9,7 +9,9 @@ This package supplies two independently registered `stage` plugins. Both declare
 | `@tracemetis/presentation/details` | `tracemetis.presentation-details` | `analysis.presentation` |
 
 Both read `analysis.snapshot`, `trace.actions`, `trace.events` and
-`presentation.materials`. Details additionally reads `presentation.display`.
+`presentation.materials`. Details additionally reads `presentation.display` and,
+when the host supplies it, `presentation.files` (the files each action wrote and
+read, with their contents rebuilt from the log by the trajectory plugin).
 Outputs retain the snapshot's IDs, revision and action attribution.
 
 Configure `{ model, directory, concurrency?, maxOutputTokens?, retryOutputTokens?, targets? }`.
@@ -28,39 +30,38 @@ work. The CLI binds AnyAgent; embedding hosts may inject another provider with
 ## Original workflow and wire format
 
 `prompts/` contains byte-for-byte copies of `DISPLAY_TEXT.md` and the three
-`panel/prompts/` instructions. The stages append structured output schemas:
+`panel/prompts/` instructions, plus English versions (`*.en.md`) chosen by locale.
+The only change to the third prompt is its last sentence, which asks for the card
+between `<card>` and `</card>`.
 
 1. **Display:** one independent conversation sees the fixed tree, actions and
    reference materials, and returns all short titles, conclusions and version
-   labels. Validation checks coverage, lengths, evidence references and that
-   result numbers occur in the supplied text. ASCII counts as half a character.
-   When the goal run already wrote box names and results (`display.json`, the
-   `NAMES.md` format), `presentationFromNames` builds this layer from them
-   without a model call: the name becomes the title, and the result becomes the
-   summary claim with the goal's outcome evidence. `analyze` uses this path.
-2. **Reader questions:** one new conversation per node receives the node,
-   its parent/descendants, relevant actions, reference materials and bounded
-   raw-event excerpts. It identifies the local facts a business reader needs.
-3. **Fact card:** the same conversation answers those questions as named
-   sections with individually identified facts and evidence references.
-4. **Layout:** the same conversation chooses paragraphs, lists, fields or tables
-   using fact IDs. The program fills in the original text. Every section stays
-   in order and every fact occurs exactly once in its section. A lead conclusion
-   appears above the sections. There is no model-authored rewriting in this turn.
+   labels as JSON. Validation checks coverage, lengths, evidence references and
+   that result numbers occur in the supplied text. ASCII counts as half a
+   character. When the goal run already wrote box names and results
+   (`display.json`, the `NAMES.md` format), `presentationFromNames` builds this
+   layer from them without a model call: the name becomes the title, and the
+   result becomes the summary claim with the goal's outcome evidence. `analyze`
+   uses this path.
+2. **Reader questions:** one new conversation per node, with no system prompt.
+   The first message is the node's material, `---`, and the questions prompt
+   with the node's name filled in. The material is the zoom panel's `pack.py`
+   output: the node's fields, its next level, its actions with intents and
+   commands, the actions of the levels below, the files its actions wrote (up to
+   30,000 characters each, 60,000 in all) and the names of other related files.
+3. **Card:** the same conversation answers those questions in free Markdown.
+4. **Layout:** the same conversation lays the card out again in Markdown. The
+   text between `<card>` and `</card>` becomes the node's card: one section
+   without a heading and one `markdown` block.
 
-Thus each node still has **three model turns**, matching the Python/Skill flow.
-The third turn returns a layout plan instead of rewritten Markdown, making
-fact retention mechanically enforceable. The audit directory also contains
-`questions.md`, `card.md` and `restructured.md` for direct comparison with the
-prototype. JSON validation failures receive bounded corrections in the same
-conversation; these are additional calls, not extra detail stages.
+The checks are format only. A reply to the first two turns must not be empty,
+and the third must contain the tags. A failed check is sent back once in the same
+conversation; if it fails again the card fails and a resumed run writes it again.
+The whole reply is never used in place of the tagged card. There is no fact or
+evidence check. The audit directory keeps `questions.md`, `card.md` and
+`restructured.md`, the three replies as written.
 
-Agents have tools disabled and distinct native sessions. Raw reasoning events
-are excluded. Per-node event excerpts are limited to 48,000 characters total
-and 4,000 per event, with explicit truncation flags. Reference documents and
-action summaries remain available. Evidence-reference checks establish valid
-links, not semantic truth; the three-turn flow does not add an independent fact
-review. A `reported` claim remains an agent report.
+Agents have tools disabled and distinct native sessions.
 
 ## Recovery and audit
 

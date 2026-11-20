@@ -5,6 +5,7 @@ export type * from './stages.js';
 export type * from './pipeline.js';
 export {
   createActionIntentCheck,
+  reviewInputs,
   type ActionIntent,
   type ActionReviewInputs,
 } from './action-intent-check.js';
@@ -19,6 +20,7 @@ export {
   validateSessionView,
 } from './view-validation.js';
 export {
+  actionLine,
   analyzeGoalBatch,
   goalBatches,
   labelingSystem,

@@ -9,18 +9,10 @@ import type {
 } from '@tracemetis/core';
 import { checkGoals, languageOf, languageRule } from '@tracemetis/core';
 import { PLUGIN_API_VERSION, type PluginDefinition } from '@tracemetis/plugin-sdk';
-import { makeContext, type Inputs, type PresentationContext } from './context.js';
+import { makeContext, type Inputs } from './context.js';
 import { digest, job, load, save, usage } from './journal.js';
-import {
-  record,
-  string,
-  display,
-  questions,
-  card,
-  layout,
-  sections,
-  markdown,
-} from './validation.js';
+import { makePack } from './pack.js';
+import { record, string, display } from './validation.js';
 
 export interface Config {
   model?: string | undefined;
@@ -161,21 +153,52 @@ export async function generateDisplay(
   return display(result, ctx, run.locale);
 }
 
-/** References a node's card may cite: its own data, plus actions its context mentions. */
-function allowedRefs(data: ReturnType<PresentationContext['forNode']>): Set<string> {
-  const allowed = new Set([...data.actions.map((a) => a.id), ...data.materials.map((m) => m.id)]);
-  // Parent and descendant descriptions in the explicit context may cite additional actions.
-  for (const match of JSON.stringify(data).matchAll(/"(a\d+|m\d+)"/g)) allowed.add(match[1]!);
-  return allowed;
+/** The detail prompts in the reader's language. */
+const detailPrompts = (locale: string) =>
+  Promise.all(
+    ['questions', 'card', 'restructure'].map((name) =>
+      prompt(languageOf(locale) === 'zh' ? name : name + '.en'),
+    ),
+  );
+
+const followUps = {
+  zh: {
+    empty: '上一条回复是空的。请重新回答上面的要求。',
+    card: '没有找到成对的 <card> 和 </card>。请把升级排版后的卡片正文 Markdown 放在 <card> 和 </card> 之间重新输出，不要包含任何多余说明。',
+  },
+  en: {
+    empty: 'The previous reply was empty. Answer the request above again.',
+    card: 'No <card> and </card> pair was found. Output the card body Markdown with the upgraded layout again between <card> and </card>, with no extra explanation.',
+  },
+};
+
+/** The card body between the first `<card>` and `</card>`, without a Markdown fence around it. */
+function cardBody(text: string): string | undefined {
+  const inner = /<card>([\s\S]*?)<\/card>/u.exec(text)?.[1]?.trim();
+  const fenced = inner && /^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/u.exec(inner)?.[1];
+  return (fenced ?? inner)?.trim() || undefined;
 }
 
-function detail(value: unknown, ctx: PresentationContext, allowed: ReadonlySet<string>) {
-  const o = record(value),
-    qs = questions({ questions: o.questions }),
-    draft = card(o.card, qs, ctx, allowed),
-    plan = layout(o.layout, draft);
-  return { questions: qs, card: draft, layout: plan };
+interface DetailCard {
+  /** The model's replies to the three turns, as written. */
+  questions: string;
+  card: string;
+  restructured: string;
+  /** The reader-facing card: the text between the tags of the third reply. */
+  markdown: string;
 }
+
+function detail(value: unknown): DetailCard {
+  const o = record(value),
+    restructured = string(o.restructured),
+    markdown = cardBody(restructured);
+  if (!markdown || markdown !== o.markdown) throw new Error('Saved card differs from its reply');
+  return { questions: string(o.questions), card: string(o.card), restructured, markdown };
+}
+
+const cardSections = (d: DetailCard) => [
+  { blocks: [{ kind: 'markdown' as const, text: d.markdown }] },
+];
 
 /**
  * Reads the detail cards accepted so far without calling a model, for showing an unfinished
@@ -188,6 +211,14 @@ export async function acceptedDetails(
 ): Promise<{ presentation: Presentation; done: string[] }> {
   const ctx = makeContext(inputs),
     base = inputs['presentation.display'];
+  const material = makePack({
+    snapshot: inputs['analysis.snapshot'],
+    actions: inputs['trace.actions'],
+    events: inputs['trace.events'],
+    display: base,
+    files: inputs['presentation.files'],
+    locale: base.locale,
+  });
   const done: string[] = [];
   const nodes = await Promise.all(
     base.nodes.map(async (node) => {
@@ -196,13 +227,13 @@ export async function acceptedDetails(
       const saved = (await load(join(directory, alias, 'accepted.json')).catch(() => undefined)) as
         { result?: unknown; resultHash?: string; key?: string } | undefined;
       if (!saved?.result || saved.resultHash !== digest(saved.result)) return node;
-      const data = ctx.forNode(node.target.id);
+      const id = node.target.id;
       // A card written for an earlier tree waits for its replacement.
-      if (saved.key !== undefined && saved.key !== digest({ data, node })) return node;
+      if (saved.key !== digest({ pack: material.pack(id), name: material.name(id) })) return node;
       try {
-        const d = detail(saved.result, ctx, allowedRefs(data));
-        done.push(node.target.id);
-        return { ...node, sections: sections(d.card, d.layout, ctx, base.locale) };
+        const d = detail(saved.result);
+        done.push(id);
+        return { ...node, sections: cardSections(d) };
       } catch {
         return node;
       }
@@ -229,8 +260,17 @@ export async function generateDetails(
     base.nodes.some((n) => !ctx.aliases.has(n.target.id))
   )
     throw new Error('Display input must cover this snapshot exactly');
-  const rules = await Promise.all(['questions', 'card', 'restructure'].map(prompt)),
+  const rules = await detailPrompts(run.locale),
+    asks = followUps[languageOf(run.locale) === 'zh' ? 'zh' : 'en'],
     used = usage();
+  const material = makePack({
+    snapshot: ctx.snapshot,
+    actions: inputs['trace.actions'],
+    events: inputs['trace.events'],
+    display: base,
+    files: inputs['presentation.files'],
+    locale: run.locale,
+  });
   const wanted = wantsDetail(ctx.snapshot, config.targets);
   const chosen = ctx.entities.filter((e) => wanted(e.id));
   const result = new Map<string, Presentation['nodes'][number]>(),
@@ -241,61 +281,56 @@ export async function generateDetails(
   const report = () =>
     run.onProgress?.({ done: completed, total: chosen.length, failed: errors.length });
   report();
+  const nonempty = (text: string) => {
+    if (!text.trim()) throw new Error(asks.empty);
+    return text;
+  };
   async function worker() {
     while (next < chosen.length) {
       run.signal.throwIfAborted();
       const entity = chosen[next++]!,
         alias = ctx.aliases.get(entity.id)!,
-        data = ctx.forNode(entity.id),
-        node = base.nodes.find((n) => n.target.id === entity.id)!;
-      const allowed = allowedRefs(data);
-      const validate = (value: unknown) => detail(value, ctx, allowed);
+        node = base.nodes.find((n) => n.target.id === entity.id)!,
+        pack = material.pack(entity.id),
+        name = material.name(entity.id);
       try {
-        const detail = await job({
+        const card = await job({
           directory: join(config.directory, alias),
-          identity: { data, node, rules, locale: run.locale, version: '1' },
-          key: digest({ data, node }),
+          identity: { pack, name, rules, locale: run.locale, version: '2' },
+          key: digest({ pack, name }),
           model: config.model,
-          system: systemFor(run.locale),
           maxOutputTokens: config.maxOutputTokens,
           retryOutputTokens: config.retryOutputTokens,
           provider: model,
           context: run,
           usage: used,
-          parse: validate,
+          parse: detail,
           run: async (conversation) => {
-            const qs = await conversation.ask(
+            const fill = (text: string, view: string) =>
+              text.trimEnd().replace('{{VIEW}}', view).replaceAll('{{NODE}}', name);
+            const questions = await conversation.say(
               'questions',
-              rules[0]!.replace('{{VIEW}}', '').replace('{{NODE}}', node.title) +
-                '\n输出 {"questions":[{"id":"q1","heading":"主题标题（陈述式）","question":"读者问题？"}]}，1–8 个核心问题。\n节点数据：\n' +
-                JSON.stringify(data),
-              questions,
+              fill(rules[0]!, pack + '\n---\n'),
+              nonempty,
             );
-            await conversation.text(
-              'questions.md',
-              qs.map((q) => '## ' + q.heading + '\n\n' + q.question).join('\n\n') + '\n',
-            );
-            const draft = await conversation.ask(
-              'card',
-              rules[1] +
-                '\n先给出一条核心结论 summary，再为每个问题给出一个同名、同序小节。事实分条，每条保留具体清单与说明。refs 只能取输入中的 aN/mN，所有事实和结论都要有依据；证据不足请明确说明而不补造。输出 {"summary":{"id":"summary","label":"结论","text":"核心定论","basis":"reported","refs":["a1"]},"sections":[{"id":"q1","heading":"第一轮相同主题标题","facts":[{"id":"f1","label":"项目名","text":"完整事实","basis":"observed","refs":["a1"]}]}]}。facts 的 id 在整张卡片中唯一。',
-              (v) => card(v, qs, ctx, allowed),
-            );
-            await conversation.text('card.md', markdown(draft));
-            const plan = await conversation.ask(
+            await conversation.text('questions.md', questions);
+            const draft = await conversation.say('card', rules[1]!.trimEnd(), nonempty);
+            await conversation.text('card.md', draft);
+            let markdown = '';
+            const restructured = await conversation.say(
               'restructure',
-              rules[2] +
-                '\n本版使用结构化排版计划替代 Markdown 输出，由程序原样填入上一轮文字。只能引用事实 id，不能重写文本。lead 固定为 summary。保留每个小节及顺序，每个小节的全部事实 id 恰好出现一次，可在小节内排序；layout 选择 paragraphs/list/fields/table。输出 {"lead":"summary","sections":[{"id":"q1","layout":"table","facts":["f1"]}]}。',
-              (v) => layout(v, draft),
+              rules[2]!.trimEnd(),
+              (text) => {
+                markdown = cardBody(text) ?? '';
+                if (!markdown) throw new Error(asks.card);
+                return text;
+              },
             );
-            await conversation.text('restructured.md', markdown(draft, plan));
-            return { questions: qs, card: draft, layout: plan };
+            await conversation.text('restructured.md', restructured);
+            return { questions, card: draft, restructured, markdown };
           },
         });
-        result.set(entity.id, {
-          ...node,
-          sections: sections(detail.card, detail.layout, ctx, run.locale),
-        });
+        result.set(entity.id, { ...node, sections: cardSections(card) });
         onProgress(`${++completed}/${chosen.length} ${alias} ${node.title}`);
         report();
       } catch (error) {
@@ -334,7 +369,7 @@ function definition(
       description:
         kind === 'display'
           ? 'Short display titles and conclusions.'
-          : 'Three-turn reader questions, facts and lossless layout.',
+          : 'Three-turn reader questions, card and Markdown layout from per-node material.',
       dependencies: { model: 'model' },
     },
     parseConfig,

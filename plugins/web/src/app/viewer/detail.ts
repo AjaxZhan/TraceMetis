@@ -12,6 +12,7 @@ import type {
 import type { ActionDetail } from '../../shared/protocol.js';
 import { clock, h, modal, plural, stamp, type Child } from '../dom.js';
 import { icon } from '../icons.js';
+import { markdown } from './markdown.js';
 import { ancestors, goalKey, STATUS_LABEL, subtreeActions, type TreeModel } from './model.js';
 
 export interface DetailContext {
@@ -141,11 +142,13 @@ function block(b: DetailBlock, ctx: DetailContext): Child {
         b.translation && h('div', { class: 'translation' }, b.translation),
         evidenceLinks([b.evidence], ctx),
       );
+    case 'markdown':
+      return h('div', { class: 'blk' }, markdown(b.text));
   }
 }
 
-function section(title: string, ...children: Child[]): HTMLElement {
-  return h('section', { class: 'd-sec' }, h('h3', null, title), ...children);
+function section(title: string | undefined, ...children: Child[]): HTMLElement {
+  return h('section', { class: 'd-sec' }, title !== undefined && h('h3', null, title), ...children);
 }
 
 /** Writes the detail card of a block shown without one, when the analysis can. */

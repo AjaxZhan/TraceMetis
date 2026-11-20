@@ -3,7 +3,7 @@
   "version": "0.1.0-dev.0",
   "private": true,
   "type": "module",
-  "description": "Model stages for display text and three-turn node detail cards.",
+  "description": "Model stages for display text and three-turn Markdown node detail cards.",
   "engines": {
     "node": ">=24"
   },

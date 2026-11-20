@@ -27,6 +27,7 @@ import {
   type DetailsStage,
   type NamedDisplay,
 } from '@tracemetis/presentation';
+import { documentFacts } from '@tracemetis/trajectory';
 import { renderExport } from '@tracemetis/web';
 import { writeJson, writeText } from './goal-run.js';
 import { budgetOf, readConfig, type UserConfig } from './config.js';
@@ -34,7 +35,7 @@ import { resolveAgents, type AgentChoice } from './agents.js';
 import type { CliOutput } from './index.js';
 
 const usage =
-  'Usage: tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl> --out <presentation.json> --run_dir <directory> [--html <session.html>] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--agent claude|codex|pi|cursor|codebuddy] [--provider <name>] [--model <model>] [--effort low|medium|high] [--concurrency 3] [--language en|zh] [--details <goal or constraint ID>]... [--no_details] [--state_dir <directory>] [--resume] [--retry_output_tokens <limit>]\n\nEvery node gets a detail card unless --details names the ones that do; --no_details writes none.\n';
+  'Usage: tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl> --out <presentation.json> --run_dir <directory> [--html <session.html>] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--source_dir <directory>] [--agent claude|codex|pi|cursor|codebuddy] [--provider <name>] [--model <model>] [--effort low|medium|high] [--concurrency 3] [--language en|zh] [--details <goal or constraint ID>]... [--no_details] [--state_dir <directory>] [--resume] [--retry_output_tokens <limit>]\n\nEvery node gets a detail card unless --details names the ones that do; --no_details writes none. --source_dir is the working directory of the agent, which shortens the file paths in the detail material.\n';
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 async function jsonl(path: string): Promise<unknown[]> {
   return (await readFile(path, 'utf8'))
@@ -75,6 +76,7 @@ export async function runPresentation(
           run_dir: { type: 'string' },
           state_dir: { type: 'string' },
           material: { type: 'string', multiple: true },
+          source_dir: { type: 'string' },
           agent: { type: 'string' },
           provider: { type: 'string' },
           model: { type: 'string' },
@@ -146,6 +148,9 @@ export async function runPresentation(
       'trace.actions': actions,
       'trace.events': events,
       'presentation.materials': materials,
+      ...(events.length
+        ? { 'presentation.files': documentFacts(events, actions, v.source_dir) }
+        : {}),
     };
     const options = displayPlugin.parseConfig({
       model,
@@ -324,15 +329,9 @@ export async function runPresentation(
       models: [...new Set(responses.map((r) => r.model))],
       inputTokens: responses.reduce((n, r) => n + r.inputTokens, 0),
       outputTokens: responses.reduce((n, r) => n + r.outputTokens, 0),
-      checks: [
-        'node coverage',
-        'title widths',
-        'evidence references',
-        'section coverage',
-        'lossless fact layout',
-      ],
+      checks: ['node coverage', 'title widths', 'nonempty replies', 'card tags'],
       factReview:
-        'Evidence references are checked structurally; no independent semantic fact review was run.',
+        'Detail cards are checked for format only; no fact review or evidence check was run.',
     };
     await writeJson(join(directory, 'report.json'), report);
     output.stdout(JSON.stringify(report) + '\n');

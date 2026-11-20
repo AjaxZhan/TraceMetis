@@ -26,7 +26,7 @@ import { agentIdentity, resolveAgents, serviceBindings } from './agents.js';
 import { runPresentation } from './presentation.js';
 import { readStandards } from './standards.js';
 import { writeJson, writeText } from './goal-run.js';
-import { writeAnalysisPage } from './analysis-files.js';
+import { sourceDirectory, writeAnalysisPage } from './analysis-files.js';
 import type { CliOutput } from './index.js';
 import { FORMAT_USAGE, isFormat } from './trajectory.js';
 
@@ -619,6 +619,7 @@ export async function runAnalysis(
             : ['--no_details']),
         ...stateArgs,
         ...materialArgs,
+        ...(await sourceDirectory(directory).then((dir) => (dir ? ['--source_dir', dir] : []))),
         ...(v.retry_output_tokens ? ['--retry_output_tokens', v.retry_output_tokens] : []),
         ...((await exists(join(presentationDirectory, 'manifest.json'))) ? ['--resume'] : []),
       ],

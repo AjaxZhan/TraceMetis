@@ -24,10 +24,13 @@ export type DetailBlock =
       readonly evidence: readonly Evidence[];
     }
   /** `evidence.quote` holds the original text; `translation` is optional reader-language text. */
-  | { readonly kind: 'quote'; readonly evidence: Evidence; readonly translation?: string };
+  | { readonly kind: 'quote'; readonly evidence: Evidence; readonly translation?: string }
+  /** Reader-facing Markdown written by the model; viewers render it without raw HTML. */
+  | { readonly kind: 'markdown'; readonly text: string };
 
 export interface DetailSection {
-  readonly heading: string;
+  /** Absent when the blocks carry their own headings, as a Markdown card does. */
+  readonly heading?: string;
   readonly note?: string;
   readonly blocks: readonly DetailBlock[];
 }
