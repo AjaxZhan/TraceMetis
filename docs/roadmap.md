@@ -201,7 +201,7 @@ Gaps:
 - [x] Goal-run checkpoint recovery, append verification, live watching and explicit completion.
 - [x] Independent Claude, Codex, Pi, Cursor and CodeBuddy SDK sessions with AnyAgent records under `~/.tracemetis`; user configuration/authentication inherited by default.
 - [x] Display and detail stage plugins with AnyAgent conversations; per-node reader
-      questions, fact cards and lossless layout in three turns. The
+      questions, a Markdown card and its layout in three turns over the node's material. The
       `generate-presentation` command publishes the presentation and offline HTML.
 - [x] Local artifact storage, action-stage provenance and trajectory checkpoint recovery.
 - [ ] Presentation-stage checkpoint recovery.

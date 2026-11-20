@@ -121,7 +121,7 @@ export function parsePresentation(value: unknown, snapshot: GoalSnapshot): Prese
     });
     for (const section of list(n.sections)) {
       const s = object(section);
-      text(s.heading);
+      if (s.heading !== undefined) text(s.heading);
       if (s.note !== undefined) text(s.note);
       for (const block of list(s.blocks)) {
         const b = object(block);
@@ -153,6 +153,9 @@ export function parsePresentation(value: unknown, snapshot: GoalSnapshot): Prese
           case 'quote':
             evidence(b.evidence);
             if (b.translation !== undefined) text(b.translation);
+            break;
+          case 'markdown':
+            text(b.text);
             break;
           default:
             throw new Error('Unknown presentation detail block');

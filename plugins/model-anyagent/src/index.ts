@@ -302,7 +302,6 @@ export class AnyAgentModelProvider implements ModelProvider {
     const messages = request.messages.filter((m) => m.role !== 'system');
     if (
       (request.model !== undefined && !request.model.trim()) ||
-      !system ||
       messages.at(-1)?.role !== 'user' ||
       !Number.isSafeInteger(request.maxOutputTokens) ||
       request.maxOutputTokens < 1
@@ -326,7 +325,7 @@ export class AnyAgentModelProvider implements ModelProvider {
       previous?.role === 'assistant' &&
       previous.text === lastAssistant.content
         ? messages.at(-1)!.content
-        : (inline && !continued ? `<system>\n${system}\n</system>\n\n` : '') +
+        : (inline && system && !continued ? `<system>\n${system}\n</system>\n\n` : '') +
           messages
             .map((m) => (messages.length === 1 ? m.content : m.role + ':\n' + m.content))
             .join('\n\n');

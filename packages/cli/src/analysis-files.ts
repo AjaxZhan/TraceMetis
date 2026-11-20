@@ -11,6 +11,7 @@ import {
   type TraceEvent,
 } from '@tracemetis/runtime';
 import { acceptedDetails, wantsDetail } from '@tracemetis/presentation';
+import { documentFacts } from '@tracemetis/trajectory';
 import {
   renderStaticPage,
   viewAnalysis,
@@ -169,6 +170,14 @@ export async function readAnalysisFiles(directory: string): Promise<AnalysisFile
   };
 }
 
+/** The agent's working directory recorded by the goal stage, which shortens file paths. */
+export async function sourceDirectory(directory: string): Promise<string | undefined> {
+  const checkpoint = await optional<{ sourceDirectory?: unknown }>(
+    join(analysisPaths(directory).run, 'checkpoint.json'),
+  );
+  return typeof checkpoint?.sourceDirectory === 'string' ? checkpoint.sourceDirectory : undefined;
+}
+
 export interface PresentationState {
   readonly presentation?: Presentation;
   /** Targets whose detail card is asked for and not written yet. */
@@ -227,6 +236,15 @@ export async function readPresentation(
       'trace.events': input.events,
       'presentation.materials': materials,
       'presentation.display': base,
+      ...(input.events.length
+        ? {
+            'presentation.files': documentFacts(
+              input.events,
+              input.actions,
+              await sourceDirectory(directory),
+            ),
+          }
+        : {}),
     });
     return split(parsePresentation(presentation, snapshot));
   } catch {

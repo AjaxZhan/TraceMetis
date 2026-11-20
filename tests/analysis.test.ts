@@ -60,9 +60,12 @@ function phaseOf(prompt: string) {
   if (prompt.startsWith('程序执行了你的操作')) return 'fix';
   if (prompt.includes('按 NAMES.md 写 names.json')) return 'name';
   if (/第 \d+ 批动作（动作 \d+–\d+）/u.test(prompt)) return 'label';
-  if (prompt.includes('节点数据：')) return 'questions';
-  if (prompt.includes('先给出一条核心结论')) return 'card';
-  return 'layout';
+  if (prompt.includes('请保持上面草稿的') || prompt.includes('Keep 【all facts')) return 'layout';
+  if (prompt.includes('结合该节点的数据') || prompt.includes("Using this node's data"))
+    return 'card';
+  if (prompt.includes('这个节点的资料') || prompt.includes('## Material for the node'))
+    return 'questions';
+  return 'unknown';
 }
 function backend(t: TestContext) {
   const calls: Call[] = [];
@@ -129,23 +132,10 @@ function backend(t: TestContext) {
         names: Object.fromEntries(ids.map((id) => [id, '完成任务'])),
         results: Object.fromEntries(ids.map((id) => [id, '任务完成'])),
       });
-    } else if (phase === 'questions')
-      output = JSON.stringify({
-        questions: [{ id: 'q1', heading: '任务结果', question: '做成了什么？' }],
-      });
-    else if (phase === 'card') {
-      const fact = { text: '任务完成', basis: 'reported', refs: ['a1'] };
-      output = JSON.stringify({
-        summary: { ...fact, id: 'summary', label: '结论' },
-        sections: [
-          { id: 'q1', heading: '任务结果', facts: [{ ...fact, id: 'f1', label: '产物' }] },
-        ],
-      });
-    } else
-      output = JSON.stringify({
-        lead: 'summary',
-        sections: [{ id: 'q1', layout: 'fields', facts: ['f1'] }],
-      });
+    } else if (phase === 'questions') output = '## 任务结果\n\n做成了什么？';
+    else if (phase === 'card') output = '## 任务结果\n\n- 产物：任务完成';
+    else if (phase === 'layout') output = '<card>\n> 任务完成\n\n- **产物**：任务完成\n</card>';
+    else throw new Error('Unexpected prompt: ' + c.prompt.slice(0, 200));
     return { output, usage: { inputTokens: 2, outputTokens: 3 }, reportedModel: c.model };
   });
   return {
@@ -294,7 +284,7 @@ for (const format of ['claude-code', 'codex'])
     assert.equal(actions.length, 17);
     assert.equal(snapshot.revision, 3);
     const html = await readFile(join(f.out, 'session.html'), 'utf8');
-    assert.ok(html.includes('任务结果'));
+    assert.ok(html.includes('产物'));
     assert.ok(html.includes('assistant-message'));
     // The page replays the three committed batches and ends at the final tree.
     const [analysis] = embedded(html).analyses;
@@ -542,7 +532,10 @@ test('analyses are written in English by default or in the chosen language, whic
   assert.match(names.prompt, /Names: 2–4 words, at most 24 characters/);
   const cards = await json(join(english.out, 'session.presentation.json'));
   assert.equal(cards.locale, 'en');
-  assert.equal(cards.nodes[0].sections[0].heading, 'Conclusion');
+  const questions = english.model.calls.find((c) => c.phase === 'questions')!.prompt;
+  assert.match(questions, /^## Material for the node/);
+  assert.match(questions, /For the node “[^”]+”, which questions/);
+  assert.equal(cards.nodes[0].sections[0].blocks[0].kind, 'markdown');
 
   const chinese = await fixture(t, 'claude-code', 9);
   assert.equal(await chinese.run(['--language', 'zh']), 0, chinese.errors());
@@ -552,7 +545,10 @@ test('analyses are written in English by default or in the chosen language, whic
   );
   const zh = await json(join(chinese.out, 'session.presentation.json'));
   assert.equal(zh.locale, 'zh-CN');
-  assert.equal(zh.nodes[0].sections[0].heading, '结论');
+  assert.match(
+    chinese.model.calls.find((c) => c.phase === 'questions')!.prompt,
+    /^## 「[^」]+」这个节点的资料/,
+  );
 
   // Analyses from before the choice record no language; they are Chinese and resume as such.
   const manifestPath = join(chinese.out, 'analysis.manifest.json');
@@ -725,8 +721,8 @@ test('a complete run reads lines appended to its log while it runs; materials st
     await readFile(f.input, 'utf8'),
   );
   assert.equal(await readFile(join(f.out, 'inputs/materials/brief.md'), 'utf8'), 'Original brief');
-  assert.ok(f.model.calls.find((c) => c.phase === 'questions')!.prompt.includes('Original brief'));
-  assert.ok(!f.model.calls.find((c) => c.phase === 'questions')!.prompt.includes('Later brief'));
+  assert.ok(f.model.calls.find((c) => c.phase === 'label')!.prompt.includes('Original brief'));
+  assert.ok(!f.model.calls.some((c) => c.prompt.includes('Later brief')));
 });
 test('active analyses reject a competing writer without disturbing the owning run', async (t) => {
   const f = await fixture(t, 'claude-code', 1);

@@ -51,7 +51,12 @@ export class NativeAdapter implements AgentAdapter {
         let text = '';
         const stream = model.stream({
           model: context.model,
-          messages: [{ role: 'system', content: context.agent.instructions }, ...messages],
+          messages: [
+            ...(context.agent.instructions
+              ? [{ role: 'system' as const, content: context.agent.instructions }]
+              : []),
+            ...messages,
+          ],
           tools: context.tools.map(({ name, description, inputSchema }) => ({
             name,
             description,

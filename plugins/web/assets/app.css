@@ -3024,6 +3024,84 @@ blockquote.blk {
   overflow: auto;
 }
 
+.md {
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+
+.md h4 {
+  margin: 16px 0 6px;
+  font-size: 13.5px;
+  font-weight: 650;
+}
+
+.md > :first-child {
+  margin-top: 0;
+}
+
+.md p {
+  margin: 4px 0;
+}
+
+.md ul,
+.md ol {
+  margin: 4px 0;
+}
+
+.md li + li {
+  margin-top: 3px;
+}
+
+.md blockquote {
+  margin: 0 0 10px;
+  padding: 7px 10px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.md blockquote p {
+  margin: 0;
+}
+
+.md hr {
+  margin: 16px 0 8px;
+  border: 0;
+  border-top: 1px dashed var(--border-strong);
+}
+
+.md code {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--surface-3);
+  font: 12px var(--mono);
+}
+
+.md pre {
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--surface-3);
+}
+
+.md pre code {
+  padding: 0;
+  background: none;
+}
+
+.md .table-wrap {
+  margin: 6px 0;
+}
+
+.md .table-wrap table {
+  width: 100%;
+}
+
+.md th {
+  background: var(--surface-2);
+}
+
 .table-wrap table {
   border-collapse: collapse;
   font-size: 12.5px;

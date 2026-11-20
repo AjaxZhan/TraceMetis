@@ -91,21 +91,12 @@ function fixture() {
 }
 const claim = { text: '方案已写成', basis: 'reported', refs: ['a1'] };
 const display = { nodes: [{ id: 'n1', title: '写方案', result: claim, versions: [] }] };
-const qs = { questions: [{ id: 'q1', heading: '方案内容', question: '写了什么？' }] };
-const card = {
-  summary: { ...claim, id: 'summary', label: '结论' },
-  sections: [
-    {
-      id: 'q1',
-      heading: '方案内容',
-      facts: [
-        { ...claim, id: 'f1', label: '产物' },
-        { ...claim, text: '含研究要求', id: 'f2', label: '要求' },
-      ],
-    },
-  ],
-};
-const plan = { lead: 'summary', sections: [{ id: 'q1', layout: 'table', facts: ['f2', 'f1'] }] };
+const qs = '## 方案内容\n\n写了什么？\n';
+const card = '## 方案内容\n\n- **产物**：方案已写成\n- **要求**：含研究要求\n';
+const restructured =
+  '<card>\n> **方案已写成**\n\n## 方案内容\n\n| 项目 | 说明 |\n| --- | --- |\n| 产物 | 方案已写成 |\n| 要求 | 含研究要求 |\n</card>';
+const cardText =
+  '> **方案已写成**\n\n## 方案内容\n\n| 项目 | 说明 |\n| --- | --- |\n| 产物 | 方案已写成 |\n| 要求 | 含研究要求 |';
 function fake(replies: unknown[]) {
   const calls: { id: number; request: ModelRequest }[] = [],
     closed: number[] = [];
@@ -124,7 +115,7 @@ function fake(replies: unknown[]) {
           if (!value) throw new Error('No scripted reply');
           return {
             model: 'test',
-            content: JSON.stringify(value),
+            content: typeof value === 'string' ? value : JSON.stringify(value),
             inputTokens: 1,
             outputTokens: 1,
             conversationId: String(id),
@@ -138,11 +129,11 @@ function fake(replies: unknown[]) {
   };
   return { provider, calls, closed };
 }
-test('stage plugins use isolated three-turn conversations, preserve every fact and export complete cards', async (t) => {
+test('stage plugins use isolated three-turn conversations and export the Markdown card', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'presentation-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const { inputs, context } = fixture(),
-    model = fake([display, qs, card, plan]),
+    model = fake([display, qs, card, restructured]),
     config = parseConfig({ model: 'test', directory: join(dir, 'display') });
   const registry = new PluginRegistry('stage');
   const instance = await displayPlugin.create(
@@ -172,16 +163,25 @@ test('stage plugins use isolated three-turn conversations, preserve every fact a
     [1, 2, 2, 2],
   );
   assert.deepEqual(model.closed, [1, 2]);
-  assert.equal(model.calls[3]!.request.messages.length, 6);
-  assert.deepEqual(p.nodes[0]!.sections[1]!.blocks[0], {
-    kind: 'table',
-    columns: ['项目', '说明', '依据性质'],
-    rows: [
-      ['要求', '含研究要求', 'Agent 自述'],
-      ['产物', '方案已写成', 'Agent 自述'],
-    ],
-    evidence: [{ source: { uri: 'trace', locator: 'line:1' }, eventId: 'e' }],
-  });
+  // The detail turns carry no system prompt; the first one opens with the node's material.
+  assert.deepEqual(
+    model.calls[3]!.request.messages.map((m) => m.role),
+    ['user', 'assistant', 'user', 'assistant', 'user'],
+  );
+  const first = model.calls[1]!.request.messages[0]!.content;
+  assert.ok(first.startsWith('## 「编写方案」这个节点的资料\n'));
+  assert.ok(first.includes('\n---\n\n这是一棵从 Agent 运行日志'));
+  assert.ok(first.includes('对于“编写方案”这个节点'));
+  assert.ok(first.includes('1. **tool**：阅读材料，写出方案'));
+  assert.equal(
+    model.calls[2]!.request.messages.at(-1)!.content.split('\n')[0],
+    '结合该节点的数据，解答上面提炼出的几个问题，并整理为前端节点的详情卡片。',
+  );
+  assert.deepEqual(p.nodes[0]!.sections, [{ blocks: [{ kind: 'markdown', text: cardText }] }]);
+  assert.equal(
+    await readFile(join(dir, 'nodes/n1/attempt-001/restructured.md'), 'utf8'),
+    restructured,
+  );
   parsePresentation(p, inputs['analysis.snapshot']);
   const html = await renderExport({
     sessions: [
@@ -263,15 +263,7 @@ test('only the nodes asked for get detail cards; the others keep their display t
   assert.deepEqual(empty, base);
   assert.equal(none.calls.length, 0);
 
-  const ref = (c: typeof claim) => ({ ...c, refs: ['a2'] });
-  const model = fake([
-    qs,
-    {
-      summary: { ...ref(claim), id: 'summary', label: '结论' },
-      sections: [{ ...card.sections[0]!, facts: card.sections[0]!.facts.map(ref) }],
-    },
-    plan,
-  ]);
+  const model = fake([qs, card, restructured]);
   const progress: StageProgress[] = [];
   // A node is named with or without the session prefix.
   const p = await generateDetails(
@@ -293,18 +285,11 @@ test('only the nodes asked for get detail cards; the others keep their display t
   parsePresentation(p, data['analysis.snapshot']);
   assert.throws(() => parseConfig({ directory: dir, targets: [''] }), /targets/);
 });
-test('invalid display and lossy third-round layout receive bounded repairs in the same conversation', async (t) => {
+test('invalid display and a card without its tags receive bounded repairs in the same conversation', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'presentation-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const { inputs, context } = fixture(),
-    model = fake([
-      { nodes: [] },
-      display,
-      qs,
-      card,
-      { lead: 'summary', sections: [{ id: 'q1', layout: 'table', facts: ['f1'] }] },
-      plan,
-    ]);
+    model = fake([{ nodes: [] }, display, qs, card, cardText, restructured]);
   const config = parseConfig({ model: 'test', directory: join(dir, 'display') });
   const base = await generateDisplay(config, model.provider, inputs, context);
   await generateDetails(
@@ -322,12 +307,33 @@ test('invalid display and lossy third-round layout receive bounded repairs in th
       .passed,
     false,
   );
+  assert.match(
+    model.calls[5]!.request.messages.at(-1)!.content,
+    /^没有找到成对的 <card> 和 <\/card>/,
+  );
+});
+test('a card still without its tags after the repair fails instead of using the whole reply', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'presentation-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { inputs, context } = fixture(),
+    model = fake([display, qs, card, cardText, cardText]);
+  const config = parseConfig({ model: 'test', directory: join(dir, 'display') });
+  const base = await generateDisplay(config, model.provider, inputs, context);
+  await assert.rejects(
+    generateDetails(
+      { ...config, directory: join(dir, 'nodes') },
+      model.provider,
+      { ...inputs, 'presentation.display': base },
+      context,
+    ),
+    /1 of 1 detail cards failed, first n1: restructure validation failed/,
+  );
 });
 test('interrupted nodes preserve the attempt and restart all three turns in a new conversation', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'presentation-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const { inputs, context } = fixture(),
-    model = fake([display, qs, new Error('temporary failure'), qs, card, plan]);
+    model = fake([display, qs, new Error('temporary failure'), qs, card, restructured]);
   const config = parseConfig({ model: 'test', directory: join(dir, 'display') });
   const base = await generateDisplay(config, model.provider, inputs, context);
   const detail = { ...config, directory: join(dir, 'nodes') },
@@ -346,34 +352,42 @@ test('interrupted nodes preserve the attempt and restart all three turns in a ne
     'attempt-002',
   ]);
 });
-test('node contexts exclude reasoning and explicitly mark truncated observations', async (t) => {
+test('the detail material gives intents, commands and the files the node wrote', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'presentation-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const { inputs, context } = fixture(),
-    model = fake([display, qs, card, plan]);
+    model = fake([display, qs, card, restructured]);
+  const event = (id: string, kind: 'reasoning' | 'tool-call', extra: object) => ({
+    schemaVersion: '0.1' as const,
+    id,
+    kind,
+    sessionId: 's',
+    agentId: 'main',
+    source: { uri: 'trace', locator: id },
+    ...extra,
+  });
   const data: Inputs = {
     ...inputs,
     'trace.events': [
-      {
-        schemaVersion: '0.1',
-        id: 'e',
-        kind: 'tool-result',
-        sessionId: 's',
-        agentId: 'main',
-        source: { uri: 'trace', locator: '1' },
-        text: 'x'.repeat(5000),
-      },
-      {
-        schemaVersion: '0.1',
-        id: 'reasoning',
-        kind: 'reasoning',
-        sessionId: 's',
-        agentId: 'main',
-        source: { uri: 'trace', locator: '2' },
-        text: 'PRIVATE_REASONING_SENTINEL',
-      },
+      event('r', 'reasoning', { text: 'I will write the plan to plan.md next.' }),
+      event('e', 'tool-call', {
+        toolCallId: 't',
+        payload: { name: 'Bash', input: { command: 'cat > plan.md <<EOF\n# 方案\nEOF' } },
+      }),
     ],
-    'trace.actions': inputs['trace.actions'].map((a) => ({ ...a, eventIds: ['e', 'reasoning'] })),
+    'presentation.files': {
+      facts: [{ writes: ['plan.md'], reads: [], outlines: [] }],
+      documents: [
+        {
+          action: 1,
+          op: 'write',
+          path: 'plan.md',
+          paths: ['plan.md'],
+          outline: '',
+          content: '# 方案\n正文',
+        },
+      ],
+    },
   };
   const config = parseConfig({ model: 'test', directory: join(dir, 'display') });
   const base = await generateDisplay(config, model.provider, data, context);
@@ -383,10 +397,10 @@ test('node contexts exclude reasoning and explicitly mark truncated observations
     { ...data, 'presentation.display': base },
     context,
   );
-  const prompt = model.calls[1]!.request.messages.at(-1)!.content;
-  assert.ok(!prompt.includes('PRIVATE_REASONING_SENTINEL'));
-  assert.ok(prompt.includes('"truncated":true'));
-  assert.ok(!prompt.includes('x'.repeat(4001)));
+  const prompt = model.calls[1]!.request.messages[0]!.content;
+  assert.ok(prompt.includes('   意图：I will write the plan to plan.md next.'));
+  assert.ok(prompt.includes('   命令：cat > plan.md <<EOF # 方案 EOF'));
+  assert.ok(prompt.includes('<file path="plan.md" written_by="动作 1">\n# 方案\n正文\n</file>'));
 });
 test('unsupported providers, exhausted budgets and CLI input/output collisions fail before model calls', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'presentation-'));

@@ -1,9 +1,11 @@
 import type { Action, Evidence, GoalSnapshot, Presentation, TraceEvent } from '@tracemetis/core';
+import type { PresentationFiles } from './pack.js';
 
 declare module '@tracemetis/core' {
   interface SessionArtifactTypes {
     'presentation.display': Presentation;
     'presentation.materials': Readonly<Record<string, string>>;
+    'presentation.files': PresentationFiles;
   }
 }
 
@@ -12,6 +14,8 @@ export interface Inputs {
   readonly 'trace.actions': readonly Action[];
   readonly 'trace.events': readonly TraceEvent[];
   readonly 'presentation.materials': Readonly<Record<string, string>>;
+  /** Files the actions wrote and read; without it the detail material lists no files. */
+  readonly 'presentation.files'?: PresentationFiles;
 }
 
 export function makeContext(inputs: Inputs) {
@@ -89,49 +93,6 @@ export function makeContext(inputs: Inputs) {
     ...entities.map((n) => JSON.stringify(compact(n))),
     ...materials.map((m) => m.text),
   ].join('\n');
-  function forNode(id: string) {
-    const selected = new Set([id]);
-    for (let size = -1; size !== selected.size;) {
-      size = selected.size;
-      snapshot.goals.forEach((g) => {
-        if (g.parentId && selected.has(g.parentId)) selected.add(g.id);
-      });
-    }
-    const indexes = new Set(
-      snapshot.assignments
-        .filter((a) => a.target && selected.has(a.target.id))
-        .map((a) => actionRefs.get(a.actionId)!),
-    );
-    const target = entities.find((n) => n.id === id)!;
-    const targetText = JSON.stringify(compact(target));
-    for (const ref of targetText.matchAll(/"(a\d+)"/g)) indexes.add(ref[1]!);
-    const relevant = actionRows.filter((a) => indexes.has(a.id));
-    const ids = new Set(relevant.flatMap((a) => actions[Number(a.id.slice(1)) - 1]!.eventIds));
-    // Bound tool output without hiding that an excerpt is incomplete. Never include reasoning.
-    let remaining = 48_000;
-    const observations = inputs['trace.events']
-      .filter((e) => ids.has(e.id) && e.kind !== 'reasoning')
-      .flatMap((e) => {
-        const raw = e.text ?? (e.payload ? JSON.stringify(e.payload) : '');
-        if (!raw || remaining <= 0) return [];
-        const text = raw.slice(0, Math.min(remaining, 4000));
-        remaining -= text.length;
-        return [
-          { action: eventRefs.get(e.id), kind: e.kind, text, truncated: text.length < raw.length },
-        ];
-      });
-    const parentId = 'parentId' in target ? target.parentId : target.goalId;
-    return {
-      node: compact(target),
-      parent: parentId ? compact(entities.find((n) => n.id === parentId)) : null,
-      descendants: entities.filter((n) => n.id !== id && selected.has(n.id)).map(compact),
-      actions: relevant,
-      observations,
-      observationLimit: 48_000,
-      materials,
-      instruction: '仅使用给出的事实；截断的片段不能支持片段之外的结论。无法确认时明确说明。',
-    };
-  }
   return {
     snapshot,
     entities,
@@ -141,7 +102,6 @@ export function makeContext(inputs: Inputs) {
     actionRows,
     materials,
     sourceText,
-    forNode,
   };
 }
 export type PresentationContext = ReturnType<typeof makeContext>;
