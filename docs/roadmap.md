@@ -158,6 +158,13 @@ Gaps:
       Anthropic, OpenAI or LiteLLM gateways.
 - [ ] Progress is reported per step within a batch (grouping, organizing,
       naming), not per model token or per fix round.
+- [ ] Remove `panel/`'s direct `@cursor/sdk` dependency. `panel/` is its own npm
+      package outside the workspaces, and `run.mjs` calls the SDK directly, so a
+      second copy is installed besides the one `@grok/agent-sdk` brings in.
+      Retire `panel/` once `tracemetis.presentation-details` replaces it, or run
+      its three turns through AnyAgent. `integrations/echo_controller/provider.py`
+      runs `panel/run.mjs` and checks for `panel/node_modules/@cursor/sdk`, so it
+      changes in the same step.
 
 ## Foundation
 
