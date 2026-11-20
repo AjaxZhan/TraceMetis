@@ -16,6 +16,7 @@ import {
   namingTree,
   renderCompactTree,
   renderWorkingBrief,
+  runReorg,
   sanitizeSubtree,
   type Action,
   type ActionFacts,
@@ -196,6 +197,82 @@ test('consolidation flattens a new single-child wrapper without actions', () => 
   assert.ok(!labels.goals.some((g) => g.id === 'g5'));
   assert.equal(labels.goals.find((g) => g.id === 'g4')!.parent, 'g2');
   assert.equal(labels.order[0]!.after, 'g4');
+});
+
+const twoRoots = {
+  goals: [
+    { id: 'g1', parent: null, name: '根一', evidence: [{ action: 1 }] },
+    { id: 'g2', parent: 'g1', name: '章节A', evidence: [{ action: 2 }] },
+    { id: 'g3', parent: 'g1', name: '章节B', evidence: [{ action: 4 }] },
+    { id: 'g9', parent: null, name: '根二', evidence: [{ action: 5 }] },
+  ],
+  labels: [
+    { action: 1, goal: 'g1', why: 'u' },
+    { action: 2, goal: 'g2', why: 'a' },
+    { action: 3, goal: 'g2', why: 'b' },
+    { action: 4, goal: 'g3', why: 'c' },
+    { action: 5, goal: 'g9', why: 'u' },
+    { action: 6, goal: 'g1', why: '汇报' },
+    { action: 7, goal: 'g9', why: '汇报' },
+  ],
+  order: [],
+  uncertain: [],
+} as WorkingLabels;
+const twoRootActions = [
+  action(1, 'user', '做一'),
+  action(2, 'tool', 'Bash: a'),
+  action(3, 'tool', 'Bash: b'),
+  action(4, 'tool', 'Bash: c'),
+  action(5, 'user', '做二'),
+  action(6, 'assistant', '一做完了'),
+  action(7, 'assistant', '二做完了'),
+];
+const relabel = (L: WorkingLabels, moves: Record<number, string>) =>
+  ({
+    ...L,
+    labels: L.labels.map((l) => ({ ...l, goal: moves[l.action as number] ?? l.goal })),
+  }) as WorkingLabels;
+
+test('consolidation must fix old issues inside its subtree but not old ones elsewhere', () => {
+  const check = (candidate: WorkingLabels) =>
+    sanitizeSubtree('g1', twoRoots, candidate, {}, twoRootActions, () => '').violations;
+  assert.deepEqual(check(relabel(twoRoots, { 6: 'g2' })), []);
+  const kept = check(twoRoots);
+  assert.equal(kept.length, 1);
+  assert.match(kept[0]!, /根目标上直接挂了这些动作：\[6\]/);
+  const added = check(relabel(twoRoots, { 6: 'g2', 3: 'g1' }));
+  assert.equal(added.length, 1);
+  assert.match(added[0]!, /根目标上直接挂了这些动作：\[3\]/);
+});
+
+test('consolidation lists the old hard issues of its subtree in the first request', async () => {
+  const { provider, requests } = fake([
+    ops({ op: 'label', action: 6, goal: 'g2', why: '汇报章节A的结果' }),
+  ]);
+  const facts = twoRootActions.map(() => ({ writes: [], reads: [], outlines: [] }));
+  const out = await runReorg(
+    { goal: 'g1', mode: 'skeleton', reason: '测试' },
+    {
+      labels: twoRoots,
+      state: {},
+      used: [],
+      boxes: {},
+      actions: twoRootActions,
+      rows: actionRows(twoRootActions, facts),
+      line: (n) => twoRootActions[n - 1]!.description,
+      intents: new Map(),
+      documents: [],
+      last: true,
+    },
+    { provider, maxOutputTokens: 1000, definition: '# 定义', ops: '# 操作' },
+    context,
+  );
+  const prompt = String(requests[0]!.messages.at(-1)!.content);
+  assert.match(prompt, /程序检查在这棵子树里已发现的问题[\s\S]*根目标上直接挂了这些动作：\[6\]/);
+  assert.doesNotMatch(prompt, /\[6,7\]|\[7\]/);
+  assert.equal(requests.length, 1);
+  assert.equal(out.record.rolledBack, false);
+  assert.equal(out.labels.labels.find((l) => l.action === 6)!.goal, 'g2');
 });
 
 test('names accept thousands separators and ratios but still reject paths', () => {
@@ -665,4 +742,29 @@ test('document facts rebuild files, outlines and snapshots from Claude Code and 
     ],
   );
   assert.ok(!codexFacts.documents[1]!.content.includes('Wall time'));
+});
+
+test('labeling operations cannot put a locked root under another goal', () => {
+  const tree = new GoalTree({
+    goals: [
+      { id: 'g1', parent: null, name: '开发模块' },
+      { id: 'g2', parent: 'g1', name: '写代码' },
+      { id: 'g3', parent: null, name: '做网页插件' },
+    ],
+  });
+  tree.lockedRoots.add('g1');
+  tree.lockedRoots.add('g3');
+  const errors = tree.apply(
+    [
+      { op: 'set', id: 'g3', parent: 'g2' },
+      { op: 'merge', from: 'g3', into: 'g1' },
+      { op: 'delete', id: 'g3' },
+      { op: 'set', id: 'g2', name: '写核心代码' },
+    ],
+    new Set([1]),
+  );
+  assert.equal(errors.length, 3);
+  assert.match(errors[0]!, /g3 是用户交代的根目标/u);
+  assert.equal(tree.goals.get('g3')!.parent, null);
+  assert.equal(tree.goals.get('g2')!.name, '写核心代码');
 });
