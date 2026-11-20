@@ -33,6 +33,10 @@ turns it red. Other failures, such as budgets or invalid output, leave the light
 opening or refreshing a page never checks anything. The first-run panel on Sessions shows the
 same lights and a link to Settings for adding providers and models.
 
+The button at the right of the header switches the colors from Auto, which follows the system,
+to Light and to Dark. The choice is `theme` in the configuration file, so every open page and
+the next visit use it; Settings keeps it when saving.
+
 Select one or more sessions and choose **Analyze** (a completed log) or **Watch live**
 (a log that is still being written). The start dialog shows the agent, provider, model and
 thinking effort of the default and of each stage for confirmation, in the same table as

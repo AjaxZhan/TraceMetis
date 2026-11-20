@@ -7,6 +7,7 @@ import type {
   ConfigOption,
   ConfigView,
   ProviderInput,
+  Theme,
 } from '../../shared/protocol.js';
 import {
   BUILT_IN,
@@ -260,13 +261,15 @@ function problems(draft: Draft): Map<string, string> {
   return errors;
 }
 
-function preview(draft: Draft): string {
+/** `theme` is the saved one: Save keeps it, and the page header changes it. */
+function preview(draft: Draft, theme: Theme): string {
   const input = inputOf(draft);
   const out: Record<string, unknown> = {};
   if (input.engine) out.engine = input.engine;
   if (input.prefill) out.prefill = input.prefill;
   if (input.language) out.language = input.language;
   if (input.details) out.details = input.details;
+  if (theme !== 'auto') out.theme = theme;
   if (Object.keys(input.agent).length) out.agent = input.agent;
   if (Object.keys(input.stages).length) out.stages = input.stages;
   if (input.providers.length)
@@ -412,7 +415,11 @@ export const settingsPage: Page = (container, ctx) => {
       title: 'Show what Save writes to the configuration file',
       onclick: () => {
         if (!draft) return;
-        const pre = h('pre', { class: 'json-preview' }, highlighted(preview(draft)));
+        const pre = h(
+          'pre',
+          { class: 'json-preview' },
+          highlighted(preview(draft, ctx.state.theme)),
+        );
         previewText = pre;
         modal(
           h(
@@ -715,7 +722,7 @@ export const settingsPage: Page = (container, ctx) => {
       element.textContent = message ?? '';
       element.hidden = !message;
     }
-    if (previewText) replace(previewText, highlighted(preview(draft)));
+    if (previewText) replace(previewText, highlighted(preview(draft, ctx.state.theme)));
     agents?.refresh();
   }
 
@@ -1205,6 +1212,7 @@ export const settingsPage: Page = (container, ctx) => {
   window.addEventListener('beforeunload', beforeUnload);
   const off = ctx.on((event) => {
     if (event.type === 'config' && !dirty() && !saving) void load();
+    if (event.type === 'state') update();
   });
   void load();
   return () => {

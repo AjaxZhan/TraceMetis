@@ -83,6 +83,8 @@ export interface ServiceState {
   readonly focus?: string;
   /** Agent logins and provider reachability; empty in viewer mode. */
   readonly health: readonly HealthEntry[];
+  /** The colors the pages use, saved in the configuration file. */
+  readonly theme: Theme;
 }
 
 /**
@@ -247,6 +249,9 @@ export type Language = 'en' | 'zh';
 
 /** Whether new analyses write every block's detail card (`all`) or only those asked for. */
 export type DetailsSetting = 'all' | 'none';
+
+/** The colors of the pages: `auto` follows the system. */
+export type Theme = 'auto' | 'light' | 'dark';
 
 /** `watch` resumes a started analysis live, keeping its tree, also when it was complete. */
 export type AnalysisControl = 'cancel' | 'resume' | 'finish' | 'watch';

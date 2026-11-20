@@ -1,6 +1,6 @@
-import type { ServiceEvent, ServiceState } from '../shared/protocol.js';
+import type { ServiceEvent, ServiceState, Theme } from '../shared/protocol.js';
 import { api, ApiError, listen } from './api.js';
-import { h } from './dom.js';
+import { h, toast } from './dom.js';
 import { overallStatus, recheckAll, statusTooltip } from './health.js';
 import { icon, type IconName } from './icons.js';
 import { tooltipContent } from './tooltip.js';
@@ -22,6 +22,15 @@ export type Page = (
   ctx: AppContext,
   param: string | undefined,
 ) => (() => void) | void;
+
+const THEMES = ['auto', 'light', 'dark'] as const satisfies readonly Theme[];
+const THEME_LABELS: Record<Theme, string> = {
+  auto: 'Auto (follows the system)',
+  light: 'Light',
+  dark: 'Dark',
+};
+const THEME_ICONS: Record<Theme, IconName> = { auto: 'monitor', light: 'sun', dark: 'moon' };
+const nextTheme = (theme: Theme): Theme => THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]!;
 
 const pages: Record<string, Page> = {
   sessions: sessionsPage,
@@ -122,6 +131,35 @@ async function mountService(root: HTMLElement) {
     connection.replaceChildren(status.label, h('span', { class: `light ${status.light}` }));
   };
   renderHealth();
+  const themeButton = h('button', {
+    type: 'button',
+    class: 'icon-button theme',
+    onclick: () => void cycleTheme(),
+  });
+  const renderTheme = () => {
+    const theme = ctx.state.theme;
+    const label = `Theme: ${THEME_LABELS[theme]}; click for ${THEME_LABELS[nextTheme(theme)]}`;
+    if (theme === 'auto') delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = theme;
+    themeButton.replaceChildren(icon(THEME_ICONS[theme]));
+    themeButton.title = label;
+    themeButton.setAttribute('aria-label', label);
+  };
+  async function cycleTheme() {
+    themeButton.disabled = true;
+    try {
+      ctx.state = await api.put<ServiceState>('/api/theme', {
+        theme: nextTheme(ctx.state.theme),
+      });
+      renderHealth();
+      renderTheme();
+    } catch (error) {
+      toast((error as Error).message, 'error');
+    } finally {
+      themeButton.disabled = false;
+    }
+  }
+  renderTheme();
   const header = h(
     'header',
     { class: 'top' },
@@ -144,6 +182,7 @@ async function mountService(root: HTMLElement) {
         'Temporary viewer',
       ),
     connection,
+    themeButton,
   );
   const main = h('main', { class: 'page' });
   root.replaceChildren(header, main);
@@ -155,6 +194,7 @@ async function mountService(root: HTMLElement) {
       if (event.type === 'scan') ctx.state = { ...ctx.state, scan: event.scan };
       if (event.type === 'health') ctx.state = { ...ctx.state, health: event.health };
       if (event.type === 'state' || event.type === 'health') renderHealth();
+      if (event.type === 'state') renderTheme();
       for (const listener of listeners) listener(event);
     },
     (open) => {

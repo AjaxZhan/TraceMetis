@@ -414,9 +414,9 @@ test('the configuration editor never returns stored keys and keeps them across e
   assert.equal(await readFile(path, 'utf8'), before, 'a rejected edit leaves the file unchanged');
 });
 
-test('the configuration editor shows, replaces and clears budgets and the detail-card default', async (t) => {
+test('the configuration editor shows, replaces and clears budgets and the detail-card default, and keeps the theme', async (t) => {
   const path = join(await temporary(t), 'config.json');
-  await writeFile(path, '{"budgets":{"presentation":{"maxInputTokens":9000000}}}');
+  await writeFile(path, '{"theme":"dark","budgets":{"presentation":{"maxInputTokens":9000000}}}');
   const form = { agent: {}, stages: {}, providers: [] };
   let view = await configView(path);
   assert.deepEqual(view.budgets, { presentation: { maxInputTokens: 9_000_000 } });
@@ -452,6 +452,7 @@ test('the configuration editor shows, replaces and clears budgets and the detail
   assert.deepEqual(view.budgets, {});
   assert.equal(view.details, undefined, 'the form replaces every setting it shows');
   assert.equal(JSON.parse(await readFile(path, 'utf8')).budgets, undefined);
+  assert.equal(JSON.parse(await readFile(path, 'utf8')).theme, 'dark', 'the header sets it');
 });
 
 test('old single-service files are migrated into providers and the default agent', async (t) => {

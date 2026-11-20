@@ -14,6 +14,7 @@ import {
   type DiscoverModelsRequest,
   type ServiceEvent,
   type StartAnalysesRequest,
+  type Theme,
 } from '../shared/protocol.js';
 import { encodeFrames, frameKey } from '../shared/timeline.js';
 import { HostError, type HostEvent, type WebHost } from './host.js';
@@ -43,8 +44,9 @@ const MAX_BODY = 1024 * 1024;
 const MAX_TARGETS = 1000;
 const loopback = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
-const shell = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+/** The page carries its theme so it does not flash the system's colors before the script runs. */
+const shell = (theme: Theme) => `<!doctype html>
+<html lang="en"${theme === 'light' || theme === 'dark' ? ` data-theme="${theme}"` : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TraceMetis</title><link rel="stylesheet" href="/app.css"></head>
 <body><div id="app"></div><script src="/app.js"></script></body></html>\n`;
 
@@ -304,6 +306,12 @@ export async function startWebServer(
         if (typeof granted !== 'boolean') throw new HostError('granted must be a boolean');
         return json(res, 200, await host.setConsent(granted));
       }
+      case 'PUT theme': {
+        const { theme } = record(await body(req));
+        if (theme !== 'auto' && theme !== 'light' && theme !== 'dark')
+          throw new HostError('theme must be auto, light or dark');
+        return json(res, 200, await host.setTheme(theme));
+      }
       case 'GET sessions':
         return json(res, 200, await host.sessions());
       case 'POST sessions/scan':
@@ -491,7 +499,8 @@ export async function startWebServer(
     if (url.pathname === '/favicon.ico') return send(res, 204, '', 'image/x-icon');
     if (!url.pathname.startsWith('/api/')) {
       if (url.pathname !== '/') return fail(res, 404, 'Not found');
-      return send(res, 200, shell, 'text/html; charset=utf-8', {
+      const { theme } = await host.state();
+      return send(res, 200, shell(theme), 'text/html; charset=utf-8', {
         'content-security-policy': appPolicy,
       });
     }

@@ -18,6 +18,7 @@ import type {
   ServiceState,
   SessionEntry,
   StartAnalysesRequest,
+  Theme,
 } from '../shared/protocol.js';
 
 /** A host failure the browser can act on; other errors are reported as internal. */
@@ -40,6 +41,8 @@ export type HostEvent = ServiceEvent | { readonly type: 'analysis'; readonly id:
 export interface WebHost {
   state(): Promise<ServiceState>;
   setConsent(granted: boolean): Promise<ConsentState>;
+  /** Saves the colors of the pages in the configuration file. */
+  setTheme(theme: Theme): Promise<ServiceState>;
   sessions(): Promise<readonly SessionEntry[]>;
   /** Starts a scan of the default agent locations and returns at once. */
   scan(): Promise<ScanProgress>;

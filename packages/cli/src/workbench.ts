@@ -27,6 +27,7 @@ import {
   type ServiceState,
   type SessionEntry,
   type StartAnalysesRequest,
+  type Theme,
   type WebHost,
 } from '@tracemetis/web';
 import {
@@ -46,6 +47,8 @@ import {
   inlineModel,
   readConfig,
   readLegacyModels,
+  setConfigValue,
+  writeConfig,
   type AgentSetting as SavedAgent,
   type DetailsSetting,
   type Language,
@@ -354,7 +357,25 @@ export class Workbench implements WebHost {
       scanRoots: this.library?.scanRoots ?? {},
       ...(this.focus ? { focus: this.focus } : {}),
       health: this.healthList(),
+      // A configuration file that does not read leaves the pages in the system's colors.
+      theme: (await readConfig(this.options.configPath).catch(() => undefined))?.theme ?? 'auto',
     };
+  }
+
+  /** The viewer may set it too: it is the same person's configuration file. */
+  async setTheme(theme: Theme): Promise<ServiceState> {
+    try {
+      await writeConfig(this.options.configPath, (config) => {
+        if (theme === 'auto') delete config.theme;
+        else setConfigValue(config, 'theme', theme);
+        return true;
+      });
+    } catch (error) {
+      throw new HostError((error as Error).message);
+    }
+    const state = await this.state();
+    this.emit({ type: 'state', state });
+    return state;
   }
 
   /* Agent logins and providers */

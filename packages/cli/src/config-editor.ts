@@ -200,7 +200,10 @@ const unique = (kind: string, names: Set<string>, name: unknown): string => {
   return name;
 };
 
-/** Replaces the whole file from the editor's form, keeping stored keys it was asked to keep. */
+/**
+ * Replaces the whole file from the editor's form, keeping stored keys it was asked to keep and
+ * the theme, which the page header sets.
+ */
 export async function saveConfigView(path: string, input: ConfigInput): Promise<ConfigView> {
   if (!input || typeof input !== 'object' || !Array.isArray(input.providers))
     throw new HostError('Expected a configuration with a providers list');
@@ -217,6 +220,7 @@ export async function saveConfigView(path: string, input: ConfigInput): Promise<
     if (input.prefill) apply(config, 'prefill', input.prefill);
     if (input.language) apply(config, 'language', input.language);
     if (input.details) apply(config, 'details', input.details);
+    if (old.theme) config.theme = old.theme;
     const providers = new Set<string>();
     for (const provider of input.providers) {
       const name = unique('Provider', providers, provider?.name);

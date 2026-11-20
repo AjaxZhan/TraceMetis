@@ -16,6 +16,7 @@ import {
   type HostEvent,
   type ServiceEvent,
   type StartAnalysesRequest,
+  type Theme,
   type WebHost,
 } from '@tracemetis/web';
 
@@ -167,7 +168,16 @@ function fakeHost() {
     checked: (HealthTarget | undefined)[];
     details: [string, DetailRequest][];
     deleted: string[];
-  } = { frames: [], consent: false, started: [], checked: [], details: [], deleted: [] };
+    theme: Theme;
+  } = {
+    frames: [],
+    consent: false,
+    started: [],
+    checked: [],
+    details: [],
+    deleted: [],
+    theme: 'auto',
+  };
   const unsupported = async (): Promise<never> => {
     throw new HostError('not in this test', 501);
   };
@@ -181,11 +191,16 @@ function fakeHost() {
         scan: { state: 'idle', found: 0, converted: 0, failed: 0, pending: 0 },
         scanRoots: {},
         health: [],
+        theme: state.theme,
       };
     },
     async setConsent(granted) {
       state.consent = granted;
       return { decided: true, granted };
+    },
+    async setTheme(theme) {
+      state.theme = theme;
+      return host.state();
     },
     async sessions() {
       return [];
@@ -374,6 +389,28 @@ test('deleting an analysis needs the token and this origin, and reaches the host
   assert.deepEqual(JSON.parse(deleted.body), { id: 'x', removedFiles: true });
   assert.equal((await remove('nope', auth)).status, 404);
   assert.deepEqual(state.deleted, ['x']);
+});
+
+test('the saved theme reaches the host and colors the page before its script runs', async (t) => {
+  const { port, token, state } = await serve(t);
+  const host = `127.0.0.1:${port}`;
+  const put = (value: unknown) =>
+    call(port, '/api/theme', {
+      method: 'PUT',
+      headers: { host, authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      body: JSON.stringify(value),
+    });
+  const page = async () => (await call(port, '/', { headers: { host } })).body;
+  assert.match(await page(), /<html lang="en">/);
+  const dark = await put({ theme: 'dark' });
+  assert.equal(dark.status, 200);
+  assert.equal(JSON.parse(dark.body).theme, 'dark');
+  assert.equal(state.theme, 'dark');
+  assert.match(await page(), /<html lang="en" data-theme="dark">/);
+  assert.equal((await put({ theme: 'sepia' })).status, 400);
+  assert.equal(state.theme, 'dark');
+  assert.equal((await put({ theme: 'auto' })).status, 200);
+  assert.match(await page(), /<html lang="en">/);
 });
 
 test('start choices, detail requests and health checks reach the host as sent', async (t) => {

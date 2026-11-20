@@ -335,6 +335,7 @@ tracemetis config stage.name.model quick
 tracemetis config stage.present.client codex
 tracemetis config language zh                         # en (default) or zh
 tracemetis config details none                        # all (default) or none: cards on request
+tracemetis config theme dark                          # auto (default), light or dark web pages
 tracemetis config --list
 ```
 
