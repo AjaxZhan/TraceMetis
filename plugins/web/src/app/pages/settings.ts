@@ -288,6 +288,27 @@ function preview(draft: Draft): string {
   return JSON.stringify(out, null, 2);
 }
 
+/** A string, with the colon after it when it is a key, or a number, `true`, `false` or `null`. */
+const JSON_TOKEN = /("(?:[^"\\]|\\.)*")(\s*:)?|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/g;
+
+/** JSON text with its keys, strings and other values in spans the stylesheet colors. */
+function highlighted(json: string): Child[] {
+  const parts: Child[] = [];
+  let at = 0;
+  for (const match of json.matchAll(JSON_TOKEN)) {
+    const [token, string, colon] = match;
+    parts.push(
+      json.slice(at, match.index),
+      string
+        ? [h('span', { class: colon ? 'json-key' : 'json-string' }, string), colon]
+        : h('span', { class: 'json-literal' }, token),
+    );
+    at = match.index + token.length;
+  }
+  parts.push(json.slice(at));
+  return parts;
+}
+
 type Kind = 'provider';
 type Item = DraftProvider;
 const itemsOf = (d: Draft, kind: Kind): Item[] => (kind === 'provider' ? d.providers : []);
@@ -382,6 +403,34 @@ export const settingsPage: Page = (container, ctx) => {
     },
     'Restore defaults',
   );
+  /** The text of the open file preview, which `update` keeps current. */
+  let previewText: HTMLElement | undefined;
+  const filePreview = h(
+    'button',
+    {
+      class: 'button quiet',
+      title: 'Show what Save writes to the configuration file',
+      onclick: () => {
+        if (!draft) return;
+        const pre = h('pre', { class: 'json-preview' }, highlighted(preview(draft)));
+        previewText = pre;
+        modal(
+          h(
+            'div',
+            null,
+            h(
+              'p',
+              { class: 'muted small' },
+              'What Save writes to the configuration file. Stored keys are hidden here.',
+            ),
+            pre,
+          ),
+          { title: 'File preview', onClose: () => (previewText = undefined) },
+        );
+      },
+    },
+    'File preview',
+  );
   const nav = h('nav', { class: 'settings-nav', 'aria-label': 'Settings sections' });
   /** Links follow the sections the last render produced. */
   const buildNav = () => {
@@ -451,6 +500,7 @@ export const settingsPage: Page = (container, ctx) => {
           { class: 'save-bar' },
           h('span', { class: 'muted small path-note' }),
           h('span', { class: 'grow' }),
+          filePreview,
           restore,
           discard,
           save,
@@ -665,8 +715,7 @@ export const settingsPage: Page = (container, ctx) => {
       element.textContent = message ?? '';
       element.hidden = !message;
     }
-    const pre = body.querySelector('.json-preview');
-    if (pre) pre.textContent = preview(draft);
+    if (previewText) replace(previewText, highlighted(preview(draft)));
     agents?.refresh();
   }
 
@@ -1144,22 +1193,6 @@ export const settingsPage: Page = (container, ctx) => {
             };
           },
         ),
-      ),
-      h(
-        'details',
-        {
-          class: 'card preview',
-          id: 'settings-preview',
-          'data-nav': 'File preview',
-          open: opened('#settings-preview'),
-        },
-        h('summary', null, 'File preview'),
-        h(
-          'p',
-          { class: 'muted small' },
-          'What Save writes to the configuration file. Stored keys are hidden here.',
-        ),
-        h('pre', { class: 'json-preview' }),
       ),
     );
     buildNav();

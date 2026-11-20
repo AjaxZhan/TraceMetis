@@ -1539,8 +1539,7 @@ pre.log {
   margin-top: 6px;
 }
 
-.advanced summary,
-.preview summary {
+.advanced summary {
   cursor: pointer;
   color: var(--muted);
   font-weight: 600;
@@ -1710,8 +1709,21 @@ pre.log {
   padding: 12px;
   border-radius: 8px;
   background: var(--surface-2);
+  color: var(--muted);
   font: 12px/1.5 var(--mono);
   overflow: auto;
+}
+
+.json-key {
+  color: var(--accent-text);
+}
+
+.json-string {
+  color: color-mix(in srgb, var(--ok) 70%, var(--text));
+}
+
+.json-literal {
+  color: color-mix(in srgb, var(--warn) 70%, var(--text));
 }
 
 .save-bar {
@@ -1723,6 +1735,10 @@ pre.log {
   margin-top: 18px;
   padding: 12px 0;
   background: linear-gradient(transparent, var(--bg) 30%);
+}
+
+.path-note {
+  overflow-wrap: anywhere;
 }
 
 .save-status {
