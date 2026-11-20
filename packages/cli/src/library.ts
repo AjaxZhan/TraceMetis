@@ -56,6 +56,7 @@ export interface LibraryOptions {
   readonly workDirectory: string;
   /** Directories to scan per agent instead of each agent's home. */
   readonly roots?: Partial<Record<AgentFormat, readonly string[]>>;
+  /** Sessions a scan converts at once; 8 when omitted. */
   readonly concurrency?: number;
   readonly onChange: (change: 'sessions' | 'scan' | 'consent') => void;
 }
@@ -292,7 +293,7 @@ export class SessionLibrary {
         }
       };
       await Promise.all(
-        Array.from({ length: Math.min(this.options.concurrency ?? 2, queue.length) }, worker),
+        Array.from({ length: Math.min(this.options.concurrency ?? 8, queue.length) }, worker),
       );
       this.progress = {
         ...without(this.progress, 'current'),
