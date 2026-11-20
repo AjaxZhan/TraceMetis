@@ -118,6 +118,15 @@ select {
   min-width: 0;
 }
 
+select {
+  appearance: none;
+  padding-right: 32px;
+  background: var(--surface)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 6l4.5 4.5L12.5 6' fill='none' stroke='%238a93a3' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    no-repeat right 11px center;
+  cursor: pointer;
+}
+
 input:focus-visible,
 select:focus-visible,
 button:focus-visible,
@@ -341,6 +350,33 @@ a:focus-visible,
 .tooltip span {
   color: var(--muted);
   white-space: pre-line;
+}
+
+.tooltip .tip-rows {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  align-items: center;
+  gap: 3px 14px;
+  margin: 4px 0 2px;
+}
+
+.tooltip .tip-row {
+  display: contents;
+}
+
+.tooltip .tip-name {
+  color: var(--text);
+}
+
+.tooltip .tip-group {
+  grid-column: 1 / -1;
+  margin-top: 5px;
+  color: var(--faint);
+  font-size: 11.5px;
+}
+
+.tooltip .light {
+  justify-self: end;
 }
 
 .iconic > .n {
@@ -606,26 +642,6 @@ a.chip.run:hover {
   background: var(--surface-3);
 }
 
-.top .local {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.top .local::before {
-  content: '';
-  width: 10px;
-  height: 11px;
-  border-radius: 2px 2px 3px 3px;
-  background: currentColor;
-  mask:
-    radial-gradient(circle at 50% 70%, #000 1.5px, transparent 2px), linear-gradient(#000, #000);
-  mask-composite: exclude;
-  opacity: 0.8;
-}
-
 .top .note,
 .page-title {
   font-size: 12.5px;
@@ -640,17 +656,6 @@ a.chip.run:hover {
 
 .picker {
   max-width: 340px;
-}
-
-.conn {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--ok);
-}
-
-.conn.off {
-  background: var(--bad);
 }
 
 .health {
@@ -699,6 +704,11 @@ a.chip.run:hover {
 
 .light.down {
   background: var(--bad);
+  opacity: 1;
+}
+
+.light.warn {
+  background: var(--warn);
   opacity: 1;
 }
 

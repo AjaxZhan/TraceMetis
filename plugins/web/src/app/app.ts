@@ -1,8 +1,9 @@
 import type { ServiceEvent, ServiceState } from '../shared/protocol.js';
 import { api, ApiError, listen } from './api.js';
 import { h } from './dom.js';
-import { healthLights } from './health.js';
+import { overallStatus, recheckAll, statusTooltip } from './health.js';
 import { icon, type IconName } from './icons.js';
+import { tooltipContent } from './tooltip.js';
 import { analysesPage } from './pages/analyses.js';
 import { analysisPage } from './pages/analysis.js';
 import { sessionsPage } from './pages/sessions.js';
@@ -106,9 +107,20 @@ async function mountService(root: HTMLElement) {
       ),
     ],
   );
-  const connection = h('span', { class: 'conn', title: 'Connected to the local service' });
-  const health = h('span', { class: 'health' });
-  const renderHealth = () => health.replaceChildren(...healthLights(ctx.state.health));
+  let connected = true;
+  // The temporary viewer checks no logins, so only the service counts there.
+  const health = () => (viewer ? undefined : ctx.state.health);
+  const connection = h('button', {
+    type: 'button',
+    class: 'health-item conn',
+    'aria-live': 'polite',
+    onclick: () => viewer || recheckAll(),
+  });
+  tooltipContent(connection, () => statusTooltip(connected, health()));
+  const renderHealth = () => {
+    const status = overallStatus(connected, health());
+    connection.replaceChildren(status.label, h('span', { class: `light ${status.light}` }));
+  };
   renderHealth();
   const header = h(
     'header',
@@ -131,15 +143,6 @@ async function mountService(root: HTMLElement) {
         { class: 'note', title: 'Started by an analyze command; it stops when the analysis ends' },
         'Temporary viewer',
       ),
-    !viewer && health,
-    h(
-      'span',
-      {
-        class: 'local',
-        title: `Runs on this computer only (data in ${state.workDirectory}). Nothing is uploaded.`,
-      },
-      'Local only',
-    ),
     connection,
   );
   const main = h('main', { class: 'page' });
@@ -154,11 +157,9 @@ async function mountService(root: HTMLElement) {
       if (event.type === 'state' || event.type === 'health') renderHealth();
       for (const listener of listeners) listener(event);
     },
-    (connected) => {
-      connection.classList.toggle('off', !connected);
-      connection.title = connected
-        ? 'Connected to the local service'
-        : 'Disconnected; the service may have stopped';
+    (open) => {
+      connected = open;
+      renderHealth();
     },
   );
 

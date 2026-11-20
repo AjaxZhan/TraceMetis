@@ -1,8 +1,16 @@
-import { h, replace } from './dom.js';
+import { h, replace, type Child } from './dom.js';
 
 const DELAY_MS = 250;
 const GAP = 8;
 const MARGIN = 6;
+
+const contents = new WeakMap<HTMLElement, () => Child[]>();
+
+/** Gives `control` the same tooltip as the icon buttons, filled by `render` while it shows. */
+export function tooltipContent(control: HTMLElement, render: () => Child[]) {
+  control.classList.add('has-tip');
+  contents.set(control, render);
+}
 
 /**
  * One tooltip for the `.iconic` controls, which show only their icon: it names the control and
@@ -33,31 +41,44 @@ export function installTooltips() {
 
   const show = (control: HTMLElement) => {
     pending = undefined;
+    const render = contents.get(control);
     const label = control.querySelector(':scope > .label')?.textContent?.trim();
-    if (!label) return;
+    if (!render && !label) return;
     target = control;
     const detail = control.title.trim();
     if (control.title) {
       control.dataset.title = control.title;
       control.removeAttribute('title');
     }
-    replace(tip, h('b', null, label), detail && detail !== label ? h('span', null, detail) : null);
+    const fill = () => {
+      if (render) replace(tip, ...render());
+      else
+        replace(
+          tip,
+          h('b', null, label),
+          detail && detail !== label ? h('span', null, detail) : null,
+        );
+      const box = control.getBoundingClientRect();
+      const size = tip.getBoundingClientRect();
+      const below = box.bottom + GAP + size.height <= innerHeight - MARGIN;
+      const top = below ? box.bottom + GAP : box.top - GAP - size.height;
+      const left = Math.min(
+        Math.max(box.left + box.width / 2 - size.width / 2, MARGIN),
+        innerWidth - size.width - MARGIN,
+      );
+      tip.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+    };
+    fill();
     tip.classList.add('on');
-    const box = control.getBoundingClientRect();
-    const size = tip.getBoundingClientRect();
-    const below = box.bottom + GAP + size.height <= innerHeight - MARGIN;
-    const top = below ? box.bottom + GAP : box.top - GAP - size.height;
-    const left = Math.min(
-      Math.max(box.left + box.width / 2 - size.width / 2, MARGIN),
-      innerWidth - size.width - MARGIN,
-    );
-    tip.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
     // A page that renders again replaces the control without a pointerout.
-    watch = setInterval(() => target?.isConnected || hide(), 400);
+    watch = setInterval(() => {
+      if (!target?.isConnected) hide();
+      else if (render) fill();
+    }, 400);
   };
 
   const iconic = (node: EventTarget | null) =>
-    node instanceof Element ? node.closest<HTMLElement>('.iconic') : null;
+    node instanceof Element ? node.closest<HTMLElement>('.iconic, .has-tip') : null;
 
   document.addEventListener('pointerover', (event) => {
     if (event.pointerType === 'touch') return;

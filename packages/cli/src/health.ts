@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import type { AgentCall, AgentClient } from '@tracemetis/model-anyagent';
 import { HostError, type HealthState } from '@tracemetis/web';
 import type { ProviderConfig } from './config.js';
 import { listModels } from './config-editor.js';
 
 /** Agents whose login the service shows; the others have no local status command. */
-export const HEALTH_AGENTS = ['claude', 'codex'] as const;
+export const HEALTH_AGENTS = ['claude', 'codex', 'cursor'] as const;
 export type HealthAgent = (typeof HEALTH_AGENTS)[number];
 
 export type Probe = { readonly state: HealthState; readonly detail: string };
@@ -86,6 +87,7 @@ async function agentLogin(client: HealthAgent): Promise<Probe> {
     const method = typeof status.authMethod === 'string' ? status.authMethod : '';
     return { state: 'ok', detail: `Logged in (${AUTH_METHODS[method] ?? (method || 'login')})` };
   }
+  if (client === 'cursor') return cursorLogin();
   const result = await run('codex', ['login', 'status']);
   if (result.missing) return { state: 'missing', detail: 'The codex command is not installed' };
   const said = (result.stdout + '\n' + result.stderr)
@@ -96,6 +98,41 @@ async function agentLogin(client: HealthAgent): Promise<Probe> {
   if (result.code === null)
     return { state: 'unknown', detail: 'codex login status gave no answer' };
   return { state: 'down', detail: 'Not logged in; run codex login' };
+}
+
+const CURSOR_SOURCES: Record<string, string> = {
+  env: 'CURSOR_API_KEY',
+  file: 'CURSOR_API_KEY_FILE',
+  'service-account': 'service account',
+  stored: 'agent-sdk login',
+};
+
+/** Asks Cursor whose the local credential is; no agent runs. The email is never shown. */
+async function cursorLogin(): Promise<Probe> {
+  let bin: string;
+  try {
+    bin = fileURLToPath(new URL('bin/agent-serve.js', import.meta.resolve('@grok/agent-sdk')));
+  } catch {
+    return { state: 'missing', detail: 'The Cursor Agent SDK is not installed' };
+  }
+  const result = await run(process.execPath, [bin, 'whoami', '--json']);
+  let answer: { credentialSource?: unknown; error?: { message?: unknown } } | undefined;
+  try {
+    answer = JSON.parse(result.stdout) as typeof answer;
+  } catch {
+    answer = undefined;
+  }
+  if (result.code === 0 && typeof answer?.credentialSource === 'string')
+    return {
+      state: 'ok',
+      detail: `Signed in (${CURSOR_SOURCES[answer.credentialSource] ?? answer.credentialSource})`,
+    };
+  const said = `${String(answer?.error?.message ?? '')}\n${result.stderr}`;
+  if (/not signed in/i.test(said))
+    return { state: 'down', detail: 'Not signed in; run npx agent-sdk login' };
+  if (/did not authenticate/i.test(said))
+    return { state: 'down', detail: 'Cursor refused the stored credential; sign in again' };
+  return { state: 'unknown', detail: 'agent-sdk whoami gave no answer' };
 }
 
 /** Lists the provider's models: no tokens are spent, and the key is never shown. */

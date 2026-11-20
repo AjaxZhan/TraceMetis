@@ -757,15 +757,16 @@ test('logins and providers are checked once at start, then follow model calls un
   const states = async () =>
     Object.fromEntries((await workbench.state()).health.map((e) => [e.kind + ':' + e.id, e.state]));
   const deadline = Date.now() + 5_000;
-  while (probed.length < 3 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+  while (probed.length < 4 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(await states(), {
     'agent:claude': 'ok',
     'agent:codex': 'down',
+    'agent:cursor': 'down',
     'provider:gw': 'ok',
   });
   await workbench.state();
-  assert.equal(probed.length, 3, 'reading the state never checks again');
+  assert.equal(probed.length, 4, 'reading the state never checks again');
 
   reportModelCall({ client: 'claude', provider: 'gw', status: 'failed', failure: 'unavailable' });
   const gw = (await workbench.state()).health.find((e) => e.id === 'gw')!;
@@ -778,12 +779,14 @@ test('logins and providers are checked once at start, then follow model calls un
   assert.equal((await states())['agent:codex'], 'ok');
   reportModelCall({ client: 'claude', status: 'failed', failure: 'authentication-required' });
   assert.equal((await states())['agent:claude'], 'down');
-  assert.equal(probed.length, 3, 'model calls never cause checks');
+  reportModelCall({ client: 'cursor', status: 'completed' });
+  assert.equal((await states())['agent:cursor'], 'ok');
+  assert.equal(probed.length, 4, 'model calls never cause checks');
 
   reachable = false;
   const rechecked = await workbench.checkHealth({ kind: 'provider', id: 'gw' });
   assert.equal(rechecked.find((e) => e.id === 'gw')!.state, 'down');
-  assert.deepEqual(probed.slice(3), ['https://gw.example']);
+  assert.deepEqual(probed.slice(4), ['https://gw.example']);
   await assert.rejects(workbench.checkHealth({ kind: 'provider', id: 'nope' }), /Unknown provider/);
 
   // Saving checks the providers that changed, and drops removed ones.
@@ -796,9 +799,9 @@ test('logins and providers are checked once at start, then follow model calls un
       { name: 'new', baseURL: 'https://new.example', apiKey: { kind: 'value', value: 'k2' } },
     ],
   });
-  while (probed.length < 5 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+  while (probed.length < 6 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
   await new Promise((r) => setTimeout(r, 10));
-  assert.deepEqual(probed.slice(4), ['https://new.example']);
+  assert.deepEqual(probed.slice(5), ['https://new.example']);
   assert.equal((await states())['provider:new'], 'ok');
   await workbench.saveConfig({
     agent: {},
@@ -806,5 +809,5 @@ test('logins and providers are checked once at start, then follow model calls un
     providers: [{ name: 'new', baseURL: 'https://new.example', apiKey: { kind: 'keep' } }],
   });
   assert.equal((await states())['provider:gw'], undefined);
-  assert.equal(probed.length, 5);
+  assert.equal(probed.length, 6);
 });
