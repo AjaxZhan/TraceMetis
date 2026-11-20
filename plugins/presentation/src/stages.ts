@@ -316,7 +316,7 @@ export async function generateDetails(
   });
   if (errors.length)
     throw new Error(
-      `${errors.length} detail cards failed; see ${config.directory}/report.json and resume the run`,
+      `${errors.length} of ${chosen.length} detail cards failed, first ${errors[0]!.id}: ${errors[0]!.message}; see ${config.directory}/report.json and resume the run`,
     );
   return { ...base, nodes: base.nodes.map((n) => result.get(n.target.id) ?? n) };
 }

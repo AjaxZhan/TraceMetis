@@ -12,7 +12,14 @@ import type { Page } from '../app.js';
 import { bytes, compact, h, plural, relative, replace, stamp, toast } from '../dom.js';
 import { healthLights } from '../health.js';
 import { icon, iconic } from '../icons.js';
-import { STATE_LABEL, active, continueButton, runsBySession, sessionRunsHref } from './common.js';
+import {
+  STATE_LABEL,
+  active,
+  continueButton,
+  errorBlock,
+  runsBySession,
+  sessionRunsHref,
+} from './common.js';
 import {
   basename,
   blocked,
@@ -650,7 +657,7 @@ export const sessionsPage: Page = (container, ctx) => {
           s.parentSession && h('span', { class: 'chip' }, 'subagent'),
           s.origin === 'import' && h('span', { class: 'chip' }, 'added'),
         ),
-        reason && s.error && h('div', { class: 'row-error' }, s.error),
+        reason && s.error && errorBlock(s.error),
       ),
       h('td', null, h('span', { class: `chip agent ${s.format}` }, AGENT_NAMES[s.format])),
       h(

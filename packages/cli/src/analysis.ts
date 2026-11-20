@@ -221,6 +221,21 @@ async function lines(path: string): Promise<unknown[]> {
     .filter((s) => s.trim())
     .map((s) => JSON.parse(s) as unknown);
 }
+
+/** A stage's output, passed on; the last failure it reports becomes the cause in the run's error. */
+function stageOutput(output: CliOutput, label: string) {
+  let failure: string | undefined;
+  return {
+    stderr: (s: string) => {
+      output.stderr(s);
+      for (const line of s.split('\n'))
+        if (line.startsWith('TraceMetis: ')) failure = line.slice('TraceMetis: '.length).trim();
+    },
+    stdout: (s: string) => output.stderr(label + s),
+    failed: (stage: string, next: string) =>
+      new Error(`${stage} failed${failure ? `: ${failure}` : ''}. ${next}`),
+  };
+}
 /** Offline composition root. Each existing stage owns its own durable recovery records. */
 export async function runAnalysis(
   args: readonly string[],
@@ -510,6 +525,7 @@ export async function runAnalysis(
           ? 'Following the log: each batch is labeled and named as the agent works. Ctrl+C stops watching.\n'
           : 'Extracting actions, labeling goals batch by batch and naming the boxes…\n',
       );
+      const goalOutput = stageOutput(output, 'Goals: ');
       exitCode = await runGoalAnalysis(
         [
           format!,
@@ -540,7 +556,7 @@ export async function runAnalysis(
           ...materialArgs,
           ...((await exists(join(goalsDirectory, 'manifest.json'))) ? ['--resume'] : []),
         ],
-        { stderr: (s) => output.stderr(s), stdout: (s) => output.stderr('Goals: ' + s) },
+        goalOutput,
         {
           signal,
           agents,
@@ -549,7 +565,7 @@ export async function runAnalysis(
         },
       );
       if (exitCode !== 0)
-        throw new Error('Goal analysis failed; see goals/ and resume after resolving the failure');
+        throw goalOutput.failed('Goal analysis', 'See goals/ and resume after resolving it.');
       exitCode = 1;
       signal.throwIfAborted();
     }
@@ -578,6 +594,7 @@ export async function runAnalysis(
           ? `Generating the three-turn detail cards of ${details.length === 1 ? 'one block' : `${details.length} blocks`} and the offline HTML page…\n`
           : 'Writing the offline HTML page without detail cards…\n',
     );
+    const presentationOutput = stageOutput(output, 'Presentation: ');
     exitCode = await runPresentation(
       [
         goals,
@@ -605,7 +622,7 @@ export async function runAnalysis(
         ...(v.retry_output_tokens ? ['--retry_output_tokens', v.retry_output_tokens] : []),
         ...((await exists(join(presentationDirectory, 'manifest.json'))) ? ['--resume'] : []),
       ],
-      { stderr: (s) => output.stderr(s), stdout: (s) => output.stderr('Presentation: ' + s) },
+      presentationOutput,
       {
         signal,
         configuration: config,
@@ -615,7 +632,7 @@ export async function runAnalysis(
     );
     await written;
     if (exitCode !== 0)
-      throw new Error('Presentation did not complete; see presentation/ and use --resume');
+      throw presentationOutput.failed('Presentation', 'See presentation/ and use --resume.');
     exitCode = 1;
     signal.throwIfAborted();
     const final = parsePresentation(
