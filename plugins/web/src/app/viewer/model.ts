@@ -6,6 +6,7 @@ import type {
   GoalStatus,
   TimelineFrame,
 } from '@tracemetis/core';
+import { reduceSiblingDag } from '../../shared/flow.js';
 
 export interface GoalNode {
   readonly key: string;
@@ -14,7 +15,7 @@ export interface GoalNode {
   readonly title: string;
   readonly result?: string;
   readonly parent: string | null;
-  /** Ordered by explicit precedence, then by first action. */
+  /** Ordered by explicit precedence units, then by first execution action. */
   readonly children: readonly string[];
   readonly depth: number;
   /** 1-based indexes of the actions assigned to this goal itself. */
@@ -26,6 +27,8 @@ export interface GoalNode {
   readonly descendants: number;
   /** Earliest action in the subtree; Infinity without actions. */
   readonly first: number;
+  /** Earliest non-user action in the subtree (falling back to `first`). */
+  readonly orderFirst: number;
   readonly latest: number;
   /** The goal or a descendant failed, fell short or recorded an incident. */
   readonly trouble: boolean;
@@ -53,8 +56,10 @@ export interface TreeModel {
   /** Owner key by 1-based action index, for actions the frame covers. */
   readonly owner: ReadonlyMap<number, string | null>;
   readonly actions: number;
-  /** `a>b` when an explicit relation orders sibling a before sibling b. */
+  /** `a>b` when a transitively-reduced relation orders sibling a before sibling b. */
   readonly ordered: ReadonlySet<string>;
+  /** Grouping tag per goal key so collapsed list stubs never mix ordered chains with unrelated items. */
+  readonly unitGroup: ReadonlyMap<string, string>;
 }
 
 export const goalKey = (id: string) => `g:${id}`;
@@ -74,41 +79,6 @@ export const STATUS_LABEL: Readonly<Record<GoalStatus | ConstraintStatus, string
 };
 
 const troubled = new Set<GoalStatus>(['failed', 'abandoned', 'partially-achieved']);
-
-/** Orders siblings by precedes/depends-on edges; ties and cycles fall back to first action. */
-function order(
-  ids: readonly string[],
-  first: (id: string) => number,
-  edges: readonly (readonly [string, string])[],
-): string[] {
-  const members = new Set(ids);
-  const position = new Map(ids.map((id, i) => [id, i]));
-  const rank = (a: string, b: string) => first(a) - first(b) || position.get(a)! - position.get(b)!;
-  const indegree = new Map(ids.map((id) => [id, 0]));
-  const next = new Map<string, string[]>();
-  for (const [before, after] of edges) {
-    if (!members.has(before) || !members.has(after) || before === after) continue;
-    next.set(before, [...(next.get(before) ?? []), after]);
-    indegree.set(after, indegree.get(after)! + 1);
-  }
-  const ready = ids.filter((id) => !indegree.get(id)).sort(rank);
-  const result: string[] = [];
-  while (ready.length) {
-    const id = ready.shift()!;
-    result.push(id);
-    for (const after of next.get(id) ?? []) {
-      const left = indegree.get(after)! - 1;
-      indegree.set(after, left);
-      if (!left) {
-        ready.push(after);
-        ready.sort(rank);
-      }
-    }
-  }
-  if (result.length < ids.length)
-    result.push(...ids.filter((id) => !result.includes(id)).sort(rank));
-  return result;
-}
 
 export function buildModel(
   frame: TimelineFrame,
@@ -154,16 +124,25 @@ export function buildModel(
   // Subtree statistics, bottom-up.
   const stats = new Map<
     string,
-    { total: number; descendants: number; first: number; latest: number; trouble: boolean }
+    {
+      total: number;
+      descendants: number;
+      first: number;
+      execFirst: number;
+      latest: number;
+      trouble: boolean;
+    }
   >();
   const visit = (id: string, seen: Set<string>): void => {
     if (stats.has(id) || seen.has(id)) return;
     seen.add(id);
     const goal = goals.get(id)!;
     const own = direct.get(goalKey(id)) ?? [];
+    const ownExec = own.find((i) => actions[i - 1]?.kind !== 'user') ?? Infinity;
     let total = own.length;
     let descendants = 0;
     let first = own[0] ?? Infinity;
+    let execFirst = ownExec;
     let latest = own.at(-1) ?? 0;
     let trouble = troubled.has(goal.status) || goal.incidents.length > 0;
     for (const child of children.get(id) ?? []) {
@@ -173,24 +152,39 @@ export function buildModel(
       total += s.total;
       descendants += s.descendants + 1;
       first = Math.min(first, s.first);
+      execFirst = Math.min(execFirst, s.execFirst);
       latest = Math.max(latest, s.latest);
       trouble ||= s.trouble;
     }
-    stats.set(id, { total, descendants, first, latest, trouble });
+    stats.set(id, { total, descendants, first, execFirst, latest, trouble });
   };
   for (const id of goals.keys()) visit(id, new Set());
 
-  const firstOf = (id: string) => stats.get(id)?.first ?? Infinity;
+  const firstOf = (id: string) => {
+    const s = stats.get(id);
+    if (!s) return Infinity;
+    return Number.isFinite(s.execFirst) ? s.execFirst : s.first;
+  };
   const ordered = new Set<string>();
+  const unitGroup = new Map<string, string>();
+  const assignUnits = (parentTag: string, ids: readonly string[]) => {
+    const reduced = reduceSiblingDag(ids, firstOf, edges);
+    for (const [a, b] of reduced.edges) ordered.add(`${a}>${b}`);
+    const counts = new Map<number, number>();
+    for (const comp of reduced.componentOf.values()) counts.set(comp, (counts.get(comp) ?? 0) + 1);
+    for (const [id, comp] of reduced.componentOf) {
+      unitGroup.set(
+        goalKey(id),
+        (counts.get(comp) ?? 0) > 1 ? `${parentTag}:c${comp}` : `${parentTag}:standalone`,
+      );
+    }
+    return reduced.orderedIds;
+  };
   const nodes = new Map<string, GoalNode>();
   const build = (id: string, depth: number): void => {
     if (nodes.has(goalKey(id))) return;
     const goal = goals.get(id)!;
-    const kids = order(children.get(id) ?? [], firstOf, edges);
-    for (let i = 1; i < kids.length; i++) {
-      const [a, b] = [kids[i - 1]!, kids[i]!];
-      if (edges.some(([x, y]) => x === a && y === b)) ordered.add(`${a}>${b}`);
-    }
+    const kids = assignUnits(id, children.get(id) ?? []);
     const label = labels[id];
     const s = stats.get(id)!;
     const own = direct.get(goalKey(id)) ?? [];
@@ -205,12 +199,17 @@ export function buildModel(
       depth,
       direct: own,
       users: own.filter((i) => actions[i - 1]?.kind === 'user'),
-      ...s,
+      total: s.total,
+      descendants: s.descendants,
+      first: s.first,
+      orderFirst: Number.isFinite(s.execFirst) ? s.execFirst : s.first,
+      latest: s.latest,
+      trouble: s.trouble,
       constraints: (scoped.get(id) ?? []).map(constraintKey),
     });
     for (const kid of kids) build(kid, depth + 1);
   };
-  const tops = order(children.get(null) ?? [], firstOf, edges);
+  const tops = assignUnits('root', children.get(null) ?? []);
   for (const id of tops) build(id, 0);
   // Goals in a parent cycle are unreachable from a root; show them as roots.
   for (const id of goals.keys()) if (!nodes.has(goalKey(id))) build(id, 0);
@@ -240,6 +239,7 @@ export function buildModel(
     owner,
     actions: frame.actions.to,
     ordered,
+    unitGroup,
   };
 }
 

@@ -768,3 +768,77 @@ test('labeling operations cannot put a locked root under another goal', () => {
   assert.equal(tree.goals.get('g3')!.parent, null);
   assert.equal(tree.goals.get('g2')!.name, '写核心代码');
 });
+
+test('sanitizeSubtree lifts cross-level order edges to sibling containers without cycles or redundancy', () => {
+  const actions = Array.from({ length: 12 }, (_, i) => action(i + 1, 'tool', `step ${i + 1}`));
+  const before: WorkingLabels = {
+    goals: [
+      { id: 'g1', parent: null, name: '串联全流程', evidence: [{ action: 1 }] },
+      { id: 'g2', parent: 'g1', name: '核对命令', evidence: [{ action: 1 }] },
+      { id: 'g3', parent: 'g1', name: '配置示例', evidence: [{ action: 3 }] },
+      { id: 'g4', parent: 'g1', name: '认证提示', evidence: [{ action: 5 }] },
+      { id: 'g5', parent: 'g1', name: '沿用系统配置', evidence: [{ action: 7 }] },
+      { id: 'g6', parent: 'g1', name: '端到端验证', evidence: [{ action: 9 }] },
+    ],
+    order: [
+      { before: 'g2', after: 'g3', why: '定方案后再配置' },
+      { before: 'g3', after: 'g4', why: '先写示例再补报错' },
+      { before: 'g4', after: 'g5', why: '改为沿用系统配置' },
+      { before: 'g5', after: 'g6', why: '配好再验证' },
+      { before: 'g2', after: 'g6', why: '冗余跨跳边' },
+    ],
+    labels: [
+      { action: 1, goal: 'g2', why: 'a' },
+      { action: 3, goal: 'g3', why: 'a' },
+      { action: 5, goal: 'g4', why: 'a' },
+      { action: 7, goal: 'g5', why: 'a' },
+      { action: 9, goal: 'g6', why: 'a' },
+    ],
+    uncertain: [],
+  };
+  const candidate: WorkingLabels = {
+    ...before,
+    goals: [
+      { id: 'g1', parent: null, name: '串联全流程', evidence: [{ action: 1 }] },
+      { id: 'g2', parent: 'g1', name: '核对命令', evidence: [{ action: 1 }] },
+      { id: 'g7', parent: 'g1', name: '配置模型服务', evidence: [{ action: 3 }] },
+      { id: 'g3', parent: 'g7', name: '配置示例', evidence: [{ action: 3 }] },
+      { id: 'g4', parent: 'g7', name: '认证提示', evidence: [{ action: 5 }] },
+      { id: 'g5', parent: 'g7', name: '沿用系统配置', evidence: [{ action: 7 }] },
+      { id: 'g6', parent: 'g1', name: '端到端验证', evidence: [{ action: 9 }] },
+    ],
+  };
+  const state = Object.fromEntries(
+    candidate.goals.map((g) => [g.id as string, { progress: 'ok' }]),
+  );
+  const res = sanitizeSubtree('g1', before, candidate, state, actions, (n) => `step ${n}`);
+  assert.deepEqual(res.violations, []);
+  const pairs = (res.labels.order ?? []).map((o) => `${String(o.before)}>${String(o.after)}`);
+  assert.ok(pairs.includes('g2>g7'));
+  assert.ok(pairs.includes('g7>g6'));
+  assert.ok(pairs.includes('g3>g4'));
+  assert.ok(pairs.includes('g4>g5'));
+});
+
+test('sortedIds keeps order-connected sibling chains contiguous alongside standalone siblings', () => {
+  const tree = new GoalTree({
+    goals: [
+      { id: 'g1', parent: null, name: '根' },
+      { id: 'a', parent: 'g1', name: '链头' },
+      { id: 'x', parent: 'g1', name: '中间独立问答' },
+      { id: 'b', parent: 'g1', name: '链中' },
+      { id: 'c', parent: 'g1', name: '链尾' },
+    ],
+    order: [
+      { before: 'a', after: 'b', why: '先后' },
+      { before: 'b', after: 'c', why: '先后' },
+    ],
+    labels: [
+      { action: 2, goal: 'a', why: '1' },
+      { action: 5, goal: 'x', why: '2' },
+      { action: 8, goal: 'b', why: '3' },
+      { action: 12, goal: 'c', why: '4' },
+    ],
+  });
+  assert.deepEqual(tree.sortedIds(), ['g1', 'a', 'b', 'c', 'x']);
+});

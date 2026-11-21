@@ -1,3 +1,4 @@
+import { buildFlowUnits, type FlowExpr } from '../../shared/flow.js';
 import { h, plural, reducedMotion } from '../dom.js';
 import { iconic } from '../icons.js';
 import { notable, type Change } from './diff.js';
@@ -44,6 +45,110 @@ interface Box {
   readonly h: number;
 }
 
+interface PendingWireGroup {
+  readonly unitEl: HTMLElement;
+  readonly svg: SVGSVGElement;
+  readonly slotEls: readonly HTMLElement[];
+  readonly edges: readonly (readonly [number, number])[];
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function relativeOffset(el: HTMLElement, ancestor: HTMLElement): { x: number; y: number } {
+  let x = 0;
+  let y = 0;
+  let cur: HTMLElement | null = el;
+  while (cur && cur !== ancestor) {
+    x += cur.offsetLeft;
+    y += cur.offsetTop;
+    cur = cur.offsetParent as HTMLElement | null;
+  }
+  return { x, y };
+}
+
+function drawFlowWires(group: PendingWireGroup): void {
+  const { unitEl, svg, slotEls, edges } = group;
+  if (!unitEl.isConnected || !edges.length) return;
+  const boxes = new Map<number, { left: number; right: number; y: number }>();
+  const usedSlots = new Set<number>();
+  for (const [u, v] of edges) {
+    usedSlots.add(u);
+    usedSlots.add(v);
+  }
+  for (const s of usedSlots) {
+    const el = slotEls[s];
+    if (!el) return;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    if (!w || !h) return;
+    const pos = relativeOffset(el, unitEl);
+    const y = pos.y + (el.classList.contains('stub') ? Math.round(h / 2) : 18);
+    boxes.set(s, { left: pos.x, right: pos.x + w, y });
+  }
+
+  const outDeg = new Map<number, number>();
+  const inDeg = new Map<number, number>();
+  const minTargetLeft = new Map<number, number>();
+  for (const [u, v] of edges) {
+    outDeg.set(u, (outDeg.get(u) ?? 0) + 1);
+    inDeg.set(v, (inDeg.get(v) ?? 0) + 1);
+    const vLeft = boxes.get(v)!.left;
+    const prev = minTargetLeft.get(u);
+    minTargetLeft.set(u, prev === undefined ? vLeft : Math.min(prev, vLeft));
+  }
+
+  const lines = document.createElementNS(SVG_NS, 'g');
+  lines.setAttribute('fill', 'none');
+  lines.setAttribute('stroke', 'var(--flow-line)');
+  lines.setAttribute('stroke-width', '2');
+  lines.setAttribute('stroke-linecap', 'butt');
+  lines.setAttribute('stroke-linejoin', 'round');
+
+  const heads = document.createElementNS(SVG_NS, 'g');
+  heads.setAttribute('fill', 'var(--flow-line)');
+
+  const headTargets = new Set<number>();
+  for (const [u, v] of edges) {
+    const ub = boxes.get(u)!;
+    const vb = boxes.get(v)!;
+    const xStart = ub.right + 2;
+    const xTip = vb.left - 1;
+    const xEnd = Math.max(xStart + 1, xTip - 4.5);
+    const y1 = ub.y;
+    const y2 = vb.y;
+    const dy = y2 - y1;
+    let d: string;
+    if (Math.abs(dy) < 1) {
+      d = `M ${xStart} ${y1} L ${xEnd} ${y1}`;
+    } else {
+      const pureFork = (outDeg.get(u) ?? 0) > 1 && (inDeg.get(v) ?? 0) === 1;
+      const rawRail = pureFork ? minTargetLeft.get(u)! - 14 : vb.left - 14;
+      const xRail = Math.max(xStart + 2, Math.min(xEnd - 2, Math.round(rawRail)));
+      const s = dy > 0 ? 1 : -1;
+      const r = Math.max(0, Math.min(6, Math.abs(dy) / 2, xRail - xStart - 1, xEnd - xRail - 1));
+      d =
+        r > 0.5
+          ? `M ${xStart} ${y1} L ${xRail - r} ${y1} Q ${xRail} ${y1} ${xRail} ${y1 + s * r} L ${xRail} ${y2 - s * r} Q ${xRail} ${y2} ${xRail + r} ${y2} L ${xEnd} ${y2}`
+          : `M ${xStart} ${y1} L ${xRail} ${y1} L ${xRail} ${y2} L ${xEnd} ${y2}`;
+    }
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', d);
+    lines.append(path);
+    headTargets.add(v);
+  }
+
+  for (const v of headTargets) {
+    const vb = boxes.get(v)!;
+    const xTip = vb.left - 1;
+    const y = vb.y;
+    const tip = document.createElementNS(SVG_NS, 'path');
+    tip.setAttribute('d', `M ${xTip - 5.5} ${y - 4} L ${xTip} ${y} L ${xTip - 5.5} ${y + 4} Z`);
+    heads.append(tip);
+  }
+
+  svg.replaceChildren(lines, heads);
+}
+
 const STATUS_ICON: Readonly<Record<string, string>> = {
   unknown: '?',
   active: '',
@@ -64,6 +169,8 @@ export class TreeView {
   private readonly overlay: HTMLElement;
   private elements = new Map<string, HTMLElement>();
   private parents = new Map<string, string | undefined>();
+  private pendingWires: PendingWireGroup[] = [];
+  private wireObservers: ResizeObserver[] = [];
   private last: TreeRender | undefined;
 
   constructor(private readonly handlers: TreeHandlers) {
@@ -167,14 +274,31 @@ export class TreeView {
     const before = animate ? this.measure() : undefined;
     const previous = this.elements;
     const previousParents = this.parents;
+    for (const obs of this.wireObservers) obs.disconnect();
+    this.wireObservers = [];
+    this.pendingWires = [];
     this.elements = new Map();
     this.parents = new Map();
     this.last = render;
     this.layer.replaceChildren(...this.sections(render));
     this.badges(render);
+    this.syncWires();
     this.fitSizer();
     if (animate && before) this.play(render, before, previous, previousParents);
     else this.overlay.replaceChildren();
+  }
+
+  private syncWires() {
+    for (const group of this.pendingWires) {
+      drawFlowWires(group);
+      const observer = new ResizeObserver(() => drawFlowWires(group));
+      observer.observe(group.unitEl);
+      for (const s of new Set(group.edges.flatMap(([u, v]) => [u, v]))) {
+        const el = group.slotEls[s];
+        if (el) observer.observe(el);
+      }
+      this.wireObservers.push(observer);
+    }
   }
 
   private sections(r: TreeRender): HTMLElement[] {
@@ -374,21 +498,92 @@ export class TreeView {
     };
     const list = slots(r.model, node.key, important, r.fullLists.has(node.key));
     const container = h('div', { class: depth === 0 ? 'kids columns' : 'kids stack' });
-    let previous: string | undefined;
-    for (const slot of list) {
-      if ('stub' in slot) {
-        container.append(this.stub(r, node.key, slot.stub));
-        previous = undefined;
-        continue;
+    if (!list.length) return container;
+
+    const slotByGoalId = new Map<string, number>();
+    const slotFirst = list.map((slot, idx) => {
+      const keys = 'stub' in slot ? slot.stub : [slot.key];
+      let first = Infinity;
+      for (const k of keys) {
+        const childNode = r.model.goals.get(k);
+        if (!childNode) continue;
+        slotByGoalId.set(childNode.id, idx);
+        first = Math.min(first, childNode.orderFirst);
       }
-      if (previous) {
-        const a = r.model.goals.get(previous)!.id;
-        const b = r.model.goals.get(slot.key)!.id;
-        if (r.model.ordered.has(`${a}>${b}`))
-          container.append(h('span', { class: 'seq', title: 'Explicitly ordered' }));
+      return first;
+    });
+
+    const rawSlotEdges: [number, number][] = [];
+    for (const [a, u] of slotByGoalId) {
+      for (const [b, v] of slotByGoalId) {
+        if (u !== v && r.model.ordered.has(`${a}>${b}`)) rawSlotEdges.push([u, v]);
       }
-      container.append(this.goal(r, slot.key, depth + 1, node.key));
-      previous = slot.key;
+    }
+
+    const units = buildFlowUnits(list.length, rawSlotEdges, (idx) => slotFirst[idx] ?? Infinity);
+    const slotEls = list.map((slot) =>
+      'stub' in slot
+        ? this.stub(r, node.key, slot.stub)
+        : this.goal(r, slot.key, depth + 1, node.key),
+    );
+
+    if (depth === 0) {
+      const buildHorizontalExpr = (expr: FlowExpr): HTMLElement => {
+        if (expr.kind === 'slot') return slotEls[expr.slotIndex]!;
+        if (expr.kind === 'series') {
+          return h('div', { class: 'flow-series' }, expr.items.map(buildHorizontalExpr));
+        }
+        return h(
+          'div',
+          { class: `flow-branches align-${expr.align}` },
+          expr.branches.map(buildHorizontalExpr),
+        );
+      };
+      for (const unit of units) {
+        if (!unit.edges.length) {
+          container.append(slotEls[unit.slots[0]!]!);
+        } else if (!unit.branched) {
+          const chainEl = h('div', { class: 'flow-unit flow-chain' });
+          unit.slots.forEach((s, idx) => {
+            if (idx > 0) chainEl.append(h('span', { class: 'seq', title: 'Explicitly ordered' }));
+            chainEl.append(slotEls[s]!);
+          });
+          container.append(chainEl);
+        } else {
+          const svg = document.createElementNS(SVG_NS, 'svg');
+          svg.setAttribute('class', 'flow-wires');
+          svg.setAttribute('aria-hidden', 'true');
+          const unitEl = h(
+            'div',
+            { class: 'flow-unit flow-branched' },
+            svg,
+            buildHorizontalExpr(unit.root),
+          );
+          this.pendingWires.push({ unitEl, svg, slotEls, edges: unit.edges });
+          container.append(unitEl);
+        }
+      }
+      return container;
+    }
+
+    const buildVerticalExpr = (expr: FlowExpr): HTMLElement => {
+      if (expr.kind === 'slot') return slotEls[expr.slotIndex]!;
+      if (expr.kind === 'series') {
+        const seriesEl = h('div', { class: 'flow-stack-series' });
+        expr.items.forEach((item, idx) => {
+          if (idx > 0) seriesEl.append(h('span', { class: 'seq', title: 'Explicitly ordered' }));
+          seriesEl.append(buildVerticalExpr(item));
+        });
+        return seriesEl;
+      }
+      return h('div', { class: 'flow-stack-branches' }, expr.branches.map(buildVerticalExpr));
+    };
+    for (const unit of units) {
+      if (!unit.edges.length) {
+        container.append(slotEls[unit.slots[0]!]!);
+      } else {
+        container.append(h('div', { class: 'flow-stack-unit' }, buildVerticalExpr(unit.root)));
+      }
     }
     return container;
   }

@@ -563,14 +563,66 @@ export function sanitizeSubtree(
   }
   {
     const m = treeMetrics(L2);
-    L2.order = (L2.order ?? []).filter(
-      (o) =>
-        m.goals.has(o.before as string) &&
-        m.goals.has(o.after as string) &&
-        o.before !== o.after &&
-        (m.goals.get(o.before as string)!.parent ?? null) ===
-          (m.goals.get(o.after as string)!.parent ?? null),
-    );
+    const subSet = new Set(m.subtree.get(top) ?? [top]);
+    const chain = (gid: string): string[] => {
+      const path = [gid];
+      const visited = new Set([gid]);
+      let cur = m.goals.get(gid)?.parent;
+      while (typeof cur === 'string' && m.goals.has(cur) && !visited.has(cur)) {
+        visited.add(cur);
+        path.unshift(cur);
+        cur = m.goals.get(cur)?.parent;
+      }
+      return path;
+    };
+    const adj = new Map<string, Set<string>>();
+    const reaches = (src: string, dst: string): boolean => {
+      const q = [src];
+      const visited = new Set([src]);
+      while (q.length) {
+        const x = q.shift()!;
+        for (const y of adj.get(x) ?? []) {
+          if (y === dst) return true;
+          if (!visited.has(y)) {
+            visited.add(y);
+            q.push(y);
+          }
+        }
+      }
+      return false;
+    };
+    const seen = new Set<string>();
+    const kept: Row[] = [];
+    const lifted: { row: Row; before: string; after: string }[] = [];
+    for (const o of L2.order ?? []) {
+      const b = o.before as string;
+      const a = o.after as string;
+      if (!m.goals.has(b) || !m.goals.has(a) || b === a) continue;
+      if ((m.goals.get(b)!.parent ?? null) === (m.goals.get(a)!.parent ?? null)) {
+        const key = JSON.stringify([b, a]);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        adj.set(b, new Set([...(adj.get(b) ?? []), a]));
+        kept.push(o);
+        continue;
+      }
+      const cb = chain(b);
+      const ca = chain(a);
+      if (cb[0] !== ca[0]) continue;
+      let k = 0;
+      while (k + 1 < cb.length && k + 1 < ca.length && cb[k + 1] === ca[k + 1]) k++;
+      const lca = cb[k]!;
+      if (!subSet.has(lca) || k + 1 >= cb.length || k + 1 >= ca.length) continue;
+      lifted.push({ row: o, before: cb[k + 1]!, after: ca[k + 1]! });
+    }
+    for (const { row, before: b, after: a } of lifted) {
+      const key = JSON.stringify([b, a]);
+      if (seen.has(key) || reaches(a, b) || reaches(b, a)) continue;
+      seen.add(key);
+      adj.set(b, new Set([...(adj.get(b) ?? []), a]));
+      kept.push({ ...row, before: b, after: a });
+    }
+    L2.order = kept;
   }
   const dumped = new GoalTree(L2, S2).dump();
   const labels = dumped.labels,

@@ -116,14 +116,25 @@ export function slots(
   const keep = children.map((child, i) => i < 2 || i >= children.length - 3 || important(child));
   const result: Slot[] = [];
   let gap: string[] = [];
+  let gapGroup: string | undefined;
+  const flush = () => {
+    if (!gap.length) return;
+    result.push(gap.length === 1 ? { key: gap[0]! } : { stub: gap });
+    gap = [];
+    gapGroup = undefined;
+  };
   children.forEach((child, i) => {
     if (keep[i]) {
-      if (gap.length) result.push(gap.length === 1 ? { key: gap[0]! } : { stub: gap });
-      gap = [];
+      flush();
       result.push({ key: child });
-    } else gap.push(child);
+    } else {
+      const grp = model.unitGroup.get(child);
+      if (gap.length && grp !== gapGroup) flush();
+      gapGroup = grp;
+      gap.push(child);
+    }
   });
-  if (gap.length) result.push(gap.length === 1 ? { key: gap[0]! } : { stub: gap });
+  flush();
   return result;
 }
 
