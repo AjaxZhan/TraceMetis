@@ -37,7 +37,7 @@ const KEY_ORDER = [
 const isList = (k: string) => (LIST_FIELDS as readonly string[]).includes(k);
 
 /** One entry of a list field. Identity survives moves and merges, so batch-start numbers stay valid. */
-class Item {
+export class Item {
   constructor(public v: unknown) {}
 }
 class OpError extends Error {}
@@ -52,10 +52,21 @@ export function splitLines(s: string): string[] {
   return out;
 }
 
-const isRow = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v);
+export const isRow = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v);
 const text = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : String(v));
 export const oneLine = (s: unknown) => text(s).split(/\s+/u).filter(Boolean).join(' ');
 const norm = (s: unknown) => text(s).replace(/\s+/gu, ' ').trim();
+
+export function trimMiddle(s: string, max: number): string {
+  const chars = Array.from(s);
+  if (chars.length <= max) return s;
+  const keep = Math.max(2, max - 1);
+  const headLen = Math.ceil(keep * 0.65);
+  const tailLen = keep - headLen;
+  return (
+    chars.slice(0, headLen).join('') + '…' + (tailLen > 0 ? chars.slice(-tailLen).join('') : '')
+  );
+}
 
 function plain(o: unknown): unknown {
   if (o instanceof Item) return plain(o.v);
@@ -412,6 +423,14 @@ export class GoalTree {
     this.changes.length = s.changes;
     this.used.clear();
     for (const id of s.used) this.used.add(id);
+  }
+
+  /** Replace all mutable state of this tree with `other`'s state. */
+  replaceFrom(other: GoalTree) {
+    this.restore(other.snapshot());
+    this.changes.splice(0, this.changes.length, ...other.changes);
+    for (const k of Object.keys(this.extra)) delete this.extra[k];
+    Object.assign(this.extra, other.extra);
   }
 
   private opLabel(o: Row, valid: ReadonlySet<number>) {

@@ -20,8 +20,10 @@ export {
   validateSessionView,
 } from './view-validation.js';
 export {
+  TURN_SYSTEM_PROMPT,
   actionLine,
   analyzeGoalBatch,
+  buildUserTurnPrompt,
   goalBatches,
   labelingSystem,
   type BatchState,
@@ -29,6 +31,7 @@ export {
   type GoalBatchRound,
   type LabelerOptions,
   type LabelingDocuments,
+  type TurnRelation,
   type UserTurn,
 } from './incremental-goals.js';
 export {
@@ -44,6 +47,7 @@ export {
 } from './goal-ops.js';
 export {
   isCleanLeafLoop,
+  newHardIssues,
   planReorgs,
   runReorg,
   sanitizeSubtree,
@@ -52,6 +56,12 @@ export {
   type ReorgRecord,
   type ReorganizerOptions,
 } from './goal-reorg.js';
+export {
+  checkRootAlignment,
+  planRootAlignment,
+  renderRootsView,
+  syncLockedRoots,
+} from './goal-roots.js';
 export {
   QUIET_TOOLS,
   SPAWN_TOOLS,

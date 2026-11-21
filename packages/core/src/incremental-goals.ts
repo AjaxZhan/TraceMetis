@@ -11,15 +11,19 @@ import { reviewInputs } from './action-intent-check.js';
 import { checkGoals } from './goal-analysis.js';
 import {
   GoalTree,
+  Item,
   actionWrites,
+  isRow,
   labelsDiff,
   labelsToSnapshot,
   nextIds,
   oneLine,
   parseOps,
+  ranges,
   renderCompactTree,
   renderRest,
   renderTree,
+  trimMiddle,
   validateLabels,
   type LabelsDiff,
   type Row,
@@ -27,6 +31,7 @@ import {
   type WorkingState,
 } from './goal-ops.js';
 import { planReorgs, runReorg, type ReorgRecord, type ReorganizerOptions } from './goal-reorg.js';
+import { checkRootAlignment, syncLockedRoots } from './goal-roots.js';
 import { languageRule } from './language.js';
 import { modelCaller, type ModelCaller } from './model-calls.js';
 import {
@@ -123,10 +128,15 @@ export interface GoalBatchRound {
   readonly snapshotIssues: readonly ValidationIssue[];
 }
 
+export type TurnRelation = 'advance_closest' | 'confirm_or_inquire' | 'independent_goal';
+
 export interface UserTurn {
   readonly action: number;
   readonly decision: 'new_root' | 'existing';
   readonly root?: string;
+  readonly name?: string;
+  readonly closest?: string;
+  readonly relation?: TurnRelation;
   readonly continue?: boolean;
   readonly why: string;
 }
@@ -384,21 +394,32 @@ export function batchView(input: ViewInput, tree: GoalTree, userNotes: readonly 
 
 // ---------- user turns (user_turn.py) ----------
 
-const TURN_SYSTEM = `你判断一次 Agent 运行中新出现的一条用户输入，在目标树上应该怎么处理。
+const TURN_SYSTEM = `你判断一次 Agent 运行中新出现的一条用户输入，在目标树上应该归入已有根目标还是另起新的顶层根目标。
 
-规则：
-1. 顶层的根目标代表用户交代的一件大任务。Agent 自己不会换根目标，只有用户的输入可能带来新的根目标。
-2. 如果用户这条话提出了一件和现有根目标不隶属的新大任务（比如换了题目、做完上一件后布置另一件独立的事），判为 "new_root"，并按动词加对象给这个新根目标起一个简短工作名（不超过 20 个字）。即便这句话里顺带提到了上一件事的收尾也没关系，旧的根目标还会留在树里继续接收收尾动作。
-3. 如果用户这条话只是在现有根目标的范围内指导某个目标具体怎么做、补充要求或边界、纠正某一步的做法，或者只是催促确认（如“继续”“好”），判为 "existing"。
-4. 判为 "existing" 时，如果这句话只是单纯放行确认、没有任何实质要求或方向指导，设 "continue": true，否则设 "continue": false。
+请按下面三步判断：
+1. **先定 \`closest\`（最相关的已有根目标）**：
+   - 在「当前已有的根目标」中选出与这句话关系最直接的一个根目标 id：若用户点名承接或回到某个根目标，选那个根目标；否则**先看这句话是不是服务于紧邻对话正在推进、尚未收尾的那个根目标**——若是，即使字面上提到了更早某个已完成根目标涉及的概念，\`closest\` 也必须选当前正在推进的根目标；只有确认与当前根目标无关时，再去比对更早的根目标。
+2. **用「手段-目的完备性」判断 \`relation\`（三选一）**：
+   - \`"confirm_or_inquire"\`（对应 \`"existing"\`）：单纯放行确认或催促（如“继续”“好”“按计划做”）、叫停或撤回当前尝试，或者围绕已有工作追问解释、了解现状、盘点进度、商议方案或列计划，尚未开启另一项独立结果的交付执行。
+   - \`"advance_closest"\`（对应 \`"existing"\`）：做这件事是为了让 \`closest\` 追求的结果得以达成、改换做法、补充要求或约束、补齐 \`closest\` 推进或验证所需的前置条件、验证 \`closest\` 的效果、处理 \`closest\` 暴露出的问题，或把 \`closest\` 已做出的成果收尾交付（缺少它，\`closest\` 这件事本身还没做完、没修好或没收尾）。
+   - \`"independent_goal"\`（对应 \`"new_root"\`）：\`closest\` 自身不需要靠这件事就已经成立（通常 \`closest\` 已经达成，或这件事与 \`closest\` 无关），用户是在开启另一件有独立完成标准的新目标——**包括在 \`closest\` 完成后，拿 \`closest\` 的产出物当输入或基础去追求下一项独立结果（「A 已成立，再用 A 的产出做 B」，A 与 B 是先后平级，不是父子手段）**。即便这句话顺带提了一句上一件事的收尾，只要主体是在开启独立新目标，仍判 \`"new_root"\`。
+3. **硬性防偏准则**：
+   - **不看工作量大小**：哪怕要花很多步，只要是达成、验证、修复或收尾 \`closest\` 的手段，就是 \`"existing"\`；哪怕只有几步，只要追求独立于 \`closest\` 的另一项结果，就是 \`"new_root"\`。
+   - **不模仿已有根的粗细**：只看当前这句话与 \`closest\` 的手段-目的关系，不要参照树上其他根目标画得粗或细。
+   - **共享背景不等于同一目标**：前后两件事围绕同一个大项目或同一份对象，不代表后者从属于前者；关键看「没有后者，\`closest\` 本身算不算达成」。
+   - 判为 \`"existing"\` 时，仅当这句话只是单纯放行确认、没有任何新要求、新问题或方向调整时设 \`"continue": true\`，否则设 \`"continue": false\`。
+   - 判为 \`"new_root"\` 时，按「动词 + 对象」给新根目标起一个不超过 20 字的工作名（\`"name"\`），不写路径和客套话。
 
 只输出一个 JSON 对象，不要别的文字：
-{"decision": "new_root" 或 "existing", "name": "new_root 时的根目标工作名", "continue": false, "why": "一句话理由"}`;
+{"closest": "g1", "relation": "advance_closest | confirm_or_inquire | independent_goal", "decision": "existing | new_root", "name": "new_root 时的工作名", "continue": false, "why": "不超过60字，点明与 closest 的手段-目的或先后独立关系"}`;
 
 const TURN_PROMPT = `## 当前已有的根目标
 {roots}
 
-## 这条用户输入之前的几个动作
+## 近期对话脉络
+{dialogue}
+
+## 紧邻的前置动作
 {recent}
 
 ## 新出现的用户输入（动作 {action}）
@@ -447,10 +468,201 @@ function nextGoalId(used: Iterable<string>) {
   return 'g' + (top + 1);
 }
 
+function rootAncestorOf(tree: GoalTree, gid: string): string | undefined {
+  let cur: string | undefined = gid;
+  const seen = new Set<string>();
+  while (cur && tree.goals.has(cur) && !seen.has(cur)) {
+    seen.add(cur);
+    const p: unknown = tree.goals.get(cur)!.parent;
+    if (typeof p !== 'string' || !tree.goals.has(p)) return cur;
+    cur = p;
+  }
+  return undefined;
+}
+
+function evidenceActsOf(row: Row): number[] {
+  const out: number[] = [];
+  const collect = (ev: unknown) => {
+    for (const x of Array.isArray(ev) ? ev : []) {
+      const v = x instanceof Item ? x.v : x;
+      if (isRow(v) && typeof v.action === 'number') out.push(v.action);
+    }
+  };
+  collect(row.evidence);
+  for (const r of (row.requires as Item[] | undefined) ?? []) if (isRow(r.v)) collect(r.v.evidence);
+  return [...new Set(out)].sort((a, b) => a - b);
+}
+
+function renderExistingRoots(
+  tree: GoalTree,
+  roots: readonly [string, Row][],
+  turns: readonly UserTurn[],
+  actions: readonly Action[],
+  n: number,
+): string {
+  const ordered = tree.sortedIds();
+  const kidsMap = new Map<string, string[]>();
+  for (const gid of ordered) {
+    const p = tree.goals.get(gid)!.parent;
+    if (typeof p === 'string' && tree.goals.has(p))
+      kidsMap.set(p, [...(kidsMap.get(p) ?? []), gid]);
+  }
+  return roots
+    .map(([id, g]) => {
+      const sub = [id];
+      for (let i = 0; i < sub.length; i++) sub.push(...(kidsMap.get(sub[i]!) ?? []));
+      const subSet = new Set(sub);
+      const acts: number[] = [];
+      for (const [act, l] of tree.labels)
+        if (act < n && typeof l.goal === 'string' && subSet.has(l.goal)) acts.push(act);
+      acts.sort((x, y) => x - y);
+      const evActs = evidenceActsOf(g).filter((x) => x < n);
+      const origin =
+        evActs[0] ?? turns.find((t) => t.root === id && t.action < n)?.action ?? acts[0];
+      const originAct = origin !== undefined ? actions[origin - 1] : undefined;
+      const followSet = new Set<number>();
+      for (const sid of sub)
+        for (const x of evidenceActsOf(tree.goals.get(sid)!))
+          if (x < n && x !== origin && actions[x - 1]?.kind === 'user') followSet.add(x);
+      for (const t of turns) {
+        if (t.action >= n || t.action === origin || t.continue) continue;
+        if (actions[t.action - 1]?.kind !== 'user') continue;
+        const ref = t.root ?? t.closest;
+        if (typeof ref === 'string' && rootAncestorOf(tree, ref) === id) followSet.add(t.action);
+      }
+      const followUps = [...followSet].sort((x, y) => x - y);
+      const kids = kidsMap.get(id) ?? [];
+      const kidLabel = (kid: string) => {
+        const kg = tree.goals.get(kid)!;
+        return `${oneLine(kg.name)}${oneLine(kg.summary) ? '（已完成）' : ''}`;
+      };
+      const kidSummary =
+        kids.length <= 8
+          ? kids.map(kidLabel).join('、')
+          : [
+              ...kids.slice(0, 2).map(kidLabel),
+              `…（共 ${kids.length} 个）`,
+              ...kids.slice(-6).map(kidLabel),
+            ].join('、');
+      const prog = oneLine(g.summary) || oneLine(tree.state.get(id)?.progress);
+      const lines = [
+        `- **${id}**：${oneLine(g.name)}${acts.length ? `（已推进动作 ${ranges(acts)}）` : ''}`,
+      ];
+      if (prog) lines.push(`  - 进展：${trimMiddle(prog, 180)}`);
+      if (originAct?.kind === 'user')
+        lines.push(
+          `  - 起始请求（动作 ${origin}）：${trimMiddle(oneLine(originAct.description), 240)}`,
+        );
+      if (followUps.length)
+        lines.push(
+          `  - 后续并入的用户要求：${followUps
+            .slice(-3)
+            .map((u) => `动作 ${u}「${trimMiddle(oneLine(actions[u - 1]!.description), 130)}」`)
+            .join('；')}`,
+        );
+      if (kids.length) lines.push(`  - 已有的直接子目标：${kidSummary}`);
+      return lines.join('\n');
+    })
+    .join('\n');
+}
+
+function renderRecentDialogue(actions: readonly Action[], n: number): string {
+  const users: number[] = [];
+  for (let i = 1; i < n; i++) if (actions[i - 1]!.kind === 'user') users.push(i);
+  const picked = users.slice(-3);
+  if (!picked.length) return '（无）';
+  const lines: string[] = [];
+  for (let idx = 0; idx < picked.length; idx++) {
+    const u = picked[idx]!;
+    const nextPos = users.indexOf(u) + 1;
+    const end = nextPos < users.length ? users[nextPos]! : n;
+    lines.push(`- 动作 ${u}［用户］：${trimMiddle(oneLine(actions[u - 1]!.description), 220)}`);
+    let reply: number | undefined;
+    for (let j = end - 1; j > u; j--) {
+      if (actions[j - 1]!.kind === 'assistant') {
+        reply = j;
+        break;
+      }
+    }
+    if (reply !== undefined)
+      lines.push(
+        `  → 动作 ${reply}［Agent 回复］：${trimMiddle(oneLine(actions[reply - 1]!.description), 260)}`,
+      );
+    else lines.push(`  → （尚未回复，期间执行了 ${Math.max(0, end - u - 1)} 个动作）`);
+  }
+  return lines.join('\n');
+}
+
+function renderRecentNonQuiet(input: ViewInput, n: number): string {
+  let lastUser = 0;
+  for (let i = n - 1; i >= 1; i--) {
+    if (input.actions[i - 1]!.kind === 'user') {
+      lastUser = i;
+      break;
+    }
+  }
+  const start = Math.max(1, lastUser + 1);
+  const candidates: number[] = [];
+  for (let i = start; i < n; i++) {
+    const row = input.rows[i - 1];
+    if (row && quietAction(row)) continue;
+    candidates.push(i);
+  }
+  const indices = candidates.length
+    ? candidates.slice(-4)
+    : Array.from({ length: Math.min(2, Math.max(0, n - start)) }, (_, k) => n - 1 - k).reverse();
+  if (!indices.length) return '（无紧邻非用户动作）';
+  return indices
+    .map((i) => actionLine(input.actions[i - 1]!, i, input.rows[i - 1]?.writes))
+    .join('\n');
+}
+
+function validTurnDecision(o: Row, rootIds: ReadonlySet<string>): boolean {
+  if (o.decision !== 'new_root' && o.decision !== 'existing') return false;
+  if (o.relation !== undefined) {
+    if (
+      o.relation !== 'advance_closest' &&
+      o.relation !== 'confirm_or_inquire' &&
+      o.relation !== 'independent_goal'
+    )
+      return false;
+    const expected = o.relation === 'independent_goal' ? 'new_root' : 'existing';
+    if (o.decision !== expected) return false;
+  }
+  if (o.closest !== undefined && o.closest !== null && o.closest !== '') {
+    if (typeof o.closest !== 'string' || (rootIds.size > 0 && !rootIds.has(o.closest)))
+      return false;
+  }
+  return true;
+}
+
+export function buildUserTurnPrompt(
+  input: ViewInput,
+  tree: GoalTree,
+  turns: readonly UserTurn[],
+  n: number,
+): string {
+  const roots = [...tree.goals].filter(([, g]) => g.parent == null && !g.side);
+  return fill(TURN_PROMPT, {
+    roots: renderExistingRoots(tree, roots, turns, input.actions, n),
+    dialogue: renderRecentDialogue(input.actions, n),
+    recent: renderRecentNonQuiet(input, n),
+    action: n,
+    text: input.actions[n - 1]!.description,
+  });
+}
+
+export const TURN_SYSTEM_PROMPT = TURN_SYSTEM;
+
 async function decideUserTurns(
   input: ViewInput,
   tree: GoalTree,
-  ask: (system: string, prompt: string, label: string) => Promise<string>,
+  ask: (
+    system: string,
+    prompt: string,
+    label: string,
+    check?: { ok: (o: Row) => boolean; retryHint: string },
+  ) => Promise<string>,
 ): Promise<{ notes: string[]; records: UserTurn[] }> {
   const { from: s, to: e, actions } = input;
   const turns = Array.isArray(tree.extra.user_turns)
@@ -466,12 +678,14 @@ async function decideUserTurns(
     const roots = [...tree.goals].filter(([, g]) => g.parent == null && !g.side);
     if (!roots.length) {
       const gid = nextGoalId(tree.used);
+      const okName = (o: Row) => typeof o.name === 'string' && !!o.name.trim();
       const answer = await ask(
         NAME_SYSTEM,
         fill(NAME_PROMPT, { action: n, text: a.description }),
         'user-turn-' + n,
+        { ok: okName, retryHint: '请只输出一个 JSON 对象：{"name": "不超过20字的工作名"}' },
       );
-      const got = jsonAnswer(answer, (o) => typeof o.name === 'string' && !!o.name.trim());
+      const got = jsonAnswer(answer, okName);
       const name = typeof got?.name === 'string' ? got.name.trim() : PLACEHOLDER_NAME;
       tree.apply(
         [
@@ -501,34 +715,35 @@ async function decideUserTurns(
       );
       continue;
     }
-    const formatRoots = roots
-      .map(([id, g]) => {
-        const prog = oneLine(tree.state.get(id)?.progress) || oneLine(g.summary);
-        return `- ${id}：${oneLine(g.name)}` + (prog ? `（${prog}）` : '');
-      })
-      .join('\n');
-    const recent = [];
-    for (let i = Math.max(1, n - 6); i < n; i++)
-      recent.push(actionLine(actions[i - 1]!, i, input.rows[i - 1]?.writes));
+    const rootIds = new Set(roots.map(([id]) => id));
+    const okTurn = (o: Row) => validTurnDecision(o, rootIds);
     const answer = await ask(
       TURN_SYSTEM,
-      fill(TURN_PROMPT, {
-        roots: formatRoots,
-        recent: recent.join('\n') || '（无）',
-        action: n,
-        text: a.description,
-      }),
+      buildUserTurnPrompt(input, tree, turns, n),
       'user-turn-' + n,
+      {
+        ok: okTurn,
+        retryHint: `请修正 JSON：closest 必须是当前已有的根目标 id 之一（${[...rootIds].join('、')}），relation 只能是 advance_closest、confirm_or_inquire 或 independent_goal，且 independent_goal 对应 decision="new_root"，其余对应 decision="existing"。只输出一个 JSON 对象。`,
+      },
     );
-    const got = jsonAnswer(
-      answer,
-      (o) => o.decision === 'new_root' || o.decision === 'existing',
-    ) ?? {
+    const got = jsonAnswer(answer, okTurn) ?? {
       decision: 'existing',
       continue: false,
       why: '未能解析判断，按已有目标内处理',
     };
     const why = typeof got.why === 'string' ? got.why : '';
+    const closest =
+      typeof got.closest === 'string' && rootIds.has(got.closest)
+        ? got.closest
+        : roots.length === 1
+          ? roots[0]![0]
+          : undefined;
+    const relation =
+      got.relation === 'advance_closest' ||
+      got.relation === 'confirm_or_inquire' ||
+      got.relation === 'independent_goal'
+        ? got.relation
+        : undefined;
     if (got.decision === 'new_root') {
       const gid = nextGoalId(tree.used);
       const name = (typeof got.name === 'string' && got.name.trim()) || PLACEHOLDER_NAME;
@@ -547,18 +762,34 @@ async function decideUserTurns(
         ],
         valid,
       );
-      const record: UserTurn = { action: n, decision: 'new_root', root: gid, why };
+      const record: UserTurn = {
+        action: n,
+        decision: 'new_root',
+        root: gid,
+        name,
+        ...(closest ? { closest } : {}),
+        ...(relation ? { relation } : {}),
+        why,
+      };
       turns.push(record);
       records.push(record);
       notes.push(
         `- 动作 ${n}（用户输入）提出了新的顶层目标，已建根目标 **${gid}**（${name}）。之前的根目标仍保留在树上：若后续动作还在收尾旧目标或用户顺带指导了旧目标，照常归到旧目标下的节点；推进新目标的动作和子目标归到 **${gid}** 下面。`,
       );
     } else {
-      const record: UserTurn = { action: n, decision: 'existing', continue: !!got.continue, why };
+      const record: UserTurn = {
+        action: n,
+        decision: 'existing',
+        ...(closest ? { closest } : {}),
+        ...(relation ? { relation } : {}),
+        continue: !!got.continue,
+        why,
+      };
       turns.push(record);
       records.push(record);
+      const targetHint = closest ? `已有根目标 **${closest}** ` : '已有根目标';
       notes.push(
-        `- 动作 ${n}（用户输入）属于已有根目标内的指令（${why || '指导具体目标'}），不新建根目标；请用 \`label\` 把动作 ${n} 标到它所指导或推进的那个具体目标上，有新要求时 \`push\` 到该目标的 \`requires\`。`,
+        `- 动作 ${n}（用户输入）属于${targetHint}内的指令（${why || '指导具体目标'}），不新建根目标；请用 \`label\` 把动作 ${n} 标到${closest ? ` **${closest}** 下` : ''}它所指导或推进的那个具体目标上，有新要求时 \`push\` 到该目标的 \`requires\`。`,
       );
     }
   }
@@ -664,23 +895,28 @@ export async function analyzeGoalBatch(
     messages: [{ role: 'system', content: system }, ...messages],
   });
   // A failed question gets an empty answer, so the user turn takes its default decision.
-  const { notes, records } = await decideUserTurns(viewInput, tree, async (system, prompt) => {
-    try {
-      return (
-        await calls.once(
-          request(
-            system + languageRule(context.locale),
-            [{ role: 'user', content: prompt }],
-            'low',
-          ),
-        )
-      ).content;
-    } catch (error) {
-      if (context.signal.aborted) throw error;
-      return '';
-    }
-  });
-  for (const [id, g] of tree.goals) if (g.parent == null && !g.side) tree.lockedRoots.add(id);
+  const { notes, records } = await decideUserTurns(
+    viewInput,
+    tree,
+    async (system, prompt, _label, check) => {
+      try {
+        const conv = await calls.conversation(
+          request(system + languageRule(context.locale), [{ role: 'user', content: prompt }]),
+        );
+        try {
+          if (!check || jsonAnswer(conv.answer, check.ok)) return conv.answer;
+          const fixed = await conv.follow(check.retryHint);
+          return fixed ?? conv.answer;
+        } finally {
+          await conv.close();
+        }
+      } catch (error) {
+        if (context.signal.aborted) throw error;
+        return '';
+      }
+    },
+  );
+  syncLockedRoots(tree);
   const view = batchView(viewInput, tree, notes);
   await options.onView?.(view);
   const valid = new Set(Array.from({ length: end }, (_, i) => i + 1));
@@ -809,6 +1045,36 @@ export async function analyzeGoalBatch(
       progress = outcome.state;
       used = outcome.used;
       changes.push(...outcome.changes);
+    }
+    const rootTree = new GoalTree(structuredClone(labels), structuredClone(progress), used);
+    const reorgState: Record<string, unknown> = isRow(labels.reorg_state)
+      ? structuredClone(labels.reorg_state as Record<string, unknown>)
+      : {};
+    const rootOutcome = await checkRootAlignment(
+      rootTree,
+      actions,
+      rows,
+      reorgState,
+      last,
+      options.reorganizer,
+      context,
+    );
+    if (rootOutcome) {
+      const { system, prompt, answers, ...record } = rootOutcome;
+      reorgs.push(record);
+      await options.onReorg?.(record, {
+        ...(system ? { system } : {}),
+        ...(prompt ? { prompt } : {}),
+        ...(answers ? { answers } : {}),
+      });
+      if (!record.rolledBack) {
+        rootTree.extra.reorg_state = reorgState;
+        const dumped = rootTree.dump();
+        labels = dumped.labels;
+        progress = dumped.state;
+        used = [...rootTree.used].sort();
+        changes.push(...dumped.changes);
+      }
     }
   }
   if (labels === labeled.state.labels)

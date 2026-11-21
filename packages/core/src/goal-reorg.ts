@@ -32,7 +32,7 @@ export interface ReorganizerOptions {
   readonly timeoutMs?: number;
 }
 
-export type ReorgMode = 'action' | 'skeleton';
+export type ReorgMode = 'action' | 'skeleton' | 'roots';
 export interface PlannedReorg {
   readonly goal: string;
   readonly mode: ReorgMode;
@@ -509,6 +509,16 @@ function renderItems(kept: readonly HardItem[]): string[] {
     out.push(`[要求 ${n.req}] ${n.target}：${n.problem}`);
   }
   return out;
+}
+
+/** Hard rule issues newly introduced between `before` and `after`. */
+export function newHardIssues(
+  actions: readonly Action[],
+  before: WorkingLabels,
+  after: WorkingLabels,
+): string[] {
+  const known = new Set(hardItems(actions, before).map((i) => i.key));
+  return renderItems(hardItems(actions, after).filter((i) => !known.has(i.key)));
 }
 
 /**
