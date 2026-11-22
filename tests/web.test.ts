@@ -4,8 +4,10 @@ import { test, type TestContext } from 'node:test';
 import type { Action, Goal, GoalSnapshot, TimelineFrame } from '@tracemetis/core';
 import {
   HostError,
+  buildFlowUnits,
   decodeFrames,
   encodeFrames,
+  reduceSiblingDag,
   renderStaticPage,
   startWebServer,
   type AnalysisEvent,
@@ -517,4 +519,92 @@ test('analysis streams start with the committed state and append each new batch'
   );
   const global = await events<ServiceEvent>(port, '/api/events', token, (s) => s.length > 0);
   assert.equal(global[0]!.type, 'state');
+});
+
+test('sibling flow keeps ordered chains whole, reduces transitive edges and decomposes forks and merges', () => {
+  const starts: Record<string, number> = { p0: 1, a: 10, x: 30, b: 50, c: 90 };
+  const dag = reduceSiblingDag(['a', 'x', 'b', 'c', 'p0'], (id) => starts[id] ?? Infinity, [
+    ['a', 'b'],
+    ['b', 'c'],
+    ['a', 'c'],
+  ]);
+  assert.deepEqual(dag.orderedIds, ['p0', 'a', 'b', 'c', 'x']);
+  assert.deepEqual(dag.edges, [
+    ['a', 'b'],
+    ['b', 'c'],
+  ]);
+
+  // Diamond with unequal branch lengths: 0 -> { 1 -> 2, 3 } -> 4, plus standalone 5.
+  const diamond = buildFlowUnits(
+    6,
+    [
+      [0, 1],
+      [1, 2],
+      [0, 3],
+      [2, 4],
+      [3, 4],
+    ],
+    (s) => [10, 20, 30, 25, 40, 15][s]!,
+  );
+  assert.equal(diamond.length, 2);
+  assert.equal(diamond[0]!.branched, true);
+  assert.deepEqual(diamond[0]!.root, {
+    kind: 'series',
+    items: [
+      { kind: 'slot', slotIndex: 0 },
+      {
+        kind: 'parallel',
+        align: 'start',
+        branches: [
+          {
+            kind: 'series',
+            items: [
+              { kind: 'slot', slotIndex: 1 },
+              { kind: 'slot', slotIndex: 2 },
+            ],
+          },
+          { kind: 'slot', slotIndex: 3 },
+        ],
+      },
+      { kind: 'slot', slotIndex: 4 },
+    ],
+  });
+  assert.deepEqual(diamond[1]!, {
+    slots: [5],
+    edges: [],
+    branched: false,
+    root: { kind: 'slot', slotIndex: 5 },
+  });
+
+  // Head merge with unequal branches: { 0 -> 1, 2 } -> 3 aligns branches to the right ('end').
+  const headMerge = buildFlowUnits(
+    4,
+    [
+      [0, 1],
+      [1, 3],
+      [2, 3],
+    ],
+    (s) => [10, 20, 15, 30][s]!,
+  );
+  assert.equal(headMerge.length, 1);
+  assert.deepEqual(headMerge[0]!.root, {
+    kind: 'series',
+    items: [
+      {
+        kind: 'parallel',
+        align: 'end',
+        branches: [
+          {
+            kind: 'series',
+            items: [
+              { kind: 'slot', slotIndex: 0 },
+              { kind: 'slot', slotIndex: 1 },
+            ],
+          },
+          { kind: 'slot', slotIndex: 2 },
+        ],
+      },
+      { kind: 'slot', slotIndex: 3 },
+    ],
+  });
 });

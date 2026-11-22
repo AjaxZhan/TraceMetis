@@ -284,7 +284,8 @@ export class GoalTree {
     for (const gid of this.goals.keys()) st(gid);
     const siblings = (ids: string[]) => {
       const group = new Set(ids),
-        pre = new Map<string, Set<string>>();
+        pre = new Map<string, Set<string>>(),
+        undir = new Map<string, Set<string>>(ids.map((id) => [id, new Set()]));
       for (const o of this.order) {
         const a = o.before,
           b = o.after;
@@ -294,23 +295,52 @@ export class GoalTree {
           group.has(a) &&
           group.has(b) &&
           a !== b
-        )
+        ) {
           pre.set(b, new Set([...(pre.get(b) ?? []), a]));
+          undir.get(a)!.add(b);
+          undir.get(b)!.add(a);
+        }
       }
-      const left = [...ids].sort(
-        (x, y) =>
-          start.get(x)! - start.get(y)! ||
-          (this.pos.get(x) ?? Infinity) - (this.pos.get(y) ?? Infinity),
-      );
-      const out: string[] = [];
-      while (left.length) {
-        const rest = new Set(left);
-        const ready = left.filter((g) => ![...(pre.get(g) ?? [])].some((p) => rest.has(p)));
-        const g = ready[0] ?? left[0]!;
-        out.push(g);
-        left.splice(left.indexOf(g), 1);
+      const rank = (x: string, y: string) =>
+        start.get(x)! - start.get(y)! ||
+        (this.pos.get(x) ?? Infinity) - (this.pos.get(y) ?? Infinity);
+      const topo = (comp: string[]) => {
+        const left = [...comp].sort(rank);
+        const out: string[] = [];
+        while (left.length) {
+          const rest = new Set(left);
+          const ready = left.filter((g) => ![...(pre.get(g) ?? [])].some((p) => rest.has(p)));
+          const g = ready[0] ?? left[0]!;
+          out.push(g);
+          left.splice(left.indexOf(g), 1);
+        }
+        return out;
+      };
+      const visited = new Set<string>();
+      const units: { start: number; pos: number; items: string[] }[] = [];
+      for (const id of ids) {
+        if (visited.has(id)) continue;
+        const comp: string[] = [];
+        const q = [id];
+        visited.add(id);
+        while (q.length) {
+          const cur = q.shift()!;
+          comp.push(cur);
+          for (const nb of undir.get(cur) ?? []) {
+            if (!visited.has(nb)) {
+              visited.add(nb);
+              q.push(nb);
+            }
+          }
+        }
+        units.push({
+          start: Math.min(...comp.map((g) => start.get(g)!)),
+          pos: Math.min(...comp.map((g) => this.pos.get(g) ?? Infinity)),
+          items: topo(comp),
+        });
       }
-      return out;
+      units.sort((x, y) => x.start - y.start || x.pos - y.pos);
+      return units.flatMap((u) => u.items);
     };
     const out: string[] = [];
     const walk = (p: string | null) => {
