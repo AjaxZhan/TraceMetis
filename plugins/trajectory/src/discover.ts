@@ -238,6 +238,7 @@ const claudeInternal =
 /** Recognize a Claude Code transcript and read its session, project, name and first request. */
 export async function claudeHead(path: string, signal: AbortSignal): Promise<TraceHead | null> {
   let head: Head | null = null;
+  let sidechainTitle: string | undefined;
   let rows = 0;
   for await (const row of headRows(path, signal)) {
     if (++rows > 400) break;
@@ -248,8 +249,7 @@ export async function claudeHead(path: string, signal: AbortSignal): Promise<Tra
     head ??= { sessionId: session };
     head.directory ??= string(row.cwd);
     head.startedAt ??= string(row.timestamp);
-    if (row.type !== 'user' || row.isMeta === true || row.isSidechain === true || head.title)
-      continue;
+    if (row.type !== 'user' || row.isMeta === true || head.title) continue;
     const message = object(row.message) ? row.message : {};
     const content = message.content;
     const texts =
@@ -259,9 +259,13 @@ export async function claudeHead(path: string, signal: AbortSignal): Promise<Tra
           ? content.filter(object).flatMap((b) => (b.type === 'text' ? [string(b.text)] : []))
           : [];
     const text = texts.find((t): t is string => !!t && !claudeInternal.test(t));
-    if (text) head.title = clip(text);
+    if (text) {
+      if (row.isSidechain === true) sidechainTitle ??= clip(text);
+      else head.title = clip(text);
+    }
     if (head.title && head.directory && head.startedAt) break;
   }
+  if (head && !head.title && sidechainTitle) head.title = sidechainTitle;
   if (head) rename(head, await appendedName(path, signal));
   return head;
 }

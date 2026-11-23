@@ -1,14 +1,21 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { appendFile, mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { GoalSnapshot } from '@tracemetis/runtime';
+import type { Action, GoalSnapshot, TraceEvent } from '@tracemetis/runtime';
+import {
+  extractSubagents,
+  resolveSubagentLogs,
+  type ResolvedSubagent,
+} from '@tracemetis/trajectory';
 import {
   HostError,
+  viewAnalysis,
   type ActionDetail,
   type AgentChoices,
   type AgentFormat,
   type AgentSetting,
   type AnalysisControl,
+  type AnalysisData,
   type AnalysisMode,
   type AnalysisSnapshot,
   type AnalysisState,
@@ -28,6 +35,7 @@ import {
   type SessionActions,
   type SessionEntry,
   type StartAnalysesRequest,
+  type SubagentSummary,
   type Theme,
   type WebHost,
 } from '@tracemetis/web';
@@ -35,6 +43,7 @@ import {
   acceptedCards,
   agentUsage,
   analysisPaths,
+  analysisView,
   readAnalysisFiles,
   readPresentation,
   renderAnalysisPage,
@@ -67,6 +76,7 @@ import { RunReader } from './frames.js';
 import { writeJson } from './goal-run.js';
 import type { CliOutput } from './index.js';
 import { SessionLibrary, blocked, type LibraryOptions } from './library.js';
+import { convertTrajectory } from './trajectory.js';
 
 export type AnalysisRunner = (
   args: readonly string[],
@@ -122,6 +132,10 @@ interface AnalysisRecord {
   readonly language?: Language;
   /** Whether it writes every detail card, chosen when it was started; then in its manifest. */
   readonly details?: DetailsSetting;
+  /** Parent analysis ID when this run analyzes a delegated subagent. */
+  readonly parentAnalysis?: string;
+  /** Subagent ID (`sa-N`) within `parentAnalysis`. */
+  readonly subagentId?: string;
 }
 
 /** Flags of `tracemetis analyze` for choices made in the start dialog. */
@@ -192,6 +206,8 @@ interface Tracked {
   /** Error of the last run this process started, until the next one starts. */
   lastError?: string;
   presentation?: { key: string; value: PresentationState };
+  subagentCache?: { key: string; resolved: readonly ResolvedSubagent[] };
+  subagentCounts?: Map<string, number>;
 }
 
 const LOG_LINES = 2000;
@@ -737,6 +753,8 @@ export class Workbench implements WebHost {
       ...(state === 'complete' && files?.page
         ? { page: analysisPaths(record.directory).page }
         : {}),
+      ...(record.parentAnalysis ? { parentAnalysis: record.parentAnalysis } : {}),
+      ...(record.subagentId ? { subagentId: record.subagentId } : {}),
     };
   }
 
@@ -799,6 +817,7 @@ export class Workbench implements WebHost {
     t.signature = '';
     await this.refresh(t);
     this.emit({ type: 'analysis', id: t.record.id });
+    if (t.record.parentAnalysis) this.emit({ type: 'analysis', id: t.record.parentAnalysis });
     this.analysesChanged();
   }
 
@@ -835,6 +854,7 @@ export class Workbench implements WebHost {
         t.signature = signature;
         await this.refresh(t);
         this.emit({ type: 'analysis', id: t.record.id });
+        if (t.record.parentAnalysis) this.emit({ type: 'analysis', id: t.record.parentAnalysis });
         this.analysesChanged();
       }
     } catch {
@@ -952,7 +972,42 @@ export class Workbench implements WebHost {
       if (this.options.mode === 'viewer') this.focus ??= id;
       this.analysesChanged();
     } else await this.changed(t);
+    await this.attachBundledSubagents(id, resolved);
     return t.summary!;
+  }
+
+  /** Tracks any pre-existing `<directory>/subagents/<subId>` analyses bundled alongside an analysis. */
+  private async attachBundledSubagents(parentId: string, directory: string): Promise<void> {
+    const subRoot = join(directory, 'subagents');
+    const names = await readdir(subRoot, { withFileTypes: true }).catch(() => []);
+    let added = false;
+    for (const entry of names) {
+      if (!entry.isDirectory()) continue;
+      try {
+        const childDir = resolve(subRoot, entry.name);
+        const files = await readAnalysisFiles(childDir);
+        if (!files.manifest) continue;
+        const childId = analysisId(childDir);
+        if (this.tracked.has(childId)) continue;
+        const record: AnalysisRecord = {
+          id: childId,
+          directory: childDir,
+          mode: files.manifest.mode ?? 'complete',
+          ...(files.manifest.format ? { format: files.manifest.format } : {}),
+          ...(files.manifest.sourcePath ? { source: files.manifest.sourcePath } : {}),
+          createdAt: new Date().toISOString(),
+          origin: 'command',
+          parentAnalysis: parentId,
+          subagentId: entry.name,
+        };
+        await this.saveRecord(record).catch(() => {});
+        await this.track(record);
+        added = true;
+      } catch {
+        // Ignore unreadable or incomplete bundled subagent folders.
+      }
+    }
+    if (added) this.analysesChanged();
   }
 
   /**
@@ -1203,9 +1258,37 @@ export class Workbench implements WebHost {
     const t = this.get(id);
     if (this.options.mode === 'viewer')
       throw new HostError('Delete analyses in the TraceMetis service', 501);
-    if (this.jobs.has(id) || t.files?.active)
-      throw new HostError('The analysis is running; stop it before deleting it', 409);
-    const { directory, session } = t.record;
+    const descendants = this.collectDescendants(id);
+    for (const item of [t, ...descendants]) {
+      if (this.jobs.has(item.record.id) || item.files?.active)
+        throw new HostError('The analysis is running; stop it before deleting it', 409);
+    }
+    for (const child of descendants.reverse()) await this.removeTracked(child);
+    const parentId = t.record.parentAnalysis;
+    const removedFiles = await this.removeTracked(t);
+    this.emit({ type: 'analysis', id });
+    if (parentId && this.tracked.has(parentId)) this.emit({ type: 'analysis', id: parentId });
+    this.analysesChanged();
+    return { id, removedFiles };
+  }
+
+  private collectDescendants(rootId: string): Tracked[] {
+    const out: Tracked[] = [];
+    const seen = new Set<string>([rootId]);
+    const visit = (parentId: string) => {
+      for (const candidate of this.tracked.values()) {
+        if (candidate.record.parentAnalysis !== parentId || seen.has(candidate.record.id)) continue;
+        seen.add(candidate.record.id);
+        out.push(candidate);
+        visit(candidate.record.id);
+      }
+    };
+    visit(rootId);
+    return out;
+  }
+
+  private async removeTracked(t: Tracked): Promise<boolean> {
+    const { id, directory, session } = t.record;
     const removedFiles = this.stored(directory);
     // Files first: when they cannot all be removed, the analysis stays listed to try again.
     if (removedFiles) await rm(directory, { recursive: true, force: true });
@@ -1214,9 +1297,7 @@ export class Workbench implements WebHost {
     await rm(join(this.registry, id + '.log'), { force: true }).catch(() => {});
     this.tracked.delete(id);
     if (session) await this.library?.unlinkAnalysis(session, id);
-    this.emit({ type: 'analysis', id });
-    this.analysesChanged();
-    return { id, removedFiles };
+    return removedFiles;
   }
 
   private async presentation(t: Tracked, snapshot: GoalSnapshot): Promise<PresentationState> {
@@ -1241,16 +1322,114 @@ export class Workbench implements WebHost {
     return value;
   }
 
+  private findChildAnalysis(parentId: string, subagentId: string): Tracked | undefined {
+    for (const candidate of this.tracked.values())
+      if (
+        candidate.record.parentAnalysis === parentId &&
+        candidate.record.subagentId === subagentId
+      )
+        return candidate;
+    return undefined;
+  }
+
+  private async resolvedSubagents(
+    t: Tracked,
+    actions: readonly Action[],
+    events: readonly TraceEvent[],
+  ): Promise<readonly ResolvedSubagent[]> {
+    const format = t.files?.manifest?.format ?? t.record.format;
+    const source = t.record.source ?? t.files?.manifest?.sourcePath;
+    const codexChildren =
+      format === 'codex'
+        ? (this.library?.list() ?? []).filter((e) => e.format === 'codex' && !!e.parentSession)
+        : [];
+    const key = `${actions.length}:${events.length}:${format ?? ''}:${source ?? ''}:${codexChildren.length}`;
+    if (t.subagentCache?.key === key) return t.subagentCache.resolved;
+    try {
+      const extracted = extractSubagents(actions, events);
+      if (!extracted.length || !format) {
+        t.subagentCache = { key, resolved: extracted };
+        return extracted;
+      }
+      const parentNativeId = actions[0]?.sessionId.includes(':')
+        ? actions[0]!.sessionId.slice(actions[0]!.sessionId.indexOf(':') + 1)
+        : undefined;
+      const resolved = await resolveSubagentLogs(format, source, extracted, {
+        parentNativeSessionId: parentNativeId,
+        candidateChildPaths: codexChildren.map((e) => e.path),
+      });
+      t.subagentCache = { key, resolved };
+      return resolved;
+    } catch {
+      t.subagentCache = { key, resolved: [] };
+      return [];
+    }
+  }
+
+  private subagentSummaries(t: Tracked, resolved: readonly ResolvedSubagent[]): SubagentSummary[] {
+    return resolved.map((sa): SubagentSummary => {
+      const child = this.findChildAnalysis(t.record.id, sa.id);
+      const childSummary = child ? (child.summary ?? this.summarize(child)) : undefined;
+      const knownActions =
+        t.subagentCounts?.get(sa.id) ??
+        sa.child?.actions ??
+        (childSummary && childSummary.observedActions > 0
+          ? childSummary.observedActions
+          : undefined);
+      const stats =
+        sa.usage || knownActions !== undefined
+          ? {
+              ...(knownActions !== undefined ? { actions: knownActions } : {}),
+              ...(sa.usage?.toolUses !== undefined ? { toolUses: sa.usage.toolUses } : {}),
+              ...(sa.usage?.totalTokens !== undefined ? { totalTokens: sa.usage.totalTokens } : {}),
+              ...(sa.usage?.durationMs !== undefined ? { durationMs: sa.usage.durationMs } : {}),
+            }
+          : undefined;
+      return {
+        id: sa.id,
+        actionIndex: sa.actionIndex,
+        ...(sa.reportActionIndex !== undefined ? { reportActionIndex: sa.reportActionIndex } : {}),
+        ...(sa.agentType ? { agentType: sa.agentType } : {}),
+        description: sa.description,
+        ...(sa.nativeAgentId ? { nativeAgentId: sa.nativeAgentId } : {}),
+        ...(sa.model ? { model: sa.model } : {}),
+        status: sa.status,
+        ...(sa.prompt ? { prompt: sa.prompt } : {}),
+        ...(sa.report ? { report: sa.report } : {}),
+        ...(stats && Object.keys(stats).length ? { stats } : {}),
+        ...(sa.child?.path ? { hasTrace: true } : {}),
+        ...(childSummary
+          ? {
+              analysis: {
+                id: childSummary.id,
+                state: childSummary.state,
+                ...(childSummary.phase ? { phase: childSummary.phase } : {}),
+                batches: childSummary.batches,
+                goals: childSummary.goals,
+                analyzedActions: childSummary.analyzedActions,
+                observedActions: childSummary.observedActions,
+                ...(childSummary.analyzing ? { analyzing: childSummary.analyzing } : {}),
+                ...(childSummary.error ? { error: childSummary.error } : {}),
+              },
+            }
+          : {}),
+      };
+    });
+  }
+
   async analysis(id: string): Promise<AnalysisSnapshot> {
     const t = this.get(id);
     // Frames are read now, so the summary must not lag behind them until the next poll.
     await this.refresh(t);
     void this.checkSource(t, true);
     const progress = await t.reader.read(false);
+    const input = await t.reader.latestInput();
     const last = progress.frames.at(-1);
     const shown: PresentationState = last
       ? await this.presentation(t, last.snapshot)
       : { pending: [], skipped: [] };
+    const resolved = await this.resolvedSubagents(t, progress.actions, input.events);
+    const subagents = this.subagentSummaries(t, resolved);
     return {
       summary: t.summary!,
       actions: progress.actions,
@@ -1258,6 +1437,7 @@ export class Workbench implements WebHost {
       ...(shown.presentation ? { presentation: shown.presentation } : {}),
       ...(shown.presentation && shown.pending.length ? { pendingDetails: shown.pending } : {}),
       ...(shown.presentation && shown.skipped.length ? { skippedDetails: shown.skipped } : {}),
+      ...(subagents.length ? { subagents } : {}),
     };
   }
 
@@ -1266,10 +1446,159 @@ export class Workbench implements WebHost {
     return detailOf(actions, events, index);
   }
 
+  private async loadSubagentTrajectory(id: string, subagentId: string) {
+    const t = this.get(id);
+    const format = t.files?.manifest?.format ?? t.record.format;
+    if (!format) throw new HostError('The parent analysis does not record its log format', 409);
+    const input = await t.reader.latestInput();
+    const resolved = await this.resolvedSubagents(t, input.actions, input.events);
+    const sa = resolved.find((item) => item.id === subagentId);
+    if (!sa) throw new HostError('Unknown subagent ' + subagentId, 404);
+    if (!sa.child?.path)
+      throw new HostError('Subagent trajectory log is not available on disk', 404);
+    const childFormat = sa.child.format;
+    const childPath = sa.child.path;
+    const conversion = await convertTrajectory(childFormat, childPath, this.options.workDirectory);
+    const actions = conversion.sessions.flatMap((s) => s.actions);
+    const events = conversion.sessions.flatMap((s) => s.events);
+    t.subagentCounts ??= new Map();
+    if (t.subagentCounts.get(sa.id) !== actions.length) {
+      t.subagentCounts.set(sa.id, actions.length);
+      this.emit({ type: 'analysis', id });
+    }
+    return { t, format: childFormat, sa, childPath, actions, events };
+  }
+
+  async subagentActions(id: string, subagentId: string): Promise<SessionActions> {
+    const { t, format, sa, childPath, actions } = await this.loadSubagentTrajectory(id, subagentId);
+    const child = this.findChildAnalysis(t.record.id, sa.id);
+    const title = sa.agentType ? `[${sa.agentType}] ${sa.description}` : sa.description;
+    return {
+      session: {
+        id: `${id}:${sa.id}`,
+        format,
+        path: childPath,
+        title,
+        ...(sa.prompt ? { request: sa.prompt } : {}),
+        origin: 'import',
+        analyses: child ? [child.record.id] : [],
+      },
+      actions,
+    };
+  }
+
+  async subagentActionDetail(id: string, subagentId: string, index: number): Promise<ActionDetail> {
+    const { actions, events } = await this.loadSubagentTrajectory(id, subagentId);
+    return detailOf(actions, events, index);
+  }
+
+  async analyzeSubagent(id: string, subagentId: string): Promise<AnalysisSummary> {
+    if (this.options.mode === 'viewer')
+      throw new HostError('Analyze subagent logs in the TraceMetis service', 501);
+    const t = this.get(id);
+    const format = t.files?.manifest?.format ?? t.record.format;
+    if (!format) throw new HostError('The parent analysis does not record its log format', 409);
+    const input = await t.reader.latestInput();
+    const resolved = await this.resolvedSubagents(t, input.actions, input.events);
+    const sa = resolved.find((item) => item.id === subagentId);
+    if (!sa) throw new HostError('Unknown subagent ' + subagentId, 404);
+    if (!sa.child?.path)
+      throw new HostError('Subagent trajectory log is not available on disk', 404);
+
+    const existing = this.findChildAnalysis(id, sa.id);
+    if (existing) {
+      const summary = existing.summary ?? this.summarize(existing);
+      if (
+        summary.state === 'queued' ||
+        summary.state === 'running' ||
+        summary.state === 'watching' ||
+        summary.state === 'complete'
+      )
+        return summary;
+      return this.control(existing.record.id, 'resume');
+    }
+
+    const config = await readConfig(this.options.configPath);
+    const language = t.files?.manifest?.language ?? t.record.language ?? config.language ?? 'en';
+    const directory = join(this.options.workDirectory, 'analyses', `sub-${id}-${sa.id}`);
+    const title = sa.agentType ? `[${sa.agentType}] ${sa.description}` : sa.description;
+    const record: AnalysisRecord = {
+      id: analysisId(directory),
+      directory,
+      mode: 'complete',
+      format: sa.child.format,
+      source: sa.child.path,
+      title,
+      createdAt: new Date().toISOString(),
+      origin: 'service',
+      ...(t.record.origin === 'service' && t.record.agentArgs?.length
+        ? { agentArgs: t.record.agentArgs }
+        : {}),
+      language,
+      details: 'none',
+      parentAnalysis: id,
+      subagentId: sa.id,
+    };
+    await this.saveRecord(record);
+    const child = await this.track(record);
+    this.enqueue(child, this.arguments(child, 'start'));
+    this.emit({ type: 'analysis', id });
+    this.analysesChanged();
+    return child.summary!;
+  }
+
+  private async collectExportedSubagents(
+    target: Tracked,
+    visited: Set<string>,
+    childAnalyses: AnalysisData[],
+  ): Promise<SubagentSummary[]> {
+    const input = await target.reader.latestInput();
+    const resolved = await this.resolvedSubagents(target, input.actions, input.events);
+    const summaries = this.subagentSummaries(target, resolved);
+    const exportedSubagents: SubagentSummary[] = [];
+    for (const sa of summaries) {
+      // Offline pages cannot fetch on-demand traces; keep embedded child analyses when ready.
+      const portable: SubagentSummary = {
+        id: sa.id,
+        actionIndex: sa.actionIndex,
+        ...(sa.reportActionIndex !== undefined ? { reportActionIndex: sa.reportActionIndex } : {}),
+        ...(sa.agentType ? { agentType: sa.agentType } : {}),
+        description: sa.description,
+        ...(sa.nativeAgentId ? { nativeAgentId: sa.nativeAgentId } : {}),
+        ...(sa.model ? { model: sa.model } : {}),
+        status: sa.status,
+        ...(sa.prompt ? { prompt: sa.prompt } : {}),
+        ...(sa.report ? { report: sa.report } : {}),
+        ...(sa.stats ? { stats: sa.stats } : {}),
+      };
+      const child = sa.analysis ? this.tracked.get(sa.analysis.id) : undefined;
+      if (child && sa.analysis && !visited.has(child.record.id)) {
+        try {
+          const childView = await analysisView(child.record.directory, child.reader);
+          visited.add(child.record.id);
+          const nested = await this.collectExportedSubagents(child, visited, childAnalyses);
+          childAnalyses.push(viewAnalysis(childView, child.summary ?? {}, nested));
+          exportedSubagents.push({ ...portable, analysis: sa.analysis });
+          continue;
+        } catch {
+          // Child analysis has no committed batch yet; omit the broken link in static export.
+        }
+      }
+      exportedSubagents.push(portable);
+    }
+    return exportedSubagents;
+  }
+
   async exportPage(id: string): Promise<{ filename: string; html: string }> {
     const t = this.get(id);
     try {
-      const html = await renderAnalysisPage(t.record.directory, t.summary ?? {}, t.reader);
+      const visited = new Set<string>([id]);
+      const childAnalyses: AnalysisData[] = [];
+      const exportedSubagents = await this.collectExportedSubagents(t, visited, childAnalyses);
+      const html = await renderAnalysisPage(t.record.directory, t.summary ?? {}, t.reader, {
+        subagents: exportedSubagents,
+        childAnalyses,
+      });
       return { filename: slug(t.summary?.title ?? t.record.id) + '.html', html };
     } catch (error) {
       throw new HostError(error instanceof Error ? error.message : String(error), 409);

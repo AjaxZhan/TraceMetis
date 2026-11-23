@@ -1,6 +1,8 @@
 import { buildFlowUnits, type FlowExpr } from '../../shared/flow.js';
-import { h, plural, reducedMotion } from '../dom.js';
-import { iconic } from '../icons.js';
+import type { SubagentSummary } from '../../shared/protocol.js';
+import { h, plural, reducedMotion, type Child } from '../dom.js';
+import { icon, iconic } from '../icons.js';
+import { tooltipContent } from '../tooltip.js';
 import { notable, type Change } from './diff.js';
 import { slots } from './fold.js';
 import {
@@ -16,6 +18,7 @@ export interface TreeHandlers {
   toggle(key: string, open: boolean): void;
   focus(key: string): void;
   showUsers(key: string): void;
+  showSubagents(key: string): void;
   expandList(key: string): void;
 }
 
@@ -205,6 +208,7 @@ export class TreeView {
       else if (action.dataset.act === 'select') this.handlers.select(key);
       else if (action.dataset.act === 'focus') this.handlers.focus(key);
       else if (action.dataset.act === 'users') this.handlers.showUsers(key);
+      else if (action.dataset.act === 'subagents') this.handlers.showSubagents(key);
       return;
     }
     // The second click of a double-click would undo the selection the first one made.
@@ -356,6 +360,7 @@ export class TreeView {
       `st-${goal.status}`,
       `k-${goal.kind}`,
       goal.track === 'side' ? 'side' : '',
+      node.subagents.length > 0 ? 'has-subagent' : '',
       r.selected === key ? 'sel' : '',
       open ? 'open' : node.children.length ? 'folded' : 'leaf',
       r.matches ? (r.matches.has(key) ? 'match' : 'dim') : '',
@@ -405,6 +410,7 @@ export class TreeView {
       h(
         'span',
         { class: 'chips' },
+        this.subagentChip(node.key, node.subagents),
         goal.kind !== 'goal' && h('span', { class: `chip kind ${goal.kind}` }, goal.kind),
         versions > 0 &&
           h('span', { class: 'chip ver', title: `${versions} versions` }, `v${versions}`),
@@ -439,6 +445,69 @@ export class TreeView {
           iconic('move-diagonal', 'Focus on this block'),
         ),
     );
+  }
+
+  private subagentChip(key: string, subagents: readonly SubagentSummary[]) {
+    if (!subagents.length) return null;
+    const anyFailed = subagents.some((s) => s.status === 'failed');
+    const anyAnalyzing = subagents.some(
+      (s) => s.analysis && ['queued', 'running', 'watching'].includes(s.analysis.state),
+    );
+    const allReady = subagents.some((s) => s.analysis?.state === 'complete');
+    const chip = h(
+      'button',
+      {
+        type: 'button',
+        class: [
+          'chip',
+          'subagent-chip',
+          subagents.length === 1 ? 'is-single' : '',
+          anyFailed ? 'is-failed' : '',
+          anyAnalyzing ? 'is-analyzing' : allReady ? 'is-ready' : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
+        'data-act': 'subagents',
+        'data-key': key,
+        'aria-label': plural(subagents.length, 'delegated subagent'),
+      },
+      icon('robot'),
+      subagents.length > 1 && h('span', { class: 'sub-chip-count' }, String(subagents.length)),
+      allReady && !anyAnalyzing && h('span', { class: 'sub-dot', 'aria-hidden': 'true' }),
+    );
+    tooltipContent(chip, () => {
+      const shown = subagents.slice(0, 4);
+      const rows: Child[] = shown.map((s) => {
+        const meta: string[] = [];
+        if (s.stats?.actions) meta.push(`${s.stats.actions} actions`);
+        else if (s.stats?.toolUses) meta.push(`${s.stats.toolUses} tools`);
+        if (s.stats?.durationMs)
+          meta.push(`${Math.max(1, Math.round(s.stats.durationMs / 1000))}s`);
+        if (s.analysis?.state === 'complete') meta.push(`${s.analysis.goals} goals`);
+        else if (s.analysis && ['queued', 'running', 'watching'].includes(s.analysis.state))
+          meta.push('analyzing…');
+        else if (s.hasTrace) meta.push('trace ready');
+        return h(
+          'div',
+          { class: 'tip-sub-row' },
+          h(
+            'div',
+            { class: 'tip-sub-head' },
+            s.agentType && h('span', { class: 'tip-sub-role' }, s.agentType),
+            h('span', { class: 'tip-name' }, s.description),
+          ),
+          meta.length > 0 && h('span', { class: 'tip-sub-meta' }, meta.join(' · ')),
+        );
+      });
+      return [
+        h('b', null, plural(subagents.length, 'delegated subagent')),
+        h('div', { class: 'tip-sub-list' }, ...rows),
+        subagents.length > shown.length &&
+          h('span', null, `+${subagents.length - shown.length} more`),
+        h('span', { class: 'tip-sub-foot' }, 'Click to inspect task, report & goal tree'),
+      ];
+    });
+    return chip;
   }
 
   private userMark(node: GoalNode) {
@@ -590,6 +659,7 @@ export class TreeView {
 
   private stub(r: TreeRender, parent: string, keys: readonly string[]) {
     const actions = keys.reduce((n, k) => n + (r.model.goals.get(k)?.total ?? 0), 0);
+    const subagents = keys.reduce((n, k) => n + (r.model.goals.get(k)?.totalSubagents ?? 0), 0);
     return h(
       'button',
       { class: 'stub', 'data-act': 'list', 'data-key': parent, title: 'Show every step' },
@@ -599,6 +669,13 @@ export class TreeView {
         null,
         `${plural(keys.length, 'more step')}${actions ? ` · ${plural(actions, 'action')}` : ''}`,
       ),
+      subagents > 0 &&
+        h(
+          'span',
+          { class: 'fold-subagents', title: plural(subagents, 'delegated subagent') },
+          icon('robot'),
+          String(subagents),
+        ),
       this.strip(r, keys),
     );
   }
@@ -615,10 +692,21 @@ export class TreeView {
 
   private fold(r: TreeRender, node: GoalNode) {
     const subgoals = node.descendants;
+    const hiddenSubagents = node.totalSubagents - node.subagents.length;
     return h(
       'button',
       { class: 'fold', 'data-act': 'open', 'data-key': node.key, title: 'Unfold' },
       h('span', { class: 'fold-label' }, `${plural(subgoals, 'sub-goal')}`),
+      hiddenSubagents > 0 &&
+        h(
+          'span',
+          {
+            class: 'fold-subagents',
+            title: `${plural(hiddenSubagents, 'delegated subagent')} inside`,
+          },
+          icon('robot'),
+          String(hiddenSubagents),
+        ),
       this.strip(r, node.children),
     );
   }

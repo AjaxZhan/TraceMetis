@@ -5,13 +5,14 @@ import type {
   AnalysisEvent,
   AnalysisSummary,
   SessionEntry,
+  SubagentSummary,
 } from '../../shared/protocol.js';
 import { decodeFrames } from '../../shared/timeline.js';
 import { api, listen } from '../api.js';
 import type { Page } from '../app.js';
 import { h, plural, relative, stamp, toast } from '../dom.js';
 import { icon, iconic } from '../icons.js';
-import { Viewer } from '../viewer/viewer.js';
+import { Viewer, type ViewerViewState } from '../viewer/viewer.js';
 import { agentStrip } from '../agents.js';
 import {
   STATE_LABEL,
@@ -24,6 +25,7 @@ import {
   showLog,
   stateBadge,
 } from './common.js';
+import { showSubagentActions } from './session-actions.js';
 import {
   blocked,
   followButton,
@@ -33,24 +35,94 @@ import {
   watchButton,
 } from './start.js';
 
+interface DrillFrame {
+  readonly id: string;
+  readonly parentTitle: string;
+  readonly parentGoal?: string | undefined;
+  readonly subagentLabel: string;
+  readonly savedState: ViewerViewState;
+}
+
 export const analysisPage: Page = (container, ctx, id) => {
   if (!id) {
     ctx.navigate('#/analyses');
     return;
   }
-  const path = `/api/analyses/${encodeURIComponent(id)}`;
+  let activeId = id;
+  const stack: DrillFrame[] = [];
+  const activePath = () => `/api/analyses/${encodeURIComponent(activeId)}`;
   const requestDetails = async (targets: 'all' | readonly string[]) => {
     try {
-      showSummary(await api.post<AnalysisSummary>(`${path}/details`, { targets }));
+      showSummary(await api.post<AnalysisSummary>(`${activePath()}/details`, { targets }));
     } catch (error) {
       toast((error as Error).message, 'error');
       throw error;
     }
   };
+  let closeStream: (() => void) | undefined;
+
+  const syncTrail = () => {
+    const top = stack.at(-1);
+    if (!top) {
+      viewer.setParentTrail(undefined);
+      return;
+    }
+    viewer.setParentTrail({
+      parentLabel: stack.length > 1 ? 'Parent tree' : 'Main tree',
+      ...(top.parentGoal ? { parentGoal: top.parentGoal } : {}),
+      subagentLabel: top.subagentLabel,
+      onBack: () => popSubagent(),
+    });
+  };
+
+  const drillIntoSubagent = (sa: SubagentSummary, parentGoalTitle?: string) => {
+    if (!sa.analysis) return;
+    const label = sa.agentType ? `[${sa.agentType}] ${sa.description}` : sa.description;
+    stack.push({
+      id: activeId,
+      parentTitle: current?.title ?? activeId,
+      parentGoal: parentGoalTitle,
+      subagentLabel: label,
+      savedState: viewer.saveViewState(),
+    });
+    activeId = sa.analysis.id;
+    current = undefined;
+    session = undefined;
+    syncTrail();
+    connectStream();
+  };
+
+  const popSubagent = () => {
+    const prev = stack.pop();
+    if (!prev) return;
+    activeId = prev.id;
+    current = undefined;
+    session = undefined;
+    syncTrail();
+    connectStream(prev.savedState);
+  };
+
   const viewer = new Viewer({
     live: true,
-    loadAction: (index) => api.get<ActionDetail>(`${path}/actions/${index}`),
+    loadAction: (index) => api.get<ActionDetail>(`${activePath()}/actions/${index}`),
     requestDetail: (target) => requestDetails([target]),
+    openSubagentFlow: (sa) => showSubagentActions(activeId, sa, current?.format),
+    ...(ctx.state.mode === 'service'
+      ? {
+          analyzeSubagent: async (sa) => {
+            try {
+              await api.post<AnalysisSummary>(
+                `${activePath()}/subagents/${encodeURIComponent(sa.id)}/analyze`,
+              );
+              toast('Building subagent goal tree…');
+            } catch (error) {
+              toast((error as Error).message, 'error');
+              throw error;
+            }
+          },
+        }
+      : {}),
+    openSubagentTree: (sa, parentGoalTitle) => drillIntoSubagent(sa, parentGoalTitle),
   });
   /** Blocks of the latest tree without a detail card that the analysis has not asked for. */
   let skipped: readonly string[] = [];
@@ -74,10 +146,10 @@ export const analysisPage: Page = (container, ctx, id) => {
       ),
       ...list.map((s, i) =>
         h(
-          s.id === id ? 'span' : 'a',
+          s.id === activeId ? 'span' : 'a',
           {
-            class: `run state-${s.state}${s.id === id ? ' on' : ''}`,
-            ...(s.id === id ? {} : { href: `#/analysis/${encodeURIComponent(s.id)}` }),
+            class: `run state-${s.state}${s.id === activeId ? ' on' : ''}`,
+            ...(s.id === activeId ? {} : { href: `#/analysis/${encodeURIComponent(s.id)}` }),
             title: `${stamp(s.createdAt)} · ${STATE_LABEL[s.state]}`,
           },
           `Run ${i + 1}`,
@@ -121,8 +193,14 @@ export const analysisPage: Page = (container, ctx, id) => {
   let reload: ReturnType<typeof setTimeout> | undefined;
   const offEvents = ctx.on((event) => {
     if (event.type === 'analyses') {
-      if (current && !event.analyses.some((a) => a.id === id))
+      if (current && !event.analyses.some((a) => a.id === activeId)) {
+        if (stack.length) {
+          toast('Subagent analysis was removed');
+          popSubagent();
+          return;
+        }
         return leave('This analysis was deleted');
+      }
       all = event.analyses;
       showRuns();
       showButtons();
@@ -131,6 +209,7 @@ export const analysisPage: Page = (container, ctx, id) => {
       reload = setTimeout(loadSession, 400);
     }
   });
+  const parentLink = h('span');
   container.append(
     h(
       'div',
@@ -146,6 +225,7 @@ export const analysisPage: Page = (container, ctx, id) => {
           },
           icon('arrow-left'),
         ),
+      parentLink,
       icon('type-hierarchy'),
       title,
       badge,
@@ -160,7 +240,7 @@ export const analysisPage: Page = (container, ctx, id) => {
 
   const control = async (action: AnalysisControl) => {
     try {
-      showSummary(await api.post<AnalysisSummary>(`${path}/${action}`));
+      showSummary(await api.post<AnalysisSummary>(`${activePath()}/${action}`));
     } catch (error) {
       toast((error as Error).message, 'error');
     }
@@ -209,6 +289,7 @@ export const analysisPage: Page = (container, ctx, id) => {
   const showButtons = () => {
     if (!current) return;
     const summary = current;
+    const path = activePath();
     const details = detailsButton(summary);
     buttons.replaceChildren(
       ...analysisButtons(summary, {
@@ -217,7 +298,10 @@ export const analysisPage: Page = (container, ctx, id) => {
         exportHref: `${path}/export`,
         open: false,
         ...(ctx.state.mode === 'service'
-          ? { remove: () => confirmDeleteAnalysis(summary, () => leave()) }
+          ? {
+              remove: () =>
+                confirmDeleteAnalysis(summary, () => (stack.length ? popSubagent() : leave())),
+            }
           : {}),
         extra: [
           ...(details ? [details] : []),
@@ -232,8 +316,29 @@ export const analysisPage: Page = (container, ctx, id) => {
     const first = !current;
     current = summary;
     showRuns();
-    title.textContent = summary.title ?? summary.id;
-    document.title = `${summary.title ?? 'Analysis'} · TraceMetis`;
+    const top = stack.at(-1);
+    parentLink.replaceChildren(
+      ...(top
+        ? [h('span', { class: 'chip sub-role' }, icon('robot'), 'subagent')]
+        : summary.parentAnalysis
+          ? [
+              h(
+                'a',
+                {
+                  class: 'button small quiet',
+                  href: `#/analysis/${encodeURIComponent(summary.parentAnalysis)}`,
+                  title: 'Open parent goal tree',
+                },
+                icon('arrow-left'),
+                'Main tree',
+              ),
+              h('span', { class: 'chip sub-role' }, icon('robot'), 'subagent'),
+            ]
+          : []),
+    );
+    const displayTitle = top?.subagentLabel ?? summary.title ?? summary.id;
+    title.textContent = displayTitle;
+    document.title = `${displayTitle} · TraceMetis`;
     badge.replaceChildren(stateBadge(summary));
     meta.textContent = describe(summary);
     const strip = agentStrip(summary);
@@ -245,44 +350,62 @@ export const analysisPage: Page = (container, ctx, id) => {
   };
 
   let frames: TimelineFrame[] = [];
-  const close = listen<AnalysisEvent>(`${path}/stream`, (event) => {
-    switch (event.type) {
-      case 'init':
-        frames = decodeFrames(event.data.frames);
-        skipped = event.data.skippedDetails ?? [];
-        viewer.load({
-          summary: event.data.summary,
-          actions: event.data.actions,
-          frames,
-          presentation: event.data.presentation,
-          pendingDetails: event.data.pendingDetails,
-        });
-        showSummary(event.data.summary);
-        return;
-      case 'frames': {
-        const added = decodeFrames(event.frames, frames[event.from - 1]);
-        frames = [...frames.slice(0, event.from), ...added];
-        viewer.replaceFrames(event.from, added);
-        return;
+  function connectStream(restore?: ViewerViewState) {
+    closeStream?.();
+    frames = [];
+    skipped = [];
+    let restored = restore;
+    const targetPath = activePath();
+    closeStream = listen<AnalysisEvent>(`${targetPath}/stream`, (event) => {
+      switch (event.type) {
+        case 'init':
+          frames = decodeFrames(event.data.frames);
+          skipped = event.data.skippedDetails ?? [];
+          viewer.load({
+            summary: event.data.summary,
+            actions: event.data.actions,
+            frames,
+            presentation: event.data.presentation,
+            pendingDetails: event.data.pendingDetails,
+            subagents: event.data.subagents,
+          });
+          if (restored) {
+            viewer.restoreViewState(restored);
+            restored = undefined;
+          }
+          showSummary(event.data.summary);
+          viewer.element.focus({ preventScroll: true });
+          return;
+        case 'frames': {
+          const added = decodeFrames(event.frames, frames[event.from - 1]);
+          frames = [...frames.slice(0, event.from), ...added];
+          viewer.replaceFrames(event.from, added);
+          return;
+        }
+        case 'actions':
+          viewer.replaceActions(event.from, event.actions);
+          return;
+        case 'summary':
+          showSummary(event.summary);
+          return;
+        case 'presentation':
+          skipped = event.skippedDetails ?? [];
+          viewer.setPresentation(event.presentation, event.pendingDetails);
+          showButtons();
+          return;
+        case 'subagents':
+          viewer.setSubagents(event.subagents);
+          return;
       }
-      case 'actions':
-        viewer.replaceActions(event.from, event.actions);
-        return;
-      case 'summary':
-        showSummary(event.summary);
-        return;
-      case 'presentation':
-        skipped = event.skippedDetails ?? [];
-        viewer.setPresentation(event.presentation, event.pendingDetails);
-        showButtons();
-        return;
-    }
-  });
+    });
+  }
+
+  connectStream();
   viewer.element.focus();
   return () => {
     offEvents();
     clearTimeout(reload);
-    close();
+    closeStream?.();
     viewer.destroy();
     document.title = 'TraceMetis';
   };

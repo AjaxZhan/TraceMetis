@@ -9,7 +9,7 @@ import type {
 import { validateExportInput } from '@tracemetis/core';
 import { PLUGIN_API_VERSION, type PluginDefinition } from '@tracemetis/plugin-sdk';
 import { appAssets, faviconLink } from './assets.js';
-import type { AnalysisData, AnalysisSummary } from './shared/protocol.js';
+import type { AnalysisData, AnalysisSummary, SubagentSummary } from './shared/protocol.js';
 import { encodeFrames } from './shared/timeline.js';
 
 export interface StaticPage {
@@ -61,6 +61,7 @@ function presentationLabels(presentation: Presentation): Record<string, FrameLab
 export function viewAnalysis(
   view: SessionView,
   summary: Partial<AnalysisSummary> = {},
+  subagents?: readonly SubagentSummary[],
 ): AnalysisData {
   const frames: readonly TimelineFrame[] = view.timeline?.length
     ? view.timeline
@@ -90,6 +91,7 @@ export function viewAnalysis(
     actions: view.actions,
     frames: encodeFrames(frames),
     presentation: view.presentation,
+    ...(subagents?.length ? { subagents } : {}),
     // Model reasoning is not part of the shareable record.
     events: view.events.filter((event) => event.kind !== 'reasoning'),
   };

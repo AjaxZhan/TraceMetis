@@ -9,11 +9,18 @@ import type {
   TimelineFrame,
   TraceEvent,
 } from '@tracemetis/core';
-import type { ActionDetail } from '../../shared/protocol.js';
+import type { ActionDetail, SubagentSummary } from '../../shared/protocol.js';
 import { clock, h, modal, plural, stamp, type Child } from '../dom.js';
 import { icon } from '../icons.js';
 import { markdown } from './markdown.js';
-import { ancestors, goalKey, STATUS_LABEL, subtreeActions, type TreeModel } from './model.js';
+import {
+  ancestors,
+  goalKey,
+  STATUS_LABEL,
+  subtreeActions,
+  type GoalNode,
+  type TreeModel,
+} from './model.js';
 
 export interface DetailContext {
   readonly model: TreeModel;
@@ -36,6 +43,12 @@ export interface DetailContext {
   /** The user messages of the shown block start open. */
   readonly usersOpen?: boolean;
   readonly toggleUsers?: (open: boolean) => void;
+  /** Briefly highlights the Subagents section when opened from a subagent chip. */
+  readonly subagentsFocus?: boolean;
+  readonly openSubagentFlow?: ((subagent: SubagentSummary) => void) | undefined;
+  readonly analyzeSubagent?: ((subagent: SubagentSummary) => Promise<void>) | undefined;
+  readonly openSubagentTree?:
+    ((subagent: SubagentSummary, parentGoalTitle?: string) => void) | undefined;
 }
 
 const basisLabel: Record<Claim['basis'], string> = {
@@ -261,6 +274,294 @@ function historySection(ctx: DetailContext, key: string): Child {
   );
 }
 
+function formatDuration(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const sec = ms / 1000;
+  if (sec < 60) return `${sec < 10 ? sec.toFixed(1) : Math.round(sec)}s`;
+  const m = Math.floor(sec / 60);
+  const s = Math.round(sec % 60);
+  return s ? `${m}m ${s}s` : `${m}m`;
+}
+
+function formatTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M tokens`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k tokens`;
+  return `${n} tokens`;
+}
+
+function cleanSnippet(text: string): string {
+  return text
+    .replace(/^#+\s+/gmu, '')
+    .replace(/```[\s\S]*?```/gu, '')
+    .replace(/[*_`>-]/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .slice(0, 220);
+}
+
+function subagentActionBar(
+  ctx: DetailContext,
+  sa: SubagentSummary,
+  parentGoalTitle: string | undefined,
+): Child {
+  const items: Child[] = [];
+  if (sa.hasTrace && ctx.openSubagentFlow) {
+    const openFlow = ctx.openSubagentFlow;
+    items.push(
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'button small',
+          title: 'Inspect the step-by-step actions and tool calls of this subagent',
+          onclick: () => openFlow(sa),
+        },
+        icon('wrench'),
+        sa.stats?.actions ? `View flow (${sa.stats.actions})` : 'View flow',
+      ),
+    );
+  }
+
+  const a = sa.analysis;
+  if (a && (a.state === 'complete' || a.batches > 0) && ctx.openSubagentTree) {
+    const openTree = ctx.openSubagentTree;
+    const running = ['queued', 'running', 'watching'].includes(a.state);
+    items.push(
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'button small primary',
+          title: 'Drill into this subagent’s goal tree in the canvas',
+          onclick: () => openTree(sa, parentGoalTitle),
+        },
+        icon('type-hierarchy'),
+        running
+          ? `Watch goal tree (${plural(a.goals, 'goal')}…) →`
+          : `Open goal tree (${plural(a.goals, 'goal')}) →`,
+      ),
+    );
+  } else if (a && ['queued', 'running', 'watching'].includes(a.state)) {
+    const openTree = ctx.openSubagentTree;
+    const statusText = a.analyzing
+      ? `Analyzing #${a.analyzing.from}–${a.analyzing.to}…`
+      : a.state === 'queued'
+        ? 'Queued for goal tree…'
+        : 'Building goal tree…';
+    items.push(
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'button small',
+          disabled: !openTree,
+          title: openTree ? 'Open and watch the subagent goal tree live' : statusText,
+          onclick: openTree ? () => openTree(sa, parentGoalTitle) : undefined,
+        },
+        h('span', { class: 'spinner' }),
+        statusText,
+      ),
+    );
+  } else if (a && ['failed', 'stopped', 'cancelled'].includes(a.state) && ctx.analyzeSubagent) {
+    const analyze = ctx.analyzeSubagent;
+    const retryLabel = 'Retry goal tree';
+    const button = h(
+      'button',
+      {
+        type: 'button',
+        class: 'button small',
+        title: a.error ?? 'Resume or retry building this subagent’s goal tree',
+        onclick: () => {
+          button.disabled = true;
+          button.textContent = 'Starting…';
+          analyze(sa).catch(() => {
+            button.disabled = false;
+            button.textContent = retryLabel;
+          });
+        },
+      },
+      icon('debug-restart'),
+      retryLabel,
+    );
+    items.push(button);
+  } else if (!a && sa.hasTrace && ctx.analyzeSubagent) {
+    const analyze = ctx.analyzeSubagent;
+    const label = 'Analyze goal tree';
+    const button = h(
+      'button',
+      {
+        type: 'button',
+        class: 'button small primary',
+        title: 'Build the goal tree of this subagent’s trajectory on demand',
+        onclick: () => {
+          button.disabled = true;
+          button.textContent = 'Starting…';
+          analyze(sa).catch(() => {
+            button.disabled = false;
+            button.replaceChildren(icon('type-hierarchy'), label);
+          });
+        },
+      },
+      icon('type-hierarchy'),
+      label,
+    );
+    items.push(button);
+  } else if (!sa.hasTrace && !a) {
+    items.push(
+      h(
+        'span',
+        { class: 'sub-no-trace muted small' },
+        'Parent-recorded summary · no separate subagent log on disk',
+      ),
+    );
+  }
+
+  if (!items.length) return null;
+  return h('div', { class: 'sub-actions' }, ...items);
+}
+
+function subagentCard(
+  ctx: DetailContext,
+  sa: SubagentSummary,
+  parentGoalTitle: string | undefined,
+): HTMLElement {
+  const stats: string[] = [];
+  if (sa.agentType) stats.push(sa.agentType);
+  if (sa.model) stats.push(sa.model);
+  if (sa.stats?.actions) stats.push(plural(sa.stats.actions, 'action'));
+  if (sa.stats?.toolUses) stats.push(plural(sa.stats.toolUses, 'tool call'));
+  if (sa.stats?.durationMs) stats.push(formatDuration(sa.stats.durationMs));
+  if (sa.stats?.totalTokens) stats.push(formatTokens(sa.stats.totalTokens));
+  const snippet = sa.report ? cleanSnippet(sa.report) : '';
+  const hasDistinctPrompt =
+    !!sa.prompt && sa.prompt.replace(/\s+/gu, ' ').trim() !== sa.description.trim();
+
+  return h(
+    'article',
+    { class: `subagent-card st-${sa.status}` },
+    h(
+      'div',
+      { class: 'sub-head' },
+      icon('robot'),
+      h('span', { class: 'sub-title' }, sa.description),
+      sa.status === 'failed' && h('span', { class: 'chip sa-fail' }, 'failed'),
+      sa.status === 'running' && h('span', { class: 'chip pending' }, 'in progress'),
+      h(
+        'span',
+        { class: 'sub-refs' },
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'action-ref',
+            title: `Show dispatch action #${sa.actionIndex}`,
+            onclick: () => ctx.openAction(sa.actionIndex),
+          },
+          `#${sa.actionIndex}`,
+        ),
+        sa.reportActionIndex !== undefined &&
+          sa.reportActionIndex !== sa.actionIndex && [
+            h('span', { class: 'muted small' }, ' → '),
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'action-ref',
+                title: `Show report action #${sa.reportActionIndex}`,
+                onclick: () => ctx.openAction(sa.reportActionIndex!),
+              },
+              `#${sa.reportActionIndex}`,
+            ),
+          ],
+      ),
+    ),
+    stats.length > 0 && h('div', { class: 'sub-stats' }, stats.join(' · ')),
+    snippet && h('p', { class: 'sub-preview' }, snippet),
+    sa.analysis?.error &&
+      sa.analysis.state === 'failed' &&
+      h('p', { class: 'warn small sub-err' }, sa.analysis.error),
+    (hasDistinctPrompt || sa.report) &&
+      h(
+        'div',
+        { class: 'sub-folds' },
+        sa.report &&
+          h(
+            'details',
+            { class: 'sub-fold' },
+            h('summary', null, 'Returned report'),
+            h('div', { class: 'sub-fold-body' }, markdown(sa.report)),
+          ),
+        hasDistinctPrompt &&
+          h(
+            'details',
+            { class: 'sub-fold' },
+            h('summary', null, 'Delegated prompt'),
+            h('div', { class: 'sub-fold-body' }, markdown(sa.prompt!)),
+          ),
+      ),
+    subagentActionBar(ctx, sa, parentGoalTitle),
+  );
+}
+
+function subagentsSection(
+  ctx: DetailContext,
+  subagents: readonly SubagentSummary[],
+  parentGoalTitle?: string,
+): Child {
+  if (!subagents.length) return null;
+  return h(
+    'section',
+    { class: `d-sec d-subagents${ctx.subagentsFocus ? ' pulse' : ''}` },
+    h(
+      'h3',
+      { class: 'sub-sec-head' },
+      icon('robot'),
+      subagents.length > 1 ? `Subagents (${subagents.length})` : 'Subagent',
+    ),
+    h(
+      'div',
+      { class: 'subagent-list' },
+      subagents.map((sa) => subagentCard(ctx, sa, parentGoalTitle)),
+    ),
+  );
+}
+
+function descendantSubagentsNote(ctx: DetailContext, node: GoalNode): Child {
+  if (node.subagents.length > 0 || node.totalSubagents === 0) return null;
+  const holders: GoalNode[] = [];
+  const walk = (k: string) => {
+    const child = ctx.model.goals.get(k);
+    if (!child) return;
+    if (child.subagents.length > 0) holders.push(child);
+    child.children.forEach(walk);
+  };
+  node.children.forEach(walk);
+  if (!holders.length) return null;
+  return h(
+    'section',
+    { class: 'd-sec d-subagents-note' },
+    h(
+      'div',
+      { class: 'sub-descendants' },
+      icon('robot'),
+      h('span', null, `${plural(node.totalSubagents, 'subagent')} delegated in sub-goals: `),
+      holders.slice(0, 5).map((holder, idx) => [
+        idx > 0 && h('span', { class: 'muted' }, ' · '),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'link',
+            title: 'Select this sub-goal to inspect its subagents',
+            onclick: () => ctx.select(holder.key),
+          },
+          `${holder.title} (${holder.subagents.length})`,
+        ),
+      ]),
+    ),
+  );
+}
+
 /** What the user said midway that led to this block, in their own words. */
 function userMessages(ctx: DetailContext, indexes: readonly number[]): Child {
   if (!indexes.length) return null;
@@ -369,6 +670,10 @@ function overview(ctx: DetailContext): HTMLElement {
           h('dt', null, 'Constraints'),
           h('dd', null, String(model.constraints.size)),
         ],
+        model.subagents.length > 0 && [
+          h('dt', null, 'Subagents'),
+          h('dd', null, plural(model.subagents.length, 'delegated subagent')),
+        ],
         unknown > 0 && [h('dt', null, 'Unattributed'), h('dd', null, plural(unknown, 'action'))],
       ),
       !frame.accepted &&
@@ -432,6 +737,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
         constraint.result && h('p', { class: 'result-line' }, constraint.result),
         claim(c.outcome, ctx),
         write && h('div', { class: 'd-actions' }, write),
+        subagentsSection(ctx, constraint.subagents, card?.title ?? constraint.title),
         section(
           'Scope',
           scope
@@ -511,6 +817,8 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
           write,
         ),
       userMessages(ctx, node.users),
+      subagentsSection(ctx, node.subagents, card?.title ?? node.title),
+      descendantSubagentsNote(ctx, node),
       card?.sections.map((s) =>
         section(
           s.heading,

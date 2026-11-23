@@ -9,6 +9,7 @@ import {
   type TraceEvent,
 } from '@tracemetis/core';
 import { contentText, object, string, type JsonObject } from './json.js';
+import { parseSubagentOutput } from './subagents.js';
 
 const REDIRECT = /(?<![0-9&])>{1,2}\s*([^\s|&;<>()]+)|\btee\s+(?:-a\s+)?([^\s|&;<>()]+)/gu;
 const HEREDOC = /<<-?\s*['"]?(\w+)['"]?[^\n]*\n[\s\S]*?\n\s*\1\b/gu;
@@ -612,6 +613,20 @@ export function documentFacts(
               : (string(input.input) ?? string(input.patch) ?? ''),
           );
           break;
+        case 'Agent':
+        case 'Task': {
+          if (call.failed || typeof call.output !== 'string') break;
+          const parsed = parseSubagentOutput(call.output);
+          if (parsed.report && chars(parsed.report) >= REPORT_MIN) {
+            const who =
+              parsed.nativeAgentId ??
+              string(input.subagent_type) ??
+              string(input.name) ??
+              `subagent-${n}`;
+            tracker.report(n, who, parsed.report);
+          }
+          break;
+        }
         case 'AgentReport': {
           const who = string(input.who) || 'subagent';
           const text = string(input.text) ?? '';

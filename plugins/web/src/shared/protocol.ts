@@ -182,6 +182,58 @@ export interface AnalysisSummary {
   readonly error?: string;
   /** Exported page of a complete analysis. */
   readonly page?: string;
+  /** Parent analysis ID when this run analyzes a delegated subagent. */
+  readonly parentAnalysis?: string;
+  /** Subagent ID (`sa-N`) within `parentAnalysis`. */
+  readonly subagentId?: string;
+}
+
+export interface SubagentAnalysisInfo {
+  readonly id: string;
+  readonly state: AnalysisState;
+  readonly phase?: string;
+  readonly batches: number;
+  readonly goals: number;
+  readonly analyzedActions: number;
+  readonly observedActions: number;
+  readonly analyzing?: {
+    readonly from: number;
+    readonly to: number;
+    readonly stage?: 'label' | 'organize' | 'name';
+  };
+  readonly error?: string;
+}
+
+export interface SubagentSummary {
+  /** Stable identifier within the parent analysis (`sa-1`, `sa-2`, ...). */
+  readonly id: string;
+  /** 1-based action index in the parent session where the subagent was dispatched. */
+  readonly actionIndex: number;
+  /** 1-based action index where an async subagent reported back, when distinct from `actionIndex`. */
+  readonly reportActionIndex?: number;
+  /** Subagent role / type (`Explore`, `general-purpose`, `worker`, `browser-use`, ...). */
+  readonly agentType?: string;
+  /** Short human-readable task title. */
+  readonly description: string;
+  /** Native subagent/thread/agent ID from the log when available. */
+  readonly nativeAgentId?: string;
+  readonly model?: string;
+  readonly status: 'completed' | 'failed' | 'running';
+  /** Full prompt / task instructions sent to the subagent. */
+  readonly prompt?: string;
+  /** Final report returned by the subagent to the parent agent (trailer stripped). */
+  readonly report?: string;
+  /** Execution metrics from `<usage>`, `toolUseResult`, or converted child actions. */
+  readonly stats?: {
+    readonly actions?: number;
+    readonly toolUses?: number;
+    readonly totalTokens?: number;
+    readonly durationMs?: number;
+  };
+  /** True when the child subagent's own `.jsonl` trajectory is available on disk to inspect/analyze. */
+  readonly hasTrace?: boolean;
+  /** Linked child goal-tree analysis, when started or completed. */
+  readonly analysis?: SubagentAnalysisInfo;
 }
 
 /** Everything the viewer needs for one analysis; static pages embed it. */
@@ -193,6 +245,7 @@ export interface AnalysisData {
   readonly presentation?: Presentation;
   readonly pendingDetails?: readonly string[];
   readonly skippedDetails?: readonly string[];
+  readonly subagents?: readonly SubagentSummary[];
   /** Static pages embed events; the service returns them per action. */
   readonly events?: readonly TraceEvent[];
 }
@@ -207,6 +260,7 @@ export interface AnalysisSnapshot {
   readonly pendingDetails?: readonly string[];
   /** Targets without a detail card that the analysis has not asked for. */
   readonly skippedDetails?: readonly string[];
+  readonly subagents?: readonly SubagentSummary[];
 }
 
 export interface ActionDetail {
@@ -284,7 +338,8 @@ export type AnalysisEvent =
       readonly presentation: Presentation;
       readonly pendingDetails?: readonly string[];
       readonly skippedDetails?: readonly string[];
-    };
+    }
+  | { readonly type: 'subagents'; readonly subagents: readonly SubagentSummary[] };
 
 /* Configuration editor. API keys never leave the host; the browser sees only how they are set. */
 

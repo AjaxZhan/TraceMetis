@@ -20,6 +20,10 @@
   --bad-soft: #fee2e2;
   --run: #2563eb;
   --run-soft: #dbeafe;
+  --subagent: #0d9488;
+  --subagent-soft: #e6f9f6;
+  --subagent-border: #99e6da;
+  --subagent-text: #0f766e;
   --live: #e11d48;
   --shadow: 0 1px 2px rgb(16 24 40 / 6%), 0 1px 3px rgb(16 24 40 / 8%);
   --shadow-lg: 0 12px 32px rgb(16 24 40 / 16%);
@@ -59,6 +63,10 @@
   --bad-soft: #3d1717;
   --run: #60a5fa;
   --run-soft: #172b49;
+  --subagent: #2dd4bf;
+  --subagent-soft: #112e2b;
+  --subagent-border: #1d5952;
+  --subagent-text: #5eead4;
   --live: #fb7185;
   --shadow: 0 1px 2px rgb(0 0 0 / 30%);
   --shadow-lg: 0 12px 32px rgb(0 0 0 / 45%);
@@ -86,6 +94,10 @@
     --bad-soft: #3d1717;
     --run: #60a5fa;
     --run-soft: #172b49;
+    --subagent: #2dd4bf;
+    --subagent-soft: #112e2b;
+    --subagent-border: #1d5952;
+    --subagent-text: #5eead4;
     --live: #fb7185;
     --shadow: 0 1px 2px rgb(0 0 0 / 30%);
     --shadow-lg: 0 12px 32px rgb(0 0 0 / 45%);
@@ -2366,11 +2378,12 @@ html:has(dialog.modal[open]) {
 
 .chips {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   justify-content: flex-end;
   gap: 3px;
   flex: none;
-  max-width: 45%;
+  white-space: nowrap;
 }
 
 .chips .chip {
@@ -4247,4 +4260,376 @@ body.static .page.page-analysis {
 .agent-model {
   font-family: var(--mono);
   font-size: 11.5px;
+}
+
+/* Delegated subagents: tree indicators, tooltips, detail cards and drill-down breadcrumbs */
+
+.chip.subagent-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 0 5.5px;
+  min-width: 22px;
+  border: 1px solid var(--subagent-border);
+  border-radius: 999px;
+  background: var(--subagent-soft);
+  color: var(--subagent-text);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 0.14s,
+    border-color 0.14s,
+    transform 0.12s;
+}
+
+.chip.subagent-chip.is-single {
+  padding: 0 5px;
+}
+
+.chip.subagent-chip:hover {
+  border-color: var(--subagent);
+  background: color-mix(in srgb, var(--subagent) 18%, var(--surface));
+  transform: translateY(-0.5px);
+}
+
+.chip.subagent-chip .icon {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  color: var(--subagent);
+}
+
+.chip.subagent-chip .sub-chip-count {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1;
+}
+
+.chip.subagent-chip .sub-dot {
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 50%;
+  background: var(--subagent);
+  flex: none;
+}
+
+.chip.subagent-chip.is-analyzing {
+  border-color: var(--run);
+  animation: hot 1.6s infinite;
+}
+
+.chip.subagent-chip.is-failed {
+  border-color: color-mix(in srgb, var(--bad) 55%, var(--border));
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+.chip.subagent-chip.is-failed .icon {
+  color: var(--bad);
+}
+
+.fold-subagents {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 6px;
+  border: 1px solid var(--subagent-border);
+  border-radius: 999px;
+  background: var(--subagent-soft);
+  color: var(--subagent-text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  flex: none;
+}
+
+.fold-subagents .icon {
+  width: 11px;
+  height: 11px;
+  color: var(--subagent);
+}
+
+/* Rich subagent tooltip */
+
+.tooltip .tip-sub-list {
+  display: grid;
+  gap: 5px;
+  margin: 4px 0 2px;
+  max-width: 320px;
+}
+
+.tooltip .tip-sub-row {
+  display: grid;
+  gap: 1px;
+  padding-left: 7px;
+  border-left: 2px solid var(--subagent);
+}
+
+.tooltip .tip-sub-head {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+
+.tooltip .tip-sub-role {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--subagent-soft);
+  color: var(--subagent-text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.tooltip .tip-sub-head .tip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+
+.tooltip .tip-sub-meta {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.tooltip .tip-sub-foot {
+  margin-top: 2px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--faint);
+}
+
+/* Detail panel Subagents section */
+
+.d-subagents {
+  border-radius: 9px;
+  transition: box-shadow 0.3s;
+}
+
+.d-subagents.pulse {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--subagent) 38%, transparent);
+}
+
+.sub-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sub-sec-head .icon {
+  width: 15px;
+  height: 15px;
+  color: var(--subagent);
+}
+
+.subagent-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.subagent-card {
+  display: grid;
+  gap: 6px;
+  padding: 10px 11px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--subagent);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.subagent-card.st-failed {
+  border-left-color: var(--bad);
+}
+
+.sub-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.sub-head > .icon {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  flex: none;
+  color: var(--subagent);
+}
+
+.chip.sub-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--subagent-border);
+  background: var(--subagent-soft);
+  color: var(--subagent-text);
+  font-weight: 600;
+}
+
+.chip.sub-role .icon {
+  width: 12px;
+  height: 12px;
+  color: var(--subagent);
+}
+
+.sub-refs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  margin-left: auto;
+}
+
+.sub-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  font-size: 13.5px;
+  line-height: 1.35;
+  color: var(--text);
+}
+
+.sub-stats {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.sub-preview {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.sub-err {
+  margin: 0;
+}
+
+.sub-folds {
+  display: grid;
+  gap: 4px;
+}
+
+.sub-fold {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.sub-fold > summary {
+  padding: 5px 9px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.sub-fold > summary:hover {
+  color: var(--text);
+  background: var(--surface-3);
+}
+
+.sub-fold[open] > summary {
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+}
+
+.sub-fold-body {
+  max-height: 280px;
+  overflow: auto;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.sub-fold-body > :first-child {
+  margin-top: 0;
+}
+
+.sub-fold-body > :last-child {
+  margin-bottom: 0;
+}
+
+.sub-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.sub-no-trace {
+  line-height: 1.35;
+}
+
+.d-subagents-note .sub-descendants {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 10px;
+  border: 1px dashed var(--subagent-border);
+  border-radius: 8px;
+  background: var(--subagent-soft);
+  color: var(--subagent-text);
+  font-size: 12.5px;
+}
+
+.d-subagents-note .sub-descendants .icon {
+  width: 14px;
+  height: 14px;
+  color: var(--subagent);
+  flex: none;
+}
+
+/* Unified drill-down breadcrumbs & header pills */
+
+.analysis-head > span:not(.grow) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.crumbs .crumb-back {
+  flex: none;
+  border-color: var(--subagent-border);
+  background: var(--subagent-soft);
+  color: var(--subagent-text);
+}
+
+.crumbs .crumb-back:hover:not(:disabled) {
+  border-color: var(--subagent);
+  background: color-mix(in srgb, var(--subagent) 18%, var(--surface));
+}
+
+.crumbs .crumb-parent-goal {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+
+.crumbs .crumb-sub {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.button.small.quiet.on {
+  background: var(--subagent-soft);
+  color: var(--subagent-text);
+  border-color: var(--subagent-border);
 }

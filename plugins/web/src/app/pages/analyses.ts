@@ -18,6 +18,22 @@ import {
 export const analysesPage: Page = (container, ctx, session) => {
   const list = h('div', { class: 'analysis-list' });
   const heading = h('h1', null, icon('type-hierarchy'), 'Analyses');
+  let includeSubagents = false;
+  const subagentToggle = h(
+    'button',
+    {
+      type: 'button',
+      class: 'button small quiet',
+      hidden: true,
+      title: 'Show or hide on-demand subagent goal-tree analyses',
+      onclick: () => {
+        includeSubagents = !includeSubagents;
+        update(all);
+      },
+    },
+    icon('robot'),
+    'Subagents',
+  );
   container.append(
     h(
       'div',
@@ -34,6 +50,7 @@ export const analysesPage: Page = (container, ctx, session) => {
           'Show all',
         ),
       h('span', { class: 'grow' }),
+      subagentToggle,
       ctx.state.mode === 'service' &&
         h(
           'a',
@@ -54,7 +71,18 @@ export const analysesPage: Page = (container, ctx, session) => {
   const update = (items: readonly AnalysisSummary[]) => {
     all = items;
     runs = runsBySession(all);
-    analyses = session ? all.filter((s) => s.session === session) : all;
+    const subCount = all.filter((s) => !!s.parentAnalysis).length;
+    subagentToggle.hidden = !!session || subCount === 0;
+    subagentToggle.classList.toggle('on', includeSubagents);
+    subagentToggle.replaceChildren(
+      icon('robot'),
+      includeSubagents ? `Hide subagents (${subCount})` : `Subagents (${subCount})`,
+    );
+    analyses = session
+      ? all.filter((s) => s.session === session)
+      : includeSubagents
+        ? all
+        : all.filter((s) => !s.parentAnalysis);
     const title = analyses.find((s) => s.title)?.title;
     heading.replaceChildren(
       icon('type-hierarchy'),

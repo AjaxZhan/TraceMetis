@@ -70,6 +70,12 @@ export interface WebHost {
   analysis(id: string): Promise<AnalysisSnapshot>;
   /** `index` is 1-based. */
   actionDetail(id: string, index: number): Promise<ActionDetail>;
+  /** Converted actions of a delegated subagent's own trajectory log. */
+  subagentActions?(id: string, subagentId: string): Promise<SessionActions>;
+  /** `index` is 1-based, counted over `subagentActions`. */
+  subagentActionDetail?(id: string, subagentId: string, index: number): Promise<ActionDetail>;
+  /** Starts or resumes a goal-tree analysis of a delegated subagent's trajectory log. */
+  analyzeSubagent?(id: string, subagentId: string): Promise<AnalysisSummary>;
   exportPage(id: string): Promise<{ readonly filename: string; readonly html: string }>;
   log(id: string): Promise<readonly string[]>;
   config(): Promise<ConfigView>;

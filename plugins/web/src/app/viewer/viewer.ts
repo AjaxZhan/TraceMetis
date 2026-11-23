@@ -1,8 +1,8 @@
 import { analyzingText, detailsText } from '../agents.js';
 import type { Action, Presentation, TimelineFrame } from '@tracemetis/core';
-import type { ActionDetail, AnalysisSummary } from '../../shared/protocol.js';
-import { h, plural, reducedMotion, replace } from '../dom.js';
-import { iconic, type IconName } from '../icons.js';
+import type { ActionDetail, AnalysisSummary, SubagentSummary } from '../../shared/protocol.js';
+import { h, plural, reducedMotion, replace, type Child } from '../dom.js';
+import { icon, iconic, type IconName } from '../icons.js';
 import { renderDetail, showAction } from './detail.js';
 import { diffModels, notable, type Change } from './diff.js';
 import { budgetFor, openGoals, type Level } from './fold.js';
@@ -16,6 +16,9 @@ export interface ViewerSource {
   loadAction(index: number): Promise<ActionDetail>;
   /** Asks for the detail card of one block, offered while the summary allows it. */
   requestDetail?(target: string): Promise<void>;
+  openSubagentFlow?(subagent: SubagentSummary): void;
+  analyzeSubagent?(subagent: SubagentSummary): Promise<void>;
+  openSubagentTree?(subagent: SubagentSummary, parentGoalTitle?: string): void;
 }
 
 export interface ViewerData {
@@ -24,6 +27,27 @@ export interface ViewerData {
   readonly frames: readonly TimelineFrame[];
   readonly presentation?: Presentation | undefined;
   readonly pendingDetails?: readonly string[] | undefined;
+  readonly subagents?: readonly SubagentSummary[] | undefined;
+}
+
+export interface ParentTrail {
+  readonly parentLabel: string;
+  readonly parentGoal?: string;
+  readonly subagentLabel: string;
+  readonly onBack: () => void;
+}
+
+export interface ViewerViewState {
+  readonly index: number;
+  readonly following: boolean;
+  readonly selected?: string | undefined;
+  readonly focus?: string | undefined;
+  readonly level: Level;
+  readonly overrides: ReadonlyMap<string, boolean>;
+  readonly fullLists: ReadonlySet<string>;
+  readonly query: string;
+  readonly scrollLeft: number;
+  readonly scrollTop: number;
 }
 
 /** What the detail panel shows of the analysis's own state. */
@@ -52,6 +76,9 @@ export class Viewer {
   private summary: AnalysisSummary | undefined;
   private presentation: Presentation | undefined;
   private pending: ReadonlySet<string> = new Set();
+  private subagents: readonly SubagentSummary[] = [];
+  private parentTrail: ParentTrail | undefined;
+  private subagentsFocusKey: string | undefined;
   private index = -1;
   private following: boolean;
   private playing = false;
@@ -89,6 +116,7 @@ export class Viewer {
       },
       focus: (key) => this.zoomIn(key),
       showUsers: (key) => this.showUsers(key),
+      showSubagents: (key) => this.showSubagents(key),
       expandList: (key) => {
         this.fullLists.add(key);
         this.render(true);
@@ -201,12 +229,67 @@ export class Viewer {
     this.summary = data.summary;
     this.presentation = data.presentation;
     this.pending = new Set(data.pendingDetails);
+    this.subagents = data.subagents ?? [];
     this.models.clear();
     this.index = this.frames.length - 1;
+    this.selected = undefined;
+    this.focus = undefined;
+    this.usersOpen = undefined;
+    this.subagentsFocusKey = undefined;
+    this.overrides.clear();
+    this.fullLists.clear();
+    this.search.value = '';
+    this.query = '';
     this.shown = undefined;
     this.changes = new Map();
     this.hot = new Set();
     this.render(false);
+  }
+
+  setSubagents(subagents: readonly SubagentSummary[]) {
+    this.subagents = subagents;
+    this.models.clear();
+    this.render(false);
+  }
+
+  setParentTrail(trail: ParentTrail | undefined) {
+    this.parentTrail = trail;
+    this.updateCrumbs(this.shown);
+  }
+
+  saveViewState(): ViewerViewState {
+    return {
+      index: this.index,
+      following: this.following,
+      selected: this.selected,
+      focus: this.focus,
+      level: this.level,
+      overrides: new Map(this.overrides),
+      fullLists: new Set(this.fullLists),
+      query: this.query,
+      scrollLeft: this.tree.element.scrollLeft,
+      scrollTop: this.tree.element.scrollTop,
+    };
+  }
+
+  restoreViewState(state: ViewerViewState) {
+    if (this.frames.length) this.index = Math.max(0, Math.min(state.index, this.frames.length - 1));
+    this.following = state.following;
+    this.selected = state.selected;
+    this.focus = state.focus;
+    this.level = state.level;
+    this.overrides = new Map(state.overrides);
+    this.fullLists = new Set(state.fullLists);
+    this.query = state.query;
+    this.search.value = state.query;
+    this.render(false);
+    requestAnimationFrame(() => {
+      this.tree.element.scrollTo({
+        left: state.scrollLeft,
+        top: state.scrollTop,
+        behavior: 'auto',
+      });
+    });
   }
 
   /** Keeps the first `from` frames and appends `frames`. */
@@ -253,7 +336,7 @@ export class Viewer {
     if (!frame) return undefined;
     let model = this.models.get(index);
     if (!model) {
-      model = buildModel(frame, index, this.actions);
+      model = buildModel(frame, index, this.actions, this.subagents);
       this.models.set(index, model);
       if (this.models.size > 24) this.models.delete(this.models.keys().next().value!);
     }
@@ -289,7 +372,14 @@ export class Viewer {
       if (
         node.title.toLowerCase().includes(q) ||
         node.goal.title.toLowerCase().includes(q) ||
-        node.result?.toLowerCase().includes(q)
+        node.result?.toLowerCase().includes(q) ||
+        node.subagents.some(
+          (s) =>
+            s.description.toLowerCase().includes(q) ||
+            (s.agentType?.toLowerCase().includes(q) ?? false) ||
+            q === 'subagent' ||
+            q === 'subagents',
+        )
       )
         result.add(key);
     for (const [key, node] of model.constraints)
@@ -409,6 +499,12 @@ export class Viewer {
       focused: this.focus,
       usersOpen: !!this.selected && this.usersOpen === this.selected,
       toggleUsers: (open) => (this.usersOpen = open ? this.selected : undefined),
+      subagentsFocus: !!this.selected && this.subagentsFocusKey === this.selected,
+      openSubagentFlow: this.source.openSubagentFlow && ((sa) => this.source.openSubagentFlow!(sa)),
+      analyzeSubagent: this.source.analyzeSubagent && ((sa) => this.source.analyzeSubagent!(sa)),
+      openSubagentTree:
+        this.source.openSubagentTree &&
+        ((sa, parentTitle) => this.source.openSubagentTree!(sa, parentTitle)),
     });
   }
 
@@ -447,6 +543,22 @@ export class Viewer {
     this.detail
       .querySelector('.d-users')
       ?.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' });
+  }
+
+  private showSubagents(key: string) {
+    this.element.classList.remove('no-detail');
+    this.subagentsFocusKey = key;
+    if (this.selected !== key) this.select(key);
+    else this.renderDetail();
+    this.detail
+      .querySelector('.d-subagents')
+      ?.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
+    setTimeout(() => {
+      if (this.subagentsFocusKey === key) {
+        this.subagentsFocusKey = undefined;
+        this.detail.querySelector('.d-subagents')?.classList.remove('pulse');
+      }
+    }, 1400);
   }
 
   private zoomOut() {
@@ -543,6 +655,7 @@ export class Viewer {
       case 'Escape':
         if (this.focus) this.zoomOut();
         else if (this.selected) this.select(this.selected);
+        else if (this.parentTrail) this.parentTrail.onBack();
         return;
     }
   }
@@ -553,24 +666,55 @@ export class Viewer {
   }
 
   private updateCrumbs(model: TreeModel | undefined) {
+    const trail = this.parentTrail;
+    const prefix: Child[] = trail
+      ? [
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'button small crumb-back',
+              title: 'Return to the parent goal tree (Esc)',
+              onclick: () => trail.onBack(),
+            },
+            icon('arrow-left'),
+            trail.parentLabel,
+          ),
+          trail.parentGoal && [
+            h('span', { class: 'sep' }, '›'),
+            h('span', { class: 'crumb-parent-goal', title: trail.parentGoal }, trail.parentGoal),
+          ],
+          h('span', { class: 'sep' }, '›'),
+          h('span', { class: 'chip sub-role crumb-sub' }, icon('robot'), trail.subagentLabel),
+        ]
+      : [];
+
     if (!model) {
-      this.crumbs.replaceChildren();
+      replace(this.crumbs, ...prefix);
       return;
     }
     if (!this.focus) {
       const goals = model.goals.size;
-      this.crumbs.replaceChildren(
-        h(
-          'span',
-          { class: 'muted' },
-          `${plural(goals, 'goal')} · ${plural(model.actions, 'action')}`,
-        ),
+      const summaryParts = [
+        plural(goals, 'goal'),
+        plural(model.actions, 'action'),
+        model.subagents.length > 0 ? plural(model.subagents.length, 'subagent') : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      replace(
+        this.crumbs,
+        ...prefix,
+        trail && h('span', { class: 'sep' }, '·'),
+        h('span', { class: 'muted' }, summaryParts),
       );
       return;
     }
     const path = [...ancestors(model, this.focus), this.focus];
     replace(
       this.crumbs,
+      ...prefix,
+      trail && h('span', { class: 'sep' }, '·'),
       h(
         'button',
         {
@@ -587,7 +731,7 @@ export class Viewer {
           title: 'Show the whole tree again',
           onclick: () => this.setFocus(undefined),
         },
-        'Whole tree',
+        trail ? 'Subagent tree' : 'Whole tree',
       ),
       path.map((key) => [
         h('span', { class: 'sep' }, '›'),

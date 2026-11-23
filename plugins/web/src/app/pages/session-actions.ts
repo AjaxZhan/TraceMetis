@@ -2,8 +2,10 @@ import type { Action, ActionKind } from '@tracemetis/core';
 import {
   AGENT_NAMES,
   type ActionDetail,
+  type AgentFormat,
   type SessionActions,
   type SessionEntry,
+  type SubagentSummary,
 } from '../../shared/protocol.js';
 import { api } from '../api.js';
 import { clock, h, modal, plural, relative, replace, stamp, type Child } from '../dom.js';
@@ -82,13 +84,52 @@ function content(a: Action, query: string): HTMLElement {
   );
 }
 
+interface ActionsModalOptions {
+  readonly base: string;
+  readonly initial: SessionEntry;
+  readonly subagentRole?: string;
+  readonly allowReload?: (session: SessionEntry) => boolean;
+}
+
 /**
  * Shows the actions converted from a session's log, the units an analysis groups into goals,
  * without starting one. An action opens to the events it was made of.
  */
 export function showSessionActions(entry: SessionEntry) {
-  const base = `/api/sessions/${encodeURIComponent(entry.id)}/actions`;
-  let session = entry;
+  openActionsModal({
+    base: `/api/sessions/${encodeURIComponent(entry.id)}/actions`,
+    initial: entry,
+    allowReload: isActive,
+  });
+}
+
+/** Shows the converted action flow of a delegated subagent's own trajectory log. */
+export function showSubagentActions(
+  analysisId: string,
+  subagent: SubagentSummary,
+  format: AgentFormat = 'claude-code',
+) {
+  const title = subagent.agentType
+    ? `[${subagent.agentType}] ${subagent.description}`
+    : subagent.description;
+  openActionsModal({
+    base: `/api/analyses/${encodeURIComponent(analysisId)}/subagents/${encodeURIComponent(subagent.id)}/actions`,
+    initial: {
+      id: `${analysisId}:${subagent.id}`,
+      format,
+      path: '',
+      title,
+      parentSession: analysisId,
+      origin: 'import',
+      analyses: subagent.analysis ? [subagent.analysis.id] : [],
+    },
+    ...(subagent.agentType ? { subagentRole: subagent.agentType } : {}),
+  });
+}
+
+function openActionsModal(options: ActionsModalOptions) {
+  const { base } = options;
+  let session = options.initial;
   let actions: readonly Action[] = [];
   let loaded = false;
   let limit = PAGE;
@@ -153,7 +194,11 @@ export function showSessionActions(entry: SessionEntry) {
       ),
       list,
     ),
-    { title: entry.title ?? 'Untitled session', wide: true, className: 'session-actions' },
+    {
+      title: options.initial.title ?? 'Untitled session',
+      wide: true,
+      className: 'session-actions',
+    },
   );
   search.focus();
 
@@ -165,22 +210,27 @@ export function showSessionActions(entry: SessionEntry) {
         'div',
         { class: 'sa-facts' },
         h('span', { class: `chip agent ${session.format}` }, AGENT_NAMES[session.format]),
-        session.parentSession && h('span', { class: 'chip' }, 'subagent'),
-        c && h('span', null, plural(c.actions, 'action')),
+        (session.parentSession || options.subagentRole) && h('span', { class: 'chip' }, 'subagent'),
+        options.subagentRole &&
+          h('span', { class: 'chip sub-role' }, icon('robot'), options.subagentRole),
+        c
+          ? h('span', null, plural(c.actions, 'action'))
+          : loaded && h('span', null, plural(actions.length, 'action')),
         c && h('span', null, plural(c.userMessages, 'user message')),
         c && h('span', null, plural(c.events, 'event')),
         session.startedAt && h('span', null, `Started ${stamp(session.startedAt)}`),
         session.updatedAt &&
           h('span', { title: stamp(session.updatedAt) }, `Updated ${relative(session.updatedAt)}`),
       ),
-      h(
-        'div',
-        { class: 'sa-path', title: session.path },
-        icon('note'),
-        h('span', null, session.path),
-      ),
+      session.path &&
+        h(
+          'div',
+          { class: 'sa-path', title: session.path },
+          icon('note'),
+          h('span', null, session.path),
+        ),
     );
-    reload.hidden = !isActive(session);
+    reload.hidden = !(options.allowReload?.(session) ?? false);
   }
 
   const setKind = (kind: typeof filter.kind) => {

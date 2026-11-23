@@ -146,6 +146,7 @@ export function analysisData(snapshot: AnalysisSnapshot): AnalysisData {
     ...(snapshot.presentation ? { presentation: snapshot.presentation } : {}),
     ...(snapshot.pendingDetails ? { pendingDetails: snapshot.pendingDetails } : {}),
     ...(snapshot.skippedDetails ? { skippedDetails: snapshot.skippedDetails } : {}),
+    ...(snapshot.subagents?.length ? { subagents: snapshot.subagents } : {}),
   };
 }
 
@@ -217,6 +218,8 @@ class AnalysisStream {
         ...(after.pendingDetails ? { pendingDetails: after.pendingDetails } : {}),
         ...(after.skippedDetails ? { skippedDetails: after.skippedDetails } : {}),
       });
+    if (JSON.stringify(after.subagents ?? []) !== JSON.stringify(before.subagents ?? []))
+      this.write({ type: 'subagents', subagents: after.subagents ?? [] });
     if (JSON.stringify(after.summary) !== JSON.stringify(before.summary))
       this.write({ type: 'summary', summary: after.summary });
   }
@@ -290,6 +293,25 @@ export async function startWebServer(
   async function api(req: IncomingMessage, res: ServerResponse, path: string[]) {
     const method = req.method ?? 'GET';
     const [resource, id, sub, arg] = path;
+    if (resource === 'analyses' && id && sub === 'subagents' && arg) {
+      const action = path[4];
+      if (method === 'GET' && action === 'actions' && path.length === 5) {
+        if (!host.subagentActions) throw new HostError('Subagent actions are unavailable', 501);
+        return json(res, 200, await host.subagentActions(id, arg));
+      }
+      if (method === 'GET' && action === 'actions' && path.length === 6) {
+        if (!host.subagentActionDetail)
+          throw new HostError('Subagent actions are unavailable', 501);
+        const index = Number(path[5]);
+        if (!Number.isSafeInteger(index) || index < 1) throw new HostError('Invalid action index');
+        return json(res, 200, await host.subagentActionDetail(id, arg, index));
+      }
+      if (method === 'POST' && action === 'analyze' && path.length === 5) {
+        await body(req);
+        if (!host.analyzeSubagent) throw new HostError('Subagent analysis is unavailable', 501);
+        return json(res, 202, await host.analyzeSubagent(id, arg));
+      }
+    }
     const route = `${method} ${[
       resource,
       id && (resource === 'analyses' || (resource === 'sessions' && sub) ? ':id' : id),
