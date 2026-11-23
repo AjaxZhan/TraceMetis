@@ -11,14 +11,16 @@ import {
   type TraceEvent,
 } from '@tracemetis/runtime';
 import { acceptedDetails, wantsDetail } from '@tracemetis/presentation';
-import { documentFacts } from '@tracemetis/trajectory';
+import { documentFacts, extractSubagents } from '@tracemetis/trajectory';
 import {
   renderStaticPage,
   viewAnalysis,
   type AgentFormat,
   type AgentUsage,
+  type AnalysisData,
   type AnalysisStage,
   type AnalysisSummary,
+  type SubagentSummary,
 } from '@tracemetis/web';
 import { RunReader } from './frames.js';
 import { writeText } from './goal-run.js';
@@ -301,6 +303,10 @@ export async function renderAnalysisPage(
   directory: string,
   summary: Partial<AnalysisSummary> = {},
   reader?: RunReader,
+  extra?: {
+    readonly subagents?: readonly SubagentSummary[];
+    readonly childAnalyses?: readonly AnalysisData[];
+  },
 ): Promise<string> {
   const view = await analysisView(directory, reader);
   const agents = summary.agents ?? agentUsage(await readAnalysisFiles(directory));
@@ -309,19 +315,49 @@ export async function renderAnalysisPage(
   const title =
     summary.title ?? (named ? `${named} · TraceMetis` : 'TraceMetis · ' + basename(directory));
   const { id, mode, state, format, phase } = summary;
+  let fallbackSubagents: readonly SubagentSummary[] = [];
+  if (!extra?.subagents) {
+    try {
+      fallbackSubagents = extractSubagents(view.actions, view.events).map(
+        (sa): SubagentSummary => ({
+          id: sa.id,
+          actionIndex: sa.actionIndex,
+          ...(sa.reportActionIndex !== undefined
+            ? { reportActionIndex: sa.reportActionIndex }
+            : {}),
+          ...(sa.agentType ? { agentType: sa.agentType } : {}),
+          description: sa.description,
+          ...(sa.nativeAgentId ? { nativeAgentId: sa.nativeAgentId } : {}),
+          ...(sa.model ? { model: sa.model } : {}),
+          status: sa.status,
+          ...(sa.prompt ? { prompt: sa.prompt } : {}),
+          ...(sa.report ? { report: sa.report } : {}),
+          ...(sa.usage ? { stats: { ...sa.usage } } : {}),
+        }),
+      );
+    } catch {
+      fallbackSubagents = [];
+    }
+  }
+  const subagents: readonly SubagentSummary[] = extra?.subagents ?? fallbackSubagents;
   return renderStaticPage({
     title,
     generatedAt: view.timeline?.at(-1)?.committedAt ?? new Date().toISOString(),
     analyses: [
-      viewAnalysis(view, {
-        title,
-        ...(id ? { id } : {}),
-        ...(mode ? { mode } : {}),
-        ...(state ? { state } : {}),
-        ...(format ? { format } : {}),
-        ...(phase ? { phase } : {}),
-        ...(agents.length ? { agents } : {}),
-      }),
+      viewAnalysis(
+        view,
+        {
+          title,
+          ...(id ? { id } : {}),
+          ...(mode ? { mode } : {}),
+          ...(state ? { state } : {}),
+          ...(format ? { format } : {}),
+          ...(phase ? { phase } : {}),
+          ...(agents.length ? { agents } : {}),
+        },
+        subagents,
+      ),
+      ...(extra?.childAnalyses ?? []),
     ],
   });
 }

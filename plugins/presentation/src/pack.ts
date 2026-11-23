@@ -64,6 +64,7 @@ const zh = {
   same: (f: string) => `（和 ${f} 内容相同）`,
   long: (n: number, by: string) => `（${n} 字，动作 ${by} 写出）`,
   others: '### 其他相关文件（只列名字）',
+  reports: '### 子 Agent 汇报',
   touched: (by: string, first: number) => `（这个节点的动作 ${by} 改过，最早由动作 ${first} 写出）`,
   deeper: (by: string) => `（下面各层的动作 ${by} 写出）`,
   read: (by: string) => `（这个节点的动作 ${by} 读过）`,
@@ -108,6 +109,7 @@ const en: typeof zh = {
   same: (f) => ` (same content as ${f})`,
   long: (n, by) => ` (${n} characters, written by action ${by})`,
   others: '### Other related files (names only)',
+  reports: '### Subagent reports',
   touched: (by, first) =>
     ` (changed by action ${by} of this node, first written by action ${first})`,
   deeper: (by) => ` (written by action ${by} of the levels below)`,
@@ -215,9 +217,18 @@ export function makePack(input: {
   const firstWriter = new Map<string, number>();
   facts.forEach((f, i) => f.writes.forEach((p) => firstWriter.has(p) || firstWriter.set(p, i + 1)));
   const contents = new Map<string, string>();
-  for (const d of input.files?.documents ?? [])
-    if (d.op !== 'agent_report' && d.paths.length === 1 && d.content)
+  const agentReports = new Map<number, { who: string; content: string }[]>();
+  for (const d of input.files?.documents ?? []) {
+    if (d.op === 'agent_report' && d.content) {
+      const who = d.path.replace(/^@subagent\//u, '').replace(/\.md$/u, '');
+      agentReports.set(d.action, [
+        ...(agentReports.get(d.action) ?? []),
+        { who, content: d.content },
+      ]);
+    } else if (d.op !== 'agent_report' && d.paths.length === 1 && d.content) {
       contents.set(d.path, d.content);
+    }
+  }
   const known = new Map<string, string>();
   for (const p of [...contents.keys(), ...facts.flatMap((f) => [...f.writes, ...f.reads])])
     if (!known.has(basename(p))) known.set(basename(p), p);
@@ -349,6 +360,21 @@ export function makePack(input: {
       );
     }
     if (inline.length) out.push('', t.files, '', t.filesNote, '', ...inline);
+    const reportBlocks: string[] = [];
+    for (const s of mine) {
+      for (const r of agentReports.get(s) ?? []) {
+        const size = chars(r.content);
+        if (used + Math.min(size, 12_000) > MAX_INLINE) break;
+        const cut = head(r.content, 12_000);
+        used += chars(cut);
+        reportBlocks.push(
+          `<subagent_report who="${r.who}" action="${t.writtenBy(String(s))}">\n${cut.trimEnd()}\n` +
+            (size > 12_000 ? t.more(size - 12_000) + '\n' : '') +
+            '</subagent_report>',
+        );
+      }
+    }
+    if (reportBlocks.length) out.push('', t.reports, '', ...reportBlocks);
     const outside = (f: string) => !wrote.has(f) && !touched.has(f);
     const deeper = [...files(steps(id, true), 'writes')].filter(([f]) => outside(f));
     const read = [...files(mine, 'reads')].filter(([f]) => outside(f));

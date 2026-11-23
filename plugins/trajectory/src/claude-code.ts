@@ -4,6 +4,7 @@ import { relativeTo } from './documents.js';
 import { contentText, object, string, type JsonObject } from './json.js';
 import { jsonlSource, recordSourceDirectory, type Decode, type Observation } from './jsonl.js';
 import { sourcePlugin } from './plugin.js';
+import { parseTaskNotification } from './subagents.js';
 import { workbuddyRecords } from './workbuddy-log.js';
 
 /** What the person typed. Harness wrappers start with a tag; list content carries tool results. */
@@ -36,9 +37,63 @@ function callText(name: string, input: JsonObject, root: string | undefined): st
         ? items.map((x) => (object(x) && string(x.content)) || '').join(' / ')
         : '';
     }
+    case 'Agent':
+    case 'Task': {
+      const kind = s('subagent_type') ?? s('agent_type');
+      const desc = s('description') ?? s('name');
+      const prompt = s('prompt');
+      if (kind && desc) return `[${kind}] ${desc}`;
+      if (desc) return desc;
+      if (kind && prompt) return `[${kind}] ${head(prompt, 140)}`;
+      return head(prompt ?? JSON.stringify(input), 200);
+    }
+    case 'SendMessage': {
+      const to = s('to') ?? s('recipient');
+      const msg = s('summary') ?? s('message') ?? s('content');
+      return (
+        [to && '→ ' + to, msg && head(msg, 140)].filter(Boolean).join(': ') ||
+        head(JSON.stringify(input), 200)
+      );
+    }
     default:
       return head(JSON.stringify(input), 200);
   }
+}
+
+function notificationObservation(
+  key: string,
+  agent: string,
+  text: string,
+): Observation | undefined {
+  const note = parseTaskNotification(text);
+  if (!note) return undefined;
+  const who = note.taskId ?? 'subagent';
+  const body = note.result ?? note.summary ?? '';
+  const usage: JsonObject | undefined = note.usage
+    ? {
+        ...(note.usage.totalTokens !== undefined ? { totalTokens: note.usage.totalTokens } : {}),
+        ...(note.usage.toolUses !== undefined ? { toolUses: note.usage.toolUses } : {}),
+        ...(note.usage.durationMs !== undefined ? { durationMs: note.usage.durationMs } : {}),
+      }
+    : undefined;
+  const input: JsonObject = {
+    who,
+    ...(note.toolUseId ? { toolUseId: note.toolUseId } : {}),
+    ...(note.status ? { status: note.status } : {}),
+    ...(note.summary ? { summary: note.summary } : {}),
+    ...(usage ? { usage } : {}),
+    text: head(body, 12_000),
+  };
+  return {
+    key,
+    agent,
+    kind: 'tool-call',
+    payload: {
+      name: 'AgentReport',
+      input,
+      label: `子 Agent ${who} 回报：${head(note.summary ? `${note.summary} — ${body}` : body, 240)}`,
+    },
+  };
 }
 
 const decode: Decode = (row, state, { offset, filename }) => {
@@ -57,6 +112,15 @@ const decode: Decode = (row, state, { offset, filename }) => {
     state.session = session;
     delete state.claudeTurns;
     delete state.turn;
+  }
+  if (row.type === 'attachment' && object(row.attachment)) {
+    const promptText = string(row.attachment.prompt);
+    if (!promptText) return [];
+    const native = string(row.uuid);
+    const base = native ? 'uuid:' + encodeURIComponent(native) : 'byte:' + offset;
+    const agent = string(row.agentId) ?? /^agent-(.+)\.jsonl$/.exec(filename)?.[1] ?? 'main';
+    const note = notificationObservation(base + '/0', agent, promptText);
+    return note ? [note] : [];
   }
   if (row.type !== 'user' && row.type !== 'assistant') return [];
   if (!object(row.message)) throw new Error('Missing Claude Code message');
@@ -88,6 +152,13 @@ const decode: Decode = (row, state, { offset, filename }) => {
         if (typeof block.text !== 'string') throw new Error('Invalid text block');
         if (!block.text.trim()) break;
         const internal = user && !userText(content);
+        if (internal) {
+          const note = notificationObservation(key, agent, block.text);
+          if (note) {
+            events.push(note);
+            break;
+          }
+        }
         events.push({
           ...event,
           kind: internal ? 'unknown' : user ? 'user-message' : 'assistant-message',
@@ -120,6 +191,29 @@ const decode: Decode = (row, state, { offset, filename }) => {
       case 'tool_result': {
         if (!string(block.tool_use_id)) throw new Error('Invalid tool result');
         const text = contentText(block.content);
+        const toolRes = object(row.toolUseResult) ? row.toolUseResult : undefined;
+        const agentId = toolRes ? string(toolRes.agentId) : undefined;
+        const meta: JsonObject | undefined =
+          toolRes &&
+          (agentId ||
+            typeof toolRes.isAsync === 'boolean' ||
+            typeof toolRes.totalTokens === 'number' ||
+            typeof toolRes.totalToolUseCount === 'number' ||
+            typeof toolRes.totalDurationMs === 'number')
+            ? {
+                ...(agentId ? { agentId } : {}),
+                ...(typeof toolRes.isAsync === 'boolean' ? { isAsync: toolRes.isAsync } : {}),
+                ...(typeof toolRes.totalTokens === 'number'
+                  ? { totalTokens: toolRes.totalTokens }
+                  : {}),
+                ...(typeof toolRes.totalToolUseCount === 'number'
+                  ? { totalToolUseCount: toolRes.totalToolUseCount }
+                  : {}),
+                ...(typeof toolRes.totalDurationMs === 'number'
+                  ? { totalDurationMs: toolRes.totalDurationMs }
+                  : {}),
+              }
+            : undefined;
         events.push({
           ...event,
           kind: 'tool-result',
@@ -128,6 +222,7 @@ const decode: Decode = (row, state, { offset, filename }) => {
           payload: {
             output: block.content ?? null,
             ...(typeof block.is_error === 'boolean' ? { isError: block.is_error } : {}),
+            ...(meta ? { meta } : {}),
           },
         });
         break;

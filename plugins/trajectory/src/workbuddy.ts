@@ -35,6 +35,12 @@ function label(name: string, input: JsonObject): string | undefined {
       return s('toolName');
     case 'ToolSearch':
       return texts(input.tool_names, 'name') ?? texts(input.queries, 'query');
+    case 'Task':
+    case 'Agent': {
+      const kind = s('subagent_type') ?? s('agent_type');
+      const desc = s('description');
+      return [kind && `[${kind}]`, desc].filter(Boolean).join(' ') || undefined;
+    }
     case 'TaskCreate':
       return s('subject');
     case 'TaskUpdate':

@@ -7,6 +7,7 @@ import type {
   TimelineFrame,
 } from '@tracemetis/core';
 import { reduceSiblingDag } from '../../shared/flow.js';
+import type { SubagentSummary } from '../../shared/protocol.js';
 
 export interface GoalNode {
   readonly key: string;
@@ -22,6 +23,10 @@ export interface GoalNode {
   readonly direct: readonly number[];
   /** The user messages among `direct`. */
   readonly users: readonly number[];
+  /** Delegated subagent invocations among `direct`. */
+  readonly subagents: readonly SubagentSummary[];
+  /** Delegated subagent invocations in this goal and its descendants. */
+  readonly totalSubagents: number;
   /** Actions of the goal and its descendants. */
   readonly total: number;
   readonly descendants: number;
@@ -42,6 +47,7 @@ export interface ConstraintNode {
   readonly title: string;
   readonly result?: string;
   readonly direct: readonly number[];
+  readonly subagents: readonly SubagentSummary[];
 }
 
 export interface TreeModel {
@@ -56,6 +62,8 @@ export interface TreeModel {
   /** Owner key by 1-based action index, for actions the frame covers. */
   readonly owner: ReadonlyMap<number, string | null>;
   readonly actions: number;
+  /** Subagents invoked within `frame.actions.to`. */
+  readonly subagents: readonly SubagentSummary[];
   /** `a>b` when a transitively-reduced relation orders sibling a before sibling b. */
   readonly ordered: ReadonlySet<string>;
   /** Grouping tag per goal key so collapsed list stubs never mix ordered chains with unrelated items. */
@@ -84,6 +92,7 @@ export function buildModel(
   frame: TimelineFrame,
   index: number,
   actions: readonly Action[],
+  allSubagents: readonly SubagentSummary[] = [],
 ): TreeModel {
   const { snapshot, labels } = frame;
   const actionIndex = new Map(actions.map((action, i) => [action.id, i + 1]));
@@ -103,6 +112,13 @@ export function buildModel(
     if (target) direct.set(key!, [...(direct.get(key!) ?? []), at]);
   }
   for (const list of direct.values()) list.sort((a, b) => a - b);
+
+  const visibleSubagents = allSubagents.filter((sa) => sa.actionIndex <= frame.actions.to);
+  const directSubagents = new Map<string, SubagentSummary[]>();
+  for (const sa of visibleSubagents) {
+    const key = owner.get(sa.actionIndex);
+    if (key) directSubagents.set(key, [...(directSubagents.get(key) ?? []), sa]);
+  }
 
   const children = new Map<string | null, string[]>();
   for (const goal of snapshot.goals) {
@@ -127,6 +143,7 @@ export function buildModel(
     {
       total: number;
       descendants: number;
+      totalSubagents: number;
       first: number;
       execFirst: number;
       latest: number;
@@ -138,9 +155,11 @@ export function buildModel(
     seen.add(id);
     const goal = goals.get(id)!;
     const own = direct.get(goalKey(id)) ?? [];
+    const ownSubs = directSubagents.get(goalKey(id)) ?? [];
     const ownExec = own.find((i) => actions[i - 1]?.kind !== 'user') ?? Infinity;
     let total = own.length;
     let descendants = 0;
+    let totalSubagents = ownSubs.length;
     let first = own[0] ?? Infinity;
     let execFirst = ownExec;
     let latest = own.at(-1) ?? 0;
@@ -151,12 +170,13 @@ export function buildModel(
       if (!s) continue;
       total += s.total;
       descendants += s.descendants + 1;
+      totalSubagents += s.totalSubagents;
       first = Math.min(first, s.first);
       execFirst = Math.min(execFirst, s.execFirst);
       latest = Math.max(latest, s.latest);
       trouble ||= s.trouble;
     }
-    stats.set(id, { total, descendants, first, execFirst, latest, trouble });
+    stats.set(id, { total, descendants, totalSubagents, first, execFirst, latest, trouble });
   };
   for (const id of goals.keys()) visit(id, new Set());
 
@@ -199,6 +219,8 @@ export function buildModel(
       depth,
       direct: own,
       users: own.filter((i) => actions[i - 1]?.kind === 'user'),
+      subagents: directSubagents.get(goalKey(id)) ?? [],
+      totalSubagents: s.totalSubagents,
       total: s.total,
       descendants: s.descendants,
       first: s.first,
@@ -224,6 +246,7 @@ export function buildModel(
       title: label?.title || constraint.description,
       ...(label?.result ? { result: label.result } : {}),
       direct: direct.get(constraintKey(constraint.id)) ?? [],
+      subagents: directSubagents.get(constraintKey(constraint.id)) ?? [],
     });
   }
 
@@ -238,6 +261,7 @@ export function buildModel(
     global: (scoped.get(null) ?? []).map(constraintKey),
     owner,
     actions: frame.actions.to,
+    subagents: visibleSubagents,
     ordered,
     unitGroup,
   };

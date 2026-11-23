@@ -37,14 +37,20 @@ const AGENT_TOOLS: Readonly<Record<string, string>> = {
 
 function agentCall(name: string, args: JsonValue | undefined): string {
   const a = typeof args === 'string' && args.startsWith('{') ? record(toolArguments(args)) : {};
-  const who = String(a.task_name || a.target || '');
+  const who = String(a.task_name || a.nickname || a.target || a.agent_role || '');
+  const brief = head(
+    String(a.message ?? a.prompt ?? a.instructions ?? a.task ?? '')
+      .replace(/\s+/gu, ' ')
+      .trim(),
+    96,
+  );
   const seconds = (ms: JsonValue | undefined) => Math.floor(Number(ms || 0) / 1000);
   switch (name) {
     case 'spawn_agent':
-      return `开子 Agent ${who}`.trim();
+      return (`开子 Agent ${who}`.trim() + (brief ? `：${brief}` : '')).trim();
     case 'send_message':
     case 'followup_task':
-      return `给子 Agent ${who} 发消息`.trim();
+      return (`给子 Agent ${who} 发消息`.trim() + (brief ? `：${brief}` : '')).trim();
     case 'interrupt_agent':
       return `打断子 Agent ${who}`.trim();
     case 'wait_agent':

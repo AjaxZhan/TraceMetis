@@ -1,9 +1,10 @@
 import type { TraceEvent } from '@tracemetis/core';
-import { AGENT_NAMES, type AnalysisData } from '../shared/protocol.js';
+import { AGENT_NAMES, type AnalysisData, type SubagentSummary } from '../shared/protocol.js';
 import { decodeFrames } from '../shared/timeline.js';
 import { agentStrip } from './agents.js';
 import { h, stamp } from './dom.js';
-import { Viewer } from './viewer/viewer.js';
+import { icon } from './icons.js';
+import { Viewer, type ViewerViewState } from './viewer/viewer.js';
 
 export interface EmbeddedPage {
   readonly title: string;
@@ -15,13 +16,18 @@ export interface EmbeddedPage {
 export function mountStatic(root: HTMLElement, page: EmbeddedPage) {
   document.body.classList.add('static');
   const main = h('main', { class: 'page page-analysis' });
+  const topLevel = page.analyses
+    .map((a, index) => ({ a, index }))
+    .filter(({ a }) => !a.summary.parentAnalysis);
+  const choices = topLevel.length ? topLevel : page.analyses.map((a, index) => ({ a, index }));
+  const byId = new Map(page.analyses.map((a) => [a.summary.id, a]));
   const picker =
-    page.analyses.length > 1
+    choices.length > 1
       ? h(
           'select',
           { class: 'picker', 'aria-label': 'Session' },
-          page.analyses.map((a, i) =>
-            h('option', { value: String(i) }, a.summary.title ?? a.summary.id),
+          choices.map(({ a, index }) =>
+            h('option', { value: String(index) }, a.summary.title ?? a.summary.id),
           ),
         )
       : null;
@@ -42,8 +48,15 @@ export function mountStatic(root: HTMLElement, page: EmbeddedPage) {
     main,
   );
 
+  const stack: {
+    data: AnalysisData;
+    parentGoal?: string | undefined;
+    subagentLabel: string;
+    savedState: ViewerViewState;
+  }[] = [];
   let viewer: Viewer | undefined;
-  const show = (data: AnalysisData) => {
+
+  const show = (data: AnalysisData, restore?: ViewerViewState) => {
     viewer?.destroy();
     const events = new Map<string, TraceEvent>((data.events ?? []).map((e) => [e.id, e]));
     viewer = new Viewer({
@@ -57,13 +70,39 @@ export function mountStatic(root: HTMLElement, page: EmbeddedPage) {
           events: action.eventIds.flatMap((id) => (events.has(id) ? [events.get(id)!] : [])),
         };
       },
+      openSubagentTree: (sa: SubagentSummary, parentGoalTitle?: string) => {
+        const child = sa.analysis ? byId.get(sa.analysis.id) : undefined;
+        if (!child || !viewer) return;
+        stack.push({
+          data,
+          parentGoal: parentGoalTitle,
+          subagentLabel: sa.agentType ? `[${sa.agentType}] ${sa.description}` : sa.description,
+          savedState: viewer.saveViewState(),
+        });
+        show(child);
+      },
     });
+    const pop = () => {
+      const prev = stack.pop();
+      if (prev) show(prev.data, prev.savedState);
+    };
+    const top = stack.at(-1);
+    if (top) {
+      viewer.setParentTrail({
+        parentLabel: stack.length > 1 ? 'Parent tree' : 'Main tree',
+        ...(top.parentGoal ? { parentGoal: top.parentGoal } : {}),
+        subagentLabel: top.subagentLabel,
+        onBack: pop,
+      });
+    }
     const s = data.summary;
+    const displayTitle = top?.subagentLabel ?? s.title ?? s.id;
     main.replaceChildren(
       h(
         'div',
         { class: 'analysis-head' },
-        h('h1', null, s.title ?? s.id),
+        top && h('span', { class: 'chip sub-role' }, icon('robot'), 'subagent'),
+        h('h1', null, displayTitle),
         s.format && h('span', { class: 'chip agent' }, AGENT_NAMES[s.format]),
         h(
           'span',
@@ -79,10 +118,15 @@ export function mountStatic(root: HTMLElement, page: EmbeddedPage) {
       actions: data.actions,
       frames: decodeFrames(data.frames),
       presentation: data.presentation,
+      subagents: data.subagents,
     });
+    if (restore) viewer.restoreViewState(restore);
     viewer.element.focus();
   };
-  picker?.addEventListener('change', () => show(page.analyses[Number(picker.value)]!));
-  if (page.analyses[0]) show(page.analyses[0]);
+  picker?.addEventListener('change', () => {
+    stack.length = 0;
+    show(page.analyses[Number(picker.value)]!);
+  });
+  if (choices[0]) show(choices[0].a);
   else main.append(h('p', { class: 'hint' }, 'This page contains no analyses.'));
 }

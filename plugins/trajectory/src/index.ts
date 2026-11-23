@@ -22,3 +22,12 @@ export {
   type TrajectorySession,
   type TrajectoryUpdate,
 } from './checkpoint.js';
+export {
+  extractSubagents,
+  parseSubagentOutput,
+  parseTaskNotification,
+  resolveSubagentLogs,
+  type ExtractedSubagent,
+  type ResolvedSubagent,
+  type SubagentUsage,
+} from './subagents.js';

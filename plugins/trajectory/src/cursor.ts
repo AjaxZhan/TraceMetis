@@ -10,7 +10,7 @@ import {
 } from './cursor-log.js';
 import { discoverCursor } from './discover.js';
 import { relativeTo } from './documents.js';
-import { object, string, type JsonObject } from './json.js';
+import { object, string, toolArguments, type JsonObject } from './json.js';
 import { jsonlSource, recordSourceDirectory, type Decode, type Observation } from './jsonl.js';
 import { sourcePlugin } from './plugin.js';
 
@@ -41,14 +41,26 @@ function label(name: string, input: JsonObject, root: string | undefined): strin
           .join(' ') || undefined
       );
     case 'CallDynamicTool': {
+      if (s('namespace') === 'cursor' && s('toolName') === 'Task') {
+        const args = toolArguments(input.arguments);
+        if (object(args)) {
+          const kind = string(args.subagent_type);
+          const desc =
+            string(args.description) ?? (string(args.prompt) && clip(string(args.prompt)!));
+          return [kind && `[${kind}]`, desc].filter(Boolean).join(' ') || 'Task';
+        }
+      }
       const details = object(input.mcpDetails) ? string(input.mcpDetails.description) : undefined;
       const tool = [s('namespace'), s('toolName')].filter(Boolean).join(' ');
       return [tool, details].filter(Boolean).join(': ') || undefined;
     }
     case 'GetDynamicTools':
       return s('namespace') ?? s('pattern');
-    case 'Task':
-      return s('description');
+    case 'Task': {
+      const kind = s('subagent_type');
+      const desc = s('description') ?? (s('prompt') && clip(s('prompt')!));
+      return [kind && `[${kind}]`, desc].filter(Boolean).join(' ') || undefined;
+    }
     case 'WebSearch':
       return s('search_term');
     case 'WebFetch':
@@ -121,10 +133,20 @@ function decoder(origin: CursorOrigin, start: number): Decode {
           if (!name) throw new Error('Invalid tool call');
           const input = block.input ?? null;
           const text = object(input) ? label(name, input, state.sourceDirectory) : undefined;
+          const isCursorTask =
+            name === 'CallDynamicTool' &&
+            object(input) &&
+            string(input.namespace) === 'cursor' &&
+            string(input.toolName) === 'Task';
           events.push({
             key,
             kind: 'tool-call',
-            payload: { name, input, ...(text ? { label: text } : {}) },
+            payload: {
+              name,
+              input,
+              ...(isCursorTask ? { tool: 'Task' } : {}),
+              ...(text ? { label: text } : {}),
+            },
             ...timestamp,
           });
           break;
