@@ -9,6 +9,7 @@ import {
   encodeFrames,
   reduceSiblingDag,
   renderStaticPage,
+  solveOrientLayout,
   startWebServer,
   type AnalysisEvent,
   type AnalysisSnapshot,
@@ -16,6 +17,7 @@ import {
   type DetailRequest,
   type HealthTarget,
   type HostEvent,
+  type OrientNodeInput,
   type ServiceEvent,
   type StartAnalysesRequest,
   type Theme,
@@ -607,4 +609,73 @@ test('sibling flow keeps ordered chains whole, reduces transitive edges and deco
       { kind: 'slot', slotIndex: 3 },
     ],
   });
+});
+
+test('dynamic child orientation widens towering sub-goals while guarding flat strips, runner-ups and vertical-wraps-horizontal', () => {
+  const mkNode = (
+    key: string,
+    childKeys: readonly string[],
+    open = childKeys.length > 0,
+    edges: readonly [number, number][] = [],
+  ): OrientNodeInput => ({
+    key,
+    hasChildren: childKeys.length > 0,
+    open,
+    title: '目标节点标题',
+    hasResult: true,
+    constraintCount: 0,
+    slots: open ? childKeys.map((ck) => ({ kind: 'goal' as const, key: ck })) : [],
+    units: open ? buildFlowUnits(childKeys.length, edges, (i) => i) : [],
+  });
+
+  // 1. Towering outlier sibling (`g18`) next to two compact `d1` siblings flips to horizontal,
+  //    while a 6-leaf flat sibling (`flat`) stays vertical.
+  const outlierNodes = new Map<string, OrientNodeInput>();
+  outlierNodes.set('s1', mkNode('s1', []));
+  outlierNodes.set('s2', mkNode('s2', ['s2a', 's2b'], false));
+  const flatLeaves = ['f1', 'f2', 'f3', 'f4', 'f5', 'f6'];
+  for (const fk of flatLeaves) outlierNodes.set(fk, mkNode(fk, []));
+  outlierNodes.set('flat', mkNode('flat', flatLeaves, true));
+
+  const subParents = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'];
+  for (const pk of subParents) {
+    const kids = [`${pk}a`, `${pk}b`, `${pk}c`];
+    for (const kk of kids) outlierNodes.set(kk, mkNode(kk, []));
+    outlierNodes.set(pk, mkNode(pk, kids, true));
+  }
+  outlierNodes.set('g18', mkNode('g18', subParents, true));
+  outlierNodes.set('root', mkNode('root', ['s1', 's2', 'flat', 'g18'], true));
+
+  const res1 = solveOrientLayout({ roots: ['root'], nodes: outlierNodes });
+  assert.equal(res1.rowGoals.has('root'), true, 'top-level root is always horizontal');
+  assert.equal(res1.rowGoals.has('g18'), true, 'towering outlier sub-goal flips to horizontal');
+  assert.equal(res1.rowGoals.has('flat'), false, '6 flat leaf children stay vertical');
+  assert.ok((res1.boxes.get('g18')?.h ?? 9999) < 400, 'flipped g18 height becomes compact');
+
+  // 2. Dominated runner-up: if an un-flippable 10-slot sibling already holds the row at ~1700px,
+  //    flipping `g18` yields zero row-height reduction and must be reverted.
+  const dominatedNodes = new Map(outlierNodes);
+  const tenKids = Array.from({ length: 10 }, (_, i) => `t${i}`);
+  for (const tk of tenKids) {
+    const grand = [`${tk}a`, `${tk}b`];
+    for (const gk of grand) dominatedNodes.set(gk, mkNode(gk, []));
+    dominatedNodes.set(tk, mkNode(tk, grand, true));
+  }
+  dominatedNodes.set('unflippable', mkNode('unflippable', tenKids, true));
+  dominatedNodes.set('root', mkNode('root', ['unflippable', 'g18'], true));
+
+  const res2 = solveOrientLayout({ roots: ['root'], nodes: dominatedNodes });
+  assert.equal(res2.rowGoals.has('root'), true);
+  assert.equal(res2.rowGoals.has('unflippable'), false);
+  assert.equal(res2.rowGoals.has('g18'), false, 'dominated runner-up stays vertical');
+
+  // 3. Structural invariant: if a `d1` parent stays vertical (`> MAX_ROW_SLOTS`),
+  //    none of its `d2` children may flip to horizontal (no vertical-wraps-horizontal).
+  const nestedUnderCol = new Map(dominatedNodes);
+  const nineWithTallChild = [...tenKids.slice(0, 9), 'g18'];
+  nestedUnderCol.set('colParent', mkNode('colParent', nineWithTallChild, true));
+  nestedUnderCol.set('root2', mkNode('root2', ['colParent'], true));
+  const res3 = solveOrientLayout({ roots: ['root2'], nodes: nestedUnderCol });
+  assert.equal(res3.rowGoals.has('colParent'), false);
+  assert.equal(res3.rowGoals.has('g18'), false, 'child inside vertical parent never flips to row');
 });
