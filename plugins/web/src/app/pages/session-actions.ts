@@ -7,6 +7,7 @@ import {
   type SessionEntry,
   type SubagentSummary,
 } from '../../shared/protocol.js';
+import { toolParts } from '../../shared/trace.js';
 import { api } from '../api.js';
 import {
   clock,
@@ -20,7 +21,8 @@ import {
   type Child,
 } from '../dom.js';
 import { icon, type IconName } from '../icons.js';
-import { eventView } from '../viewer/detail.js';
+import { eventListView } from '../viewer/detail.js';
+import { inlineMarkdown } from '../viewer/markdown.js';
 import { isActive } from './start.js';
 
 const PAGE = 300;
@@ -37,22 +39,8 @@ const KINDS: readonly {
 ];
 const KIND = new Map(KINDS.map((k) => [k.kind, k]));
 
-const FAILED = / \[(\d+) failed\]$/;
+const FAILED = / \[(\d+) failed\]$/u;
 const failed = (a: Action) => a.kind === 'tool' && FAILED.test(a.description);
-
-/** A tool action reads `Tool ×N: input / input [K failed]`, as the conversion groups calls. */
-function toolParts(description: string) {
-  const failure = FAILED.exec(description);
-  const text = failure ? description.slice(0, failure.index) : description;
-  const colon = text.indexOf(': ');
-  const named = /^(\S+?)(?: ×(\d+))?$/.exec(colon > 0 ? text.slice(0, colon) : text);
-  return {
-    name: named?.[1],
-    calls: named?.[2] ? Number(named[2]) : 1,
-    input: named ? (colon > 0 ? text.slice(colon + 2) : '') : text,
-    failed: failure ? Number(failure[1]) : 0,
-  };
-}
 
 /** The text with every match of the lowercased query marked. */
 function marked(text: string, query: string): Child {
@@ -77,7 +65,8 @@ function content(a: Action, query: string): HTMLElement {
     h('span', { class: 'chip sa-agent', title: 'Agent ' + a.agentId }, a.agentId);
   const box = (...children: Child[]) =>
     h('div', { class: 'sa-text' }, h('div', { class: 'sa-clamp' }, ...children));
-  if (a.kind !== 'tool') return box(agent, marked(a.description, query));
+  if (a.kind !== 'tool')
+    return box(agent, query ? marked(a.description, query) : inlineMarkdown(a.description));
   const tool = toolParts(a.description);
   return box(
     agent,
@@ -409,7 +398,7 @@ function openActionsModal(options: ActionsModalOptions) {
           if (!open.has(n) || !events.isConnected) return;
           events.replaceChildren(
             d.events.length
-              ? h('ol', { class: 'events' }, d.events.map(eventView))
+              ? eventListView(d.events)
               : h('p', { class: 'muted small' }, 'No events are recorded for this action.'),
           );
         },

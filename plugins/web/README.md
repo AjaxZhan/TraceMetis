@@ -224,8 +224,12 @@ hatched segment on the timeline and an "Analyzing actions N–M…" indicator on
 
 Every committed batch is one frame (tree snapshot, box labels, action range, commit time).
 The timeline steps, scrubs and plays through frames at 0.5× to 8×; the keyboard uses `←`,
-`→`, `Home`, `End` and space (`/` searches, `f` focuses the selected goal). A live analysis follows new batches until you move away from
-the last frame; **Live** returns to it. Selecting a goal marks its actions on the timeline.
+`→`, `Home`, `End` and space (`/` searches, `f` focuses the selected goal, `d` and `t` show
+or hide the details and the timeline). Collapsing the timeline folds it into a bottom drawer
+strip that pulls up or clicks open in place; the seam beside the details drags wider or
+narrower and double-clicks back to its default width, and the layout is kept in the browser. A live analysis
+follows new batches until you move away from the last frame; **Live** returns to it. Selecting
+a goal marks its actions on the timeline.
 
 ## Static export
 

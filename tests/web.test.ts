@@ -3,14 +3,23 @@ import { request } from 'node:http';
 import { test, type TestContext } from 'node:test';
 import type { Action, Goal, GoalSnapshot, TimelineFrame } from '@tracemetis/core';
 import {
+  DEFAULT_DETAIL_WIDTH,
   HostError,
+  MAX_DETAIL_WIDTH,
+  MIN_DETAIL_WIDTH,
   buildFlowUnits,
+  clampDetailWidth,
   decodeFrames,
+  describeToolCall,
   encodeFrames,
+  formatToolResult,
+  looksLikeMarkdown,
+  parseViewerLayout,
   reduceSiblingDag,
   renderStaticPage,
   solveOrientLayout,
   startWebServer,
+  toolParts,
   type AnalysisEvent,
   type AnalysisSnapshot,
   type AnalysisSummary,
@@ -707,4 +716,96 @@ test('dynamic child orientation widens towering sub-goals while guarding flat st
   const res3 = solveOrientLayout({ roots: ['root2'], nodes: nestedUnderCol });
   assert.equal(res3.rowGoals.has('colParent'), false);
   assert.equal(res3.rowGoals.has('g18'), false, 'child inside vertical parent never flips to row');
+});
+
+test('viewer layout bounds clamp corrupt or oversized detail widths and keep canvas space', () => {
+  assert.equal(clampDetailWidth(Number.NaN, 1400), DEFAULT_DETAIL_WIDTH);
+  assert.equal(clampDetailWidth(Number.POSITIVE_INFINITY, 1400), DEFAULT_DETAIL_WIDTH);
+  assert.equal(clampDetailWidth(120, 1400), MIN_DETAIL_WIDTH);
+  // On a 1280px window, 60% (768px) caps a wider drag while leaving 512px for the tree.
+  assert.equal(clampDetailWidth(950, 1280), 768);
+  // On a 920px window, bodyWidth - 360 (560px) and 60% (552px) cap at 552px.
+  assert.equal(clampDetailWidth(800, 920), 552);
+  // On an ultrawide 2400px window, MAX_DETAIL_WIDTH (960px) caps prose width.
+  assert.equal(clampDetailWidth(1600, 2400), MAX_DETAIL_WIDTH);
+
+  assert.deepEqual(parseViewerLayout(null), {});
+  assert.deepEqual(parseViewerLayout('not json'), {});
+  assert.deepEqual(parseViewerLayout('[]'), {});
+  assert.deepEqual(parseViewerLayout('{"detailWidth":-50,"noDetail":"yes","noTimeline":1}'), {
+    detailWidth: MIN_DETAIL_WIDTH,
+  });
+  assert.deepEqual(parseViewerLayout('{"detailWidth":99999,"noDetail":true,"noTimeline":true}'), {
+    detailWidth: MAX_DETAIL_WIDTH,
+    noDetail: true,
+    noTimeline: true,
+  });
+});
+
+test('trace helpers parse tool calls, unwrap Codex exec chunks, and detect Markdown safely', () => {
+  assert.deepEqual(toolParts('Bash ×3: npm test / npm run lint [1 failed]'), {
+    name: 'Bash',
+    calls: 3,
+    input: 'npm test / npm run lint',
+    failed: 1,
+  });
+
+  assert.equal(
+    looksLikeMarkdown('## Summary\n- **Fixed** `viewer.ts`\n- Updated [doc](/a/b.md)'),
+    true,
+  );
+  assert.equal(looksLikeMarkdown('{"status":"ok","items":["**not markdown**"]}'), false);
+  assert.equal(
+    looksLikeMarkdown('diff --git a/foo.ts b/foo.ts\n--- a/foo.ts\n+++ b/foo.ts\n@@ -1,3 +1,3 @@'),
+    false,
+  );
+
+  const reportCall = describeToolCall({
+    payload: {
+      name: 'AgentReport',
+      input: { who: 'explorer', text: '### Result\nFound **3** files.' },
+      label: 'Subagent explorer report',
+    },
+  });
+  assert.equal(reportCall.name, 'AgentReport');
+  assert.equal(reportCall.badge, 'explorer');
+  assert.equal(reportCall.markdown, '### Result\nFound **3** files.');
+
+  const taskCall = describeToolCall({
+    payload: {
+      name: 'Task',
+      input: {
+        subagent_type: 'explore',
+        description: 'Inspect web UI',
+        prompt: 'Check **viewer**.',
+      },
+    },
+  });
+  assert.equal(taskCall.isSubagent, true);
+  assert.equal(taskCall.badge, 'explore');
+  assert.equal(taskCall.markdown, 'Check **viewer**.');
+
+  const codexResult = formatToolResult({
+    text: 'Script completed\nWall time 1.2 seconds\nOutput:\n\n{"chunk_id":"03739b","output":"\\n> test\\n✔ ok\\n"}',
+    payload: { isError: false },
+  });
+  assert.equal(codexResult.unwrapped, true);
+  assert.equal(codexResult.header, 'Script completed · Wall time 1.2 seconds');
+  assert.equal(codexResult.text, '> test\n✔ ok\n');
+  assert.equal(codexResult.renderMarkdown, false);
+
+  const truncatedCodex = formatToolResult({
+    text: 'Script completed\nWall time 0.5 seconds\nOutput:\n\nWarning: truncated output (original token count: 15539)\nTotal output lines: 1\n\n{"chunk_id":"4b5d36","output":"line 1\\nline 2"}',
+  });
+  assert.equal(truncatedCodex.unwrapped, true);
+  assert.equal(truncatedCodex.text, 'line 1\nline 2');
+
+  const subagentResult = formatToolResult(
+    {
+      text: '## Findings\n- **Timeline**: moved to bottom strip\n- **Trace**: rendered Markdown',
+    },
+    true,
+  );
+  assert.equal(subagentResult.renderMarkdown, true);
+  assert.equal(subagentResult.canToggleMarkdown, true);
 });
