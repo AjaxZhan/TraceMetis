@@ -15,27 +15,42 @@ tracemetis serve            # prints the address; Ctrl+C stops the service
 tracemetis serve --open     # also opens the browser
 ```
 
-| Page     | What it does                                                                                                                                              |
-| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Sessions | Asks once before scanning, lists converted sessions, imports one file by path, shows the actions a session converts to                                    |
-| Analyses | Every analysis the service or the command line started, with its state and log                                                                            |
-| Analysis | The tree as it is built (new boxes green, updated blue), progress, the agents and models used, details, actions with raw events, replay, HTML export      |
-| Settings | Providers, and each stage's agent, provider, model (with **Discover models**) and effort in `~/.tracemetis/config.json`; API keys never reach the browser |
+| Page     | What it does                                                                                                                                         |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Home     | Scans this computer, adds one session file, shows the folders a scan reads, and lists the analysis engines with their state and the providers        |
+| Sessions | Lists converted sessions, adds one file, shows the actions a session converts to                                                                     |
+| Analyses | Every analysis the service or the command line started, with its state and log                                                                       |
+| Analysis | The tree as it is built (new boxes green, updated blue), progress, the agents and models used, details, actions with raw events, replay, HTML export |
 
-The header shows a light for the Claude Code and Codex logins and for each provider in
-Settings: green when the agent is logged in or the provider answers, red when not, hollow when
-the agent is not installed. Logins are read from `claude auth status` and `codex login
-status`, which call no model; a provider is asked for its model list, which spends no tokens.
-This happens once when the service starts, when a provider is saved, and when a light is
-clicked. In between, model calls of analyses keep the lights current: a call that answers
-turns its light green, and one that cannot reach the provider or is refused its key or login
-turns it red. Other failures, such as budgets or invalid output, leave the light as it is, and
-opening or refreshing a page never checks anything. The first-run panel on Sessions shows the
-same lights and a link to Settings for adding providers and models.
+The first visit opens Home, and so does the TraceMetis name in the header. Sessions opens Home
+too while no session has been scanned or added, and Analyses while there is also no analysis.
+**Settings**, the gear at the right of the header, opens over the page: what new analyses
+propose, each stage's agent, provider, model (with **Discover models**) and effort, the
+providers and the budgets in `~/.tracemetis/config.json`. API keys never reach the browser.
+Closing it with unsaved changes asks first.
 
-The button at the right of the header switches the colors from Auto, which follows the system,
-to Light and to Dark. The choice is `theme` in the configuration file, so every open page and
-the next visit use it; Settings keeps it when saving.
+Home lists the agents analyses can run on and the providers in the configuration file, each
+with a light: green when the agent is logged in or the provider answers, red when not, hollow
+when the agent is not installed. Pi and CodeBuddy have no login check. An agent that is not
+logged in has a **Log in** link that shows the command to run. Logins are read from
+`claude auth status`, `codex login status` and the Cursor Agent SDK's `whoami`, which call no
+model; a provider is asked for its model list, which spends no tokens. This happens once when
+the service starts, when a provider is saved, and when a light or **Check again** is clicked.
+In between, model calls of analyses keep the lights current: a call that answers turns its
+light green, and one that cannot reach the provider or is refused its key or login turns it
+red. Other failures, such as budgets or invalid output, leave the light as it is, and opening
+or refreshing a page never checks anything. The header's status sums the lights up.
+
+A provider shows the mark of the service its address points to, such as OpenRouter or DeepSeek,
+else that of the API it speaks: Anthropic, OpenAI or LiteLLM. The last row adds a provider; the pencil on a provider's row edits it and the minus removes it
+after a confirmation. Each of these saves only that provider and leaves the other settings as
+saved. The stages that use a renamed provider follow it, and those of a removed one go back to
+the agent's own login and model. The Providers section of Settings shows the same providers as
+tiles.
+
+The button with the half sun and half moon in the header switches the colors from Auto, which
+follows the system, to Light and to Dark. The choice is `theme` in the configuration file, so
+every open page and the next visit use it; Settings keeps it when saving.
 
 Select one or more sessions and choose **Analyze** (a completed log) or **Watch live**
 (a log that is still being written). The start dialog shows the agent, provider, model and
@@ -44,9 +59,9 @@ Settings. It proposes the choices of the last analysis started here,
 or the saved settings when **New analyses propose** in Settings says so (`prefill` in the
 file). An empty choice keeps what Settings say. The dialog also asks for the language of
 the names, conclusions and cards, English or Chinese. It proposes the language of the
-session's last analysis, else **Language of analyses** in Settings (`language` in the file),
+session's last analysis, else **Output language** in Settings (`language` in the file),
 else English. **Manage providers** opens Settings
-in another tab, and what is saved there appears in the open dialog. Live analyses start at once; completed ones run two at a
+over the dialog, and what is saved there appears in it. Live analyses start at once; completed ones run two at a
 time. A watched analysis can be finished from its page once the agent has ended, which runs
 the final batch and the detail cards.
 
@@ -88,13 +103,13 @@ The agents table in Settings and in the start dialog has a row for the default a
 stage: an agent, a provider (empty is the agent's own login), a model name and a thinking
 effort. Empty fields fall back to the default row, and their labels say to what. A provider
 and its model go together, so a row that types only a model runs it on the agent's own login.
-With a provider chosen, **Discover models** asks it for its models; the model field then lists
-them and still takes any typed name, and every row on that provider offers the same list.
+Choosing a provider asks it for its models, once per provider until it is edited, and
+**Discover models** asks again; the model field then lists them and still takes any typed name,
+and every row on that provider offers the same list.
 
-Settings shows each provider as a tab (`+` adds one). Renaming a provider moves the rows that
-use it along. A tab's **Save** and **Delete** write only that provider and leave other unsaved
-edits pending; the bottom bar saves everything. **Restore defaults** clears the agents table,
-the language and detail-card defaults, the budgets and the engine, and keeps providers.
+Adding, editing or removing a provider in Settings saves it at once and leaves the other unsaved
+edits pending; the bottom bar saves everything else. **Restore defaults** clears the agents
+table, the language and detail-card defaults, the budgets and the engine, and keeps providers.
 
 Sessions are grouped by the working directory the agent ran in, the directory with the
 latest session first. A directory folds from its header, whose checkbox selects its sessions;
@@ -126,17 +141,26 @@ analysis go back to the list.
 
 ### Consent and scanning
 
-The first visit to Sessions asks before reading anything. The request names the exact
-directories a scan reads (Claude Code `~/.claude/projects`, Codex `~/.codex/sessions` and
+Nothing is read before **Scan this computer** on Home, which gives the consent and scans. Home
+names the exact directories a scan reads, all of them under **View scan scope** and each
+agent's on its tile (Claude Code `~/.claude/projects`, Codex `~/.codex/sessions` and
 `~/.codex/archived_sessions`, following `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, Cursor
 `~/.cursor/projects`, and WorkBuddy `~/.workbuddy/projects`, following `WORKBUDDY_CONFIG_DIR`),
-where results
-are stored, and that scanning makes no model calls and uploads nothing. Beside the logs, a scan
+where results are stored, and that scanning makes no model calls and uploads nothing. Once
+the scan has found sessions, the Sessions page opens and shows their conversion. Beside the logs, a scan
 reads the names Codex and the Cursor app keep for those sessions: Codex's
 `session_index.jsonl` in its home, and, read-only, the `cursorDiskKV` table of
 `User/globalStorage/state.vscdb` in the data directory of each Cursor app instance (`Cursor`,
 and others such as `Cursor-Second`) under the home that holds `.cursor/projects`. The decision is
 saved in `sessions/consent.json`; a single file can be imported without granting it.
+
+**Add session manually** on Home, **Import a single file** and **Add session** on Sessions
+take one log without scanning, by its path on this computer (`~` stands for the home folder).
+The file is converted where it is, so the list follows it as it grows. While a path is typed,
+a list under the field offers the folders and `.jsonl` logs it can continue with
+(`GET /api/sessions/complete?path=…`): folders first, then logs newest first, hidden entries
+once a `.` is typed, at most 100 at a time. Arrow keys move through the list, Tab or Enter takes
+an entry, Escape closes the list and Ctrl+Space opens it again.
 
 Each session is converted with the same code as `tracemetis trajectory` and indexed in
 `sessions/index.json`. A rescan reconverts only sessions whose size changed. Sessions

@@ -3,6 +3,7 @@ import {
   AGENT_NAMES,
   type AgentFormat,
   type AnalysisSummary,
+  type ConfigView,
   type ConsentState,
   type ScanProgress,
   type SessionEntry,
@@ -10,8 +11,9 @@ import {
 import { api } from '../api.js';
 import type { Page } from '../app.js';
 import { bytes, compact, h, plural, relative, replace, stamp, toast } from '../dom.js';
-import { healthLights } from '../health.js';
 import { icon, iconic } from '../icons.js';
+import { FORMAT_LOGOS, logo } from '../logos.js';
+import { addSession } from './add-session.js';
 import {
   STATE_LABEL,
   active,
@@ -52,6 +54,10 @@ export const sessionsPage: Page = (container, ctx) => {
   let loaded = false;
   let limit = PAGE;
   const selected = new Set<string>();
+  /** Analyses run at once: Settings' number, and the most a start may ask for. */
+  let concurrency = { saved: 2, max: 8 };
+  /** The bar's choice for the current selection; the saved number until one is made. */
+  let parallel: number | undefined;
   const filter = { q: '', agent: 'all' as 'all' | AgentFormat, subagents: false, active: false };
 
   const count = h('span', { class: 'count' });
@@ -68,46 +74,27 @@ export const sessionsPage: Page = (container, ctx) => {
   );
   const consentBox = h('div');
   const listBox = h('div', { class: 'session-list' });
-  const bar = h('div', { class: 'selection-bar', hidden: true });
-
-  const path = h('input', {
-    type: 'text',
-    class: 'grow-input',
-    placeholder: '/path/to/session.jsonl',
-    'aria-label': 'Session file path',
-    spellcheck: 'false',
+  // A click anywhere in a checkbox's cell toggles it.
+  listBox.addEventListener('click', (event) => {
+    const target = event.target as Element;
+    if (target instanceof HTMLInputElement) return;
+    const box = target.closest('.c-check')?.querySelector('input');
+    if (box && !box.disabled) box.click();
   });
-  const format = h(
-    'select',
-    { 'aria-label': 'Session format' },
-    h('option', { value: '' }, 'Detect agent'),
-    AGENT_FORMATS.map((f) => h('option', { value: f }, AGENT_NAMES[f])),
-  );
-  const importButton = h(
+  const bar = h('div', { class: 'selection-bar', hidden: true });
+  const addButton = h(
     'button',
     {
       class: 'button',
-      type: 'submit',
-      title: 'Add the session log at this path and convert it; no model is called',
+      title: 'Add one session log by typing its path; no model is called',
+      onclick: () =>
+        addSession((entry) => {
+          selected.add(entry.id);
+          void load();
+        }),
     },
+    icon('plus'),
     'Add session',
-  );
-  const importForm = h(
-    'form',
-    {
-      class: 'import',
-      onsubmit: (event: Event) => {
-        event.preventDefault();
-        void importFile();
-      },
-    },
-    h('label', { class: 'import-label' }, 'Add one session file'),
-    h('div', { class: 'import-row' }, path, format, importButton),
-    h(
-      'p',
-      { class: 'muted small' },
-      'Converts only this file and adds it to the list. Claude Code keeps sessions in ~/.claude/projects/<project>/<id>.jsonl; Codex in ~/.codex/sessions/<date>/rollout-<id>.jsonl; Cursor in ~/.cursor/projects/<workspace>/agent-transcripts/<id>/<id>.jsonl; WorkBuddy in ~/.workbuddy/projects/<project>/<id>.jsonl.',
-    ),
   );
 
   const search = h('input', {
@@ -205,11 +192,11 @@ export const sessionsPage: Page = (container, ctx) => {
       count,
       h('span', { class: 'grow' }),
       scanStatus,
+      addButton,
       scanButton,
     ),
     consentBox,
     h('div', { class: 'library' }, filters, listBox),
-    importForm,
     bar,
   );
 
@@ -230,157 +217,15 @@ export const sessionsPage: Page = (container, ctx) => {
     }
   }
 
-  async function importFile() {
-    const file = path.value.trim();
-    if (!file) {
-      path.focus();
-      return;
-    }
-    importButton.disabled = true;
-    importButton.textContent = 'Converting…';
-    try {
-      const entry = await api.post<SessionEntry>('/api/sessions/import', {
-        path: file,
-        ...(format.value ? { format: format.value } : {}),
-      });
-      path.value = '';
-      toast(`Added “${entry.title ?? basename(entry.path)}”`);
-      await load();
-      selected.add(entry.id);
-      renderList();
-    } catch (error) {
-      toast((error as Error).message, 'error');
-    } finally {
-      importButton.disabled = false;
-      importButton.textContent = 'Add session';
-    }
-  }
-
-  const onboardingLights = h('div', { class: 'health health-row' });
-  function renderOnboardingLights() {
-    const lights = healthLights(ctx.state.health);
-    onboardingLights.replaceChildren(
-      ...(lights.length ? lights : [h('span', { class: 'muted small' }, 'Checking agents…')]),
-    );
-  }
-
   function renderConsent() {
     const consent = ctx.state.consent;
     scanButton.hidden = !consent.granted;
-    if (!consent.decided) {
-      consentBox.replaceChildren(
-        h(
-          'section',
-          { class: 'consent' },
-          h('h2', null, 'Find your agent sessions'),
-          h(
-            'p',
-            { class: 'lead' },
-            'TraceMetis can look for Claude Code, Codex, Cursor and WorkBuddy sessions on this computer and convert them so you can analyze them.',
-          ),
-          h(
-            'ul',
-            { class: 'assurances' },
-            h(
-              'li',
-              null,
-              h('b', null, 'Local only. '),
-              'The scan reads session files on this computer. Nothing is uploaded or sent anywhere.',
-            ),
-            h(
-              'li',
-              null,
-              h('b', null, 'What is read. '),
-              'Session logs in these folders, and the names Codex and each installed Cursor app keep for those sessions; nothing else:',
-              h(
-                'ul',
-                { class: 'roots' },
-                ...Object.entries(ctx.state.scanRoots).map(([format, roots]) =>
-                  h(
-                    'li',
-                    null,
-                    `${AGENT_NAMES[format as AgentFormat]}: `,
-                    ...(roots ?? []).flatMap((root, i) => [
-                      ...(i ? [', '] : []),
-                      h('code', null, root),
-                    ]),
-                  ),
-                ),
-              ),
-            ),
-            h(
-              'li',
-              null,
-              h('b', null, 'Where results go. '),
-              `Converted sessions are stored in ${ctx.state.workDirectory}/sessions. You can delete that folder at any time.`,
-            ),
-            h(
-              'li',
-              null,
-              h('b', null, 'No model calls. '),
-              'Scanning never calls a model. Analysis starts only when you choose sessions and click Analyze.',
-            ),
-          ),
-          h(
-            'div',
-            { class: 'buttons' },
-            h(
-              'button',
-              {
-                class: 'button primary',
-                title:
-                  'Find the agent sessions on this computer and convert them locally; nothing is uploaded and no model is called',
-                onclick: () => void scan(),
-              },
-              'Scan my sessions',
-            ),
-            h(
-              'button',
-              {
-                class: 'button quiet',
-                title: 'Do not scan; you can still add session files by path',
-                onclick: () =>
-                  void setConsent(false).catch((e: Error) => toast(e.message, 'error')),
-              },
-              'Not now',
-            ),
-          ),
-          h(
-            'p',
-            { class: 'muted small' },
-            'You can also add a single session file below without scanning.',
-          ),
-          h(
-            'div',
-            { class: 'onboard-agents' },
-            h('h3', null, 'Before you analyze'),
-            h(
-              'p',
-              { class: 'muted' },
-              'Analyses run on an agent you are logged in to, or on a model provider you add. ' +
-                'A green light means the agent is logged in or the provider answers; click a light to check again.',
-            ),
-            onboardingLights,
-            h(
-              'a',
-              {
-                class: 'button',
-                href: '#/settings',
-                title:
-                  'Add a model provider (an API address and key) and choose models for each stage',
-              },
-              'Set up providers and models in Settings',
-            ),
-          ),
-        ),
-      );
-      renderOnboardingLights();
-    } else if (!consent.granted) {
+    if (!consent.granted) {
       consentBox.replaceChildren(
         h(
           'div',
           { class: 'banner' },
-          'Automatic scanning is off. Add session files below, or ',
+          'Automatic scanning is off. Add session files one by one, or ',
           h(
             'button',
             {
@@ -452,7 +297,7 @@ export const sessionsPage: Page = (container, ctx) => {
     count.textContent = sessions.length ? String(sessions.length) : '';
     const consent = ctx.state.consent;
     const list = visible();
-    shown.textContent = list.length === sessions.length ? '' : `${list.length} shown`;
+    shown.textContent = loaded ? `${list.length} shown` : '';
     const library = listBox.parentElement!;
     library.hidden = !sessions.length && !consent.granted;
     if (!loaded) {
@@ -470,7 +315,7 @@ export const sessionsPage: Page = (container, ctx) => {
             ? 'No sessions match the filters.'
             : scanning
               ? 'Looking for sessions…'
-              : 'No sessions yet. Scan this computer or add a session file below.',
+              : 'No sessions yet. Scan this computer or add a session file.',
         ),
       );
       renderBar();
@@ -633,7 +478,21 @@ export const sessionsPage: Page = (container, ctx) => {
       },
     });
     check.checked = selected.has(s.id);
-    const openActions = s.conversion && (() => showSessionActions(s));
+    const analyze =
+      !reason && !running
+        ? {
+            again: count > 0,
+            start: (done: () => void) =>
+              startAnalyses(ctx, [s], false, {
+                ...startOptions,
+                started: () => {
+                  selected.delete(s.id);
+                  done();
+                },
+              }),
+          }
+        : undefined;
+    const openActions = s.conversion && (() => showSessionActions(s, analyze));
     return h(
       'tr',
       {
@@ -684,7 +543,20 @@ export const sessionsPage: Page = (container, ctx) => {
         ),
         reason && s.error && errorBlock(s.error),
       ),
-      h('td', null, h('span', { class: `chip agent ${s.format}` }, AGENT_NAMES[s.format])),
+      h(
+        'td',
+        { class: 'c-agent' },
+        h(
+          'span',
+          {
+            class: 'agent-mark',
+            role: 'img',
+            title: AGENT_NAMES[s.format],
+            'aria-label': AGENT_NAMES[s.format],
+          },
+          logo(FORMAT_LOGOS[s.format]),
+        ),
+      ),
       h(
         'td',
         { class: 'c-time', title: stamp(s.updatedAt) },
@@ -763,9 +635,37 @@ export const sessionsPage: Page = (container, ctx) => {
   function renderBar() {
     const chosen = sessions.filter((s) => selected.has(s.id) && startable(s));
     bar.hidden = !chosen.length;
-    if (!chosen.length) return;
+    if (!chosen.length) {
+      parallel = undefined;
+      return;
+    }
     const t = tokens(chosen);
-    bar.replaceChildren(
+    const atOnce = parallel ?? concurrency.saved;
+    const several =
+      chosen.length > 1 &&
+      h(
+        'label',
+        {
+          class: 'bar-field',
+          title: `How many of these analyses run at the same time; the others wait their turn. Settings › General sets the default, ${concurrency.saved}.`,
+        },
+        'Run',
+        h(
+          'select',
+          {
+            'aria-label': 'Analyses run at once',
+            onchange: (event: Event) => {
+              parallel = Number((event.target as HTMLSelectElement).value);
+            },
+          },
+          Array.from({ length: Math.max(concurrency.max, atOnce) }, (_, i) =>
+            h('option', { value: String(i + 1), selected: i + 1 === atOnce }, String(i + 1)),
+          ),
+        ),
+        'at a time',
+      );
+    replace(
+      bar,
       h('span', null, h('b', null, plural(chosen.length, 'session')), ' selected'),
       h(
         'span',
@@ -773,6 +673,7 @@ export const sessionsPage: Page = (container, ctx) => {
         `≈ ${compact(t.input)} input · ${compact(t.output)} output tokens`,
       ),
       h('span', { class: 'grow' }),
+      several,
       h(
         'button',
         {
@@ -800,6 +701,7 @@ export const sessionsPage: Page = (container, ctx) => {
   function confirmStart(chosen: readonly SessionEntry[], live: boolean) {
     startAnalyses(ctx, chosen, live, {
       ...startOptions,
+      ...(chosen.length > 1 && parallel ? { concurrency: parallel } : {}),
       started: () => {
         for (const s of chosen) selected.delete(s.id);
       },
@@ -822,16 +724,28 @@ export const sessionsPage: Page = (container, ctx) => {
     }
   }
 
+  /** A file the server cannot read keeps the defaults; Settings shows its problem. */
+  async function loadConcurrency() {
+    try {
+      const view = await api.get<ConfigView>('/api/config');
+      const { defaults, max } = view.options.concurrency;
+      concurrency = { saved: view.concurrency.analyses ?? defaults.analyses, max: max.analyses };
+      renderBar();
+    } catch {
+      // Starting still uses the server's number.
+    }
+  }
+
   let reload: ReturnType<typeof setTimeout> | undefined;
   const off = ctx.on((event) => {
-    if (event.type === 'sessions') {
+    if (event.type === 'config') void loadConcurrency();
+    else if (event.type === 'sessions') {
       clearTimeout(reload);
       reload = setTimeout(() => void load(), 400);
     } else if (event.type === 'analyses') {
       runs = runsBySession(event.analyses);
       if (loaded) renderList();
     } else if (event.type === 'scan') renderScan();
-    else if (event.type === 'health') renderOnboardingLights();
     else if (event.type === 'state') {
       renderConsent();
       renderScan();
@@ -841,6 +755,7 @@ export const sessionsPage: Page = (container, ctx) => {
   renderConsent();
   renderScan();
   void load();
+  void loadConcurrency();
   return () => {
     off();
     clearTimeout(reload);

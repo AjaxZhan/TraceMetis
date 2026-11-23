@@ -103,7 +103,7 @@ export function mountStatic(root: HTMLElement, page: EmbeddedPage) {
         { class: 'analysis-head' },
         top && h('span', { class: 'chip sub-role' }, icon('robot'), 'subagent'),
         h('h1', null, displayTitle),
-        s.format && h('span', { class: 'chip agent' }, AGENT_NAMES[s.format]),
+        s.format && h('span', { class: `chip agent ${s.format}` }, AGENT_NAMES[s.format]),
         h(
           'span',
           { class: 'muted' },

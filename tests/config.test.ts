@@ -127,6 +127,29 @@ test('budgets are whole-number limits over the defaults', async (t) => {
   assert.equal((await config('list')).code, 1);
 });
 
+test('the numbers of sessions scanned and analyzed at once are bounded whole numbers over the defaults', async (t) => {
+  const { config, file } = await sandbox(t);
+  const { concurrencyOf, readConfig } = await import('../packages/cli/dist/config.js');
+  assert.deepEqual(concurrencyOf(await readConfig(file)), { scan: 8, analyses: 2 });
+  assert.equal((await config('concurrency.scan', '16')).code, 0);
+  assert.equal((await config('concurrency.analyses', '4')).code, 0);
+  for (const [key, value] of [
+    ['concurrency.scan', '0'],
+    ['concurrency.scan', '33'],
+    ['concurrency.analyses', '9'],
+    ['concurrency.analyses', '1.5'],
+    ['concurrency.everything', '2'],
+  ])
+    assert.equal((await config(key!, value!)).code, 1, `${key} ${value}`);
+  assert.equal((await config('concurrency.analyses')).stdout, '4\n');
+  assert.match((await config('list')).stdout, /^concurrency\.scan=16$/m);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).concurrency, { scan: 16, analyses: 4 });
+  assert.equal((await config('unset', 'concurrency.scan')).code, 0);
+  assert.deepEqual(concurrencyOf(await readConfig(file)), { scan: 8, analyses: 4 });
+  await writeFile(file, '{"concurrency":{"analyses":20}}');
+  assert.equal((await config('list')).code, 1);
+});
+
 test('failed, interrupted and competing edits preserve the config and do not print its secrets', async (t) => {
   const { file, config } = await sandbox(t);
   await mkdir(dirname(file));

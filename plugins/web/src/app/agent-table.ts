@@ -9,7 +9,8 @@ import type {
 } from '../shared/protocol.js';
 import { api } from './api.js';
 import { combo } from './combo.js';
-import { h, replace } from './dom.js';
+import { h, replace, type Child } from './dom.js';
+import { helpTip } from './tooltip.js';
 
 export const STAGES: readonly AnalysisStage[] = ['label', 'organize', 'name', 'present'];
 
@@ -175,6 +176,11 @@ export interface AgentTableOptions {
   readonly changed: (rebuild: boolean) => void;
   /** Label of the row for every stage. */
   readonly defaultLabel?: string;
+  /**
+   * `dialog` gives the default row labelled fields of its own, shows the stage descriptions
+   * and leaves the stage rows for the caller to place, without column heads.
+   */
+  readonly layout?: 'table' | 'dialog';
 }
 
 const optionLabel = (options: readonly ConfigOption[], id: string) =>
@@ -186,6 +192,7 @@ const optionLabel = (options: readonly ConfigOption[], id: string) =>
  */
 export function agentTable(o: AgentTableOptions) {
   const { view } = o;
+  const dialog = o.layout === 'dialog';
   const refreshers: (() => void)[] = [];
   const agentLabel = (id: string) => optionLabel(view.options.agents, id);
   const effortLabel = (id: string) => optionLabel(view.options.efforts, id).toLowerCase();
@@ -194,9 +201,13 @@ export function agentTable(o: AgentTableOptions) {
     const r = stage ? o.rows.stages[stage] : o.rows.agent;
     const where = stage ? (view.options.stages.find((s) => s.id === stage)?.label ?? stage) : '';
     const scope = stage ? `for ${where}` : 'for every stage';
+    // The dialog shows a value that is not chosen here in grey and names its source in the title.
+    const sources: Partial<Record<Field, string>> = {};
     const labelled = (field: Field, shown: string, own: string) => {
       const from = o.fallback(stage).from(field);
-      return from ? `${from} (${shown})` : own;
+      if (!dialog) return from ? `${from} (${shown})` : own;
+      sources[field] = from ? `${from} (${shown})` : own;
+      return from ? shown.charAt(0).toUpperCase() + shown.slice(1) : own;
     };
 
     const client = h('select', {
@@ -218,6 +229,9 @@ export function agentTable(o: AgentTableOptions) {
       onchange: () => {
         r.provider = provider.value;
         o.changed(true);
+        const known = r.provider ? o.discoveries.get(r.provider) : undefined;
+        if (r.provider && !known?.busy && !known?.found)
+          void o.discoveries.run(r.provider, () => o.changed(true));
       },
     });
     const names = o.providers();
@@ -272,6 +286,11 @@ export function agentTable(o: AgentTableOptions) {
 
     const providerError = h('div', { class: 'field-error', hidden: true });
     const modelError = h('div', { class: 'field-error', hidden: true });
+    /** Labels of the default row's fields in the dialog, saying when Settings decide. */
+    const tags: Partial<Record<Field, HTMLElement>> =
+      dialog && !stage
+        ? { client: h('span'), provider: h('span'), model: h('span'), effort: h('span') }
+        : {};
     refreshers.push(() => {
       const { base } = o.fallback(stage);
       client.options[0]!.textContent = labelled(
@@ -295,6 +314,22 @@ export function agentTable(o: AgentTableOptions) {
         base.effort ? effortLabel(base.effort) : 'pipeline decides',
         'Pipeline decides',
       );
+      if (dialog) {
+        const inherited: Record<Field, boolean> = {
+          client: !r.client,
+          provider: !r.provider && !ownModel,
+          model: !r.provider && !ownModel,
+          effort: !r.effort,
+        };
+        const controls: Record<Field, HTMLElement> = { client, provider, model, effort };
+        for (const field of Object.keys(controls) as Field[]) {
+          controls[field].classList.toggle('inherit', inherited[field]);
+          if (inherited[field] && sources[field]) controls[field].title = sources[field];
+          else controls[field].removeAttribute('title');
+          const tag = tags[field];
+          if (tag) tag.textContent = inherited[field] ? ' · as in Settings' : '';
+        }
+      }
       const problems = rowProblems(r, o.providers());
       providerError.textContent = problems.provider ?? '';
       providerError.hidden = !problems.provider;
@@ -305,45 +340,77 @@ export function agentTable(o: AgentTableOptions) {
     const description = stage
       ? (view.options.stages.find((s) => s.id === stage)?.description ?? '')
       : 'Every stage without its own choice';
+    const discovery =
+      found?.message &&
+      h('div', { class: `discovery${found.failed ? ' failed' : ''}` }, found.message);
+    /** Each field's control and the messages about it. */
+    const cells: [string, HTMLElement, Field, Child[]][] = [
+      ['Agent', client, 'client', []],
+      ['Provider', provider, 'provider', [providerError]],
+      [
+        'Model',
+        h('div', { class: 'inline tight' }, combo(model, found?.found ?? []), discover),
+        'model',
+        [discovery, modelError],
+      ],
+      ['Thinking effort', effort, 'effort', []],
+    ];
+    const cellClass = (field: Field) => (field === 'model' ? 'model-cell' : undefined);
+    // The cards share a height, so their messages go below them instead of stretching every card.
+    if (dialog && !stage)
+      return h(
+        'div',
+        { class: 'field-row' },
+        cells.map(([label, control, field, notes]) =>
+          h(
+            'div',
+            { class: 'field-slot' },
+            h(
+              'div',
+              { class: field === 'model' ? 'field-card model-cell' : 'field-card' },
+              h('span', { class: 'field-label' }, label, tags[field]),
+              control,
+            ),
+            h('div', { class: 'field-notes' }, notes),
+          ),
+        ),
+      );
     return h(
       'div',
       { class: `stage-row${stage ? '' : ' default-row'}` },
       h(
         'div',
         { class: 'stage-name' },
-        h('b', null, stage ? where : (o.defaultLabel ?? 'Default')),
-        h('span', { class: 'muted small' }, description),
+        dialog
+          ? [h('b', null, where), h('span', null, description)]
+          : h('b', null, stage ? where : (o.defaultLabel ?? 'Default'), helpTip(description)),
       ),
-      client,
-      h('div', null, provider, providerError),
-      h(
-        'div',
-        { class: 'model-cell' },
-        h('div', { class: 'inline tight' }, combo(model, found?.found ?? []), discover),
-        found?.message &&
-          h('div', { class: `discovery${found.failed ? ' failed' : ''}` }, found.message),
-        modelError,
+      cells.map(([, control, field, notes]) =>
+        notes.length ? h('div', { class: cellClass(field) }, control, notes) : control,
       ),
-      effort,
     );
   }
 
-  const element = h(
-    'div',
-    { class: 'stage-table agent-table' },
-    h(
-      'div',
-      { class: 'stage-row head-row' },
-      h('span', null, 'Stage'),
-      h('span', null, 'Agent'),
-      h('span', null, 'Provider'),
-      h('span', null, 'Model'),
-      h('span', null, 'Thinking effort'),
-    ),
-    row(undefined),
-    STAGES.map((s) => row(s)),
-  );
+  const defaultRow = row(undefined);
+  const stageRows = STAGES.map((s) => row(s));
+  const element = dialog
+    ? defaultRow
+    : h(
+        'div',
+        { class: 'stage-table agent-table' },
+        h(
+          'div',
+          { class: 'stage-row head-row' },
+          h('span', null, 'Stage'),
+          h('span', null, 'Agent'),
+          h('span', null, 'Provider'),
+          h('span', null, 'Model'),
+          h('span', null, 'Thinking effort'),
+        ),
+        defaultRow,
+        stageRows,
+      );
   const refresh = () => refreshers.forEach((r) => r());
   refresh();
-  return { element, refresh };
+  return { element, stageRows, refresh };
 }

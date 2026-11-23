@@ -3,17 +3,21 @@ import { api, ApiError, listen } from './api.js';
 import { h, toast } from './dom.js';
 import { overallStatus, recheckAll, statusTooltip } from './health.js';
 import { icon, type IconName } from './icons.js';
+import { watchCompletions } from './notify.js';
 import { tooltipContent } from './tooltip.js';
 import { analysesPage } from './pages/analyses.js';
 import { analysisPage } from './pages/analysis.js';
+import { homePage } from './pages/home.js';
 import { sessionsPage } from './pages/sessions.js';
-import { settingsPage } from './pages/settings.js';
+import { openSettings } from './pages/settings.js';
 import { mountStatic, type EmbeddedPage } from './static.js';
 
 export interface AppContext {
   state: ServiceState;
   on(listener: (event: ServiceEvent) => void): () => void;
   navigate(hash: string): void;
+  /** Opens Settings over the page, at the section with this id when given. */
+  openSettings(section?: string): void;
 }
 
 /** Renders a page into `container` and returns its cleanup. */
@@ -29,14 +33,14 @@ const THEME_LABELS: Record<Theme, string> = {
   light: 'Light',
   dark: 'Dark',
 };
-const THEME_ICONS: Record<Theme, IconName> = { auto: 'monitor', light: 'sun', dark: 'moon' };
+const THEME_ICONS: Record<Theme, IconName> = { auto: 'sun-moon', light: 'sun', dark: 'moon' };
 const nextTheme = (theme: Theme): Theme => THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]!;
 
 const pages: Record<string, Page> = {
+  home: homePage,
   sessions: sessionsPage,
   analyses: analysesPage,
   analysis: analysisPage,
-  settings: settingsPage,
 };
 
 export function boot() {
@@ -88,7 +92,11 @@ async function mountService(root: HTMLElement) {
     navigate(hash) {
       location.hash = hash;
     },
+    openSettings(section) {
+      openSettings(ctx, section);
+    },
   };
+  watchCompletions(ctx.on, (s) => ctx.navigate(`#/analysis/${encodeURIComponent(s.id)}`));
   const viewer = state.mode === 'viewer';
   const link = (hash: string, name: IconName, label: string, title: string) =>
     h('a', { href: `#/${hash}`, 'data-page': hash, title }, icon(name), label);
@@ -107,12 +115,6 @@ async function mountService(root: HTMLElement) {
         'type-hierarchy',
         'Analyses',
         'Every analysis with its progress, grouped by session',
-      ),
-      link(
-        'settings',
-        'settings-gear',
-        'Settings',
-        'Agents, models, providers and budgets for new analyses',
       ),
     ],
   );
@@ -133,7 +135,7 @@ async function mountService(root: HTMLElement) {
   renderHealth();
   const themeButton = h('button', {
     type: 'button',
-    class: 'icon-button theme',
+    class: 'icon-button round',
     onclick: () => void cycleTheme(),
   });
   const renderTheme = () => {
@@ -167,8 +169,8 @@ async function mountService(root: HTMLElement) {
       'a',
       {
         class: 'brand',
-        href: viewer ? '#' : '#/sessions',
-        title: viewer ? 'TraceMetis' : 'TraceMetis: go to Sessions',
+        href: viewer ? '#' : '#/',
+        title: viewer ? 'TraceMetis' : 'TraceMetis: scan sessions and set up analysis engines',
       },
       h('span', { class: 'logo' }),
       'TraceMetis',
@@ -182,7 +184,23 @@ async function mountService(root: HTMLElement) {
         'Temporary viewer',
       ),
     connection,
-    themeButton,
+    h(
+      'span',
+      { class: 'top-actions' },
+      themeButton,
+      !viewer &&
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'icon-button round',
+            title: 'Settings: agents, models, providers and budgets for new analyses',
+            'aria-label': 'Settings',
+            onclick: () => openSettings(ctx),
+          },
+          icon('settings'),
+        ),
+    ),
   );
   const main = h('main', { class: 'page' });
   root.replaceChildren(header, main);
@@ -193,6 +211,9 @@ async function mountService(root: HTMLElement) {
       if (event.type === 'state') ctx.state = event.state;
       if (event.type === 'scan') ctx.state = { ...ctx.state, scan: event.scan };
       if (event.type === 'health') ctx.state = { ...ctx.state, health: event.health };
+      if (event.type === 'sessions') ctx.state = { ...ctx.state, sessionCounts: event.counts };
+      if (event.type === 'analyses')
+        ctx.state = { ...ctx.state, analysisCount: event.analyses.length };
       if (event.type === 'state' || event.type === 'health') renderHealth();
       if (event.type === 'state') renderTheme();
       for (const listener of listeners) listener(event);
@@ -203,18 +224,32 @@ async function mountService(root: HTMLElement) {
     },
   );
 
+  /** Nothing was ever scanned or added, so the lists have nothing to show yet. */
+  const fresh = () => !Object.values(ctx.state.sessionCounts).some(Boolean);
   let cleanup: (() => void) | void;
   const route = () => {
     const [name, ...rest] = location.hash.replace(/^#\/?/, '').split('/');
+    if (!viewer && name === 'settings') {
+      location.replace('#/');
+      openSettings(ctx);
+      return;
+    }
     let page = name && pages[name] ? name : undefined;
-    if (!page) {
-      if (viewer && ctx.state.focus) {
+    if (viewer) {
+      if (!page && ctx.state.focus) {
         location.replace(`#/analysis/${encodeURIComponent(ctx.state.focus)}`);
         return;
       }
-      page = viewer ? 'analyses' : 'sessions';
+      if (page !== 'analysis') page = 'analyses';
+    } else if (
+      !page ||
+      (page === 'sessions' && fresh()) ||
+      (page === 'analyses' && fresh() && !ctx.state.analysisCount)
+    ) {
+      // Otherwise a tab whose address is already shown would not open its page later.
+      if (name) history.replaceState(null, '', '#/');
+      page = 'home';
     }
-    if (viewer && page !== 'analysis' && page !== 'analyses') page = 'analyses';
     cleanup?.();
     for (const a of nav.querySelectorAll<HTMLElement>('a'))
       a.classList.toggle(

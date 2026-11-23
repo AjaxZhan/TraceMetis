@@ -1,4 +1,5 @@
 import { h, replace, type Child } from './dom.js';
+import { icon } from './icons.js';
 
 const DELAY_MS = 250;
 const GAP = 8;
@@ -10,6 +11,24 @@ const contents = new WeakMap<HTMLElement, () => Child[]>();
 export function tooltipContent(control: HTMLElement, render: () => Child[]) {
   control.classList.add('has-tip');
   contents.set(control, render);
+}
+
+/** A question mark beside a setting's name that shows `text`, the setting's explanation. */
+export function helpTip(text: string) {
+  const tip = h(
+    'span',
+    {
+      class: 'help-tip',
+      tabindex: '0',
+      role: 'img',
+      'aria-label': text,
+      // Inside a label, a click would otherwise go to the labelled control.
+      onclick: (event: Event) => event.preventDefault(),
+    },
+    icon('circle-help'),
+  );
+  tooltipContent(tip, () => [h('div', null, text)]);
+  return tip;
 }
 
 /**
@@ -50,6 +69,9 @@ export function installTooltips() {
       control.dataset.title = control.title;
       control.removeAttribute('title');
     }
+    // A modal dialog is drawn above the rest of the page, so the tooltip shows inside it.
+    const layer = control.closest('dialog') ?? document.body;
+    if (tip.parentElement !== layer) layer.append(tip);
     const fill = () => {
       if (render) replace(tip, ...render());
       else

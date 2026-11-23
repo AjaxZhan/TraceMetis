@@ -1,12 +1,12 @@
 import type {
-  ApiKeyInput,
   BudgetField,
   BudgetName,
   Budgets,
+  Concurrency,
+  ConcurrencyName,
   ConfigInput,
   ConfigOption,
   ConfigView,
-  ProviderInput,
   Theme,
 } from '../../shared/protocol.js';
 import {
@@ -18,33 +18,20 @@ import {
   resolveRow,
   rowOf,
   rowsOf,
+  savedProviderInput,
   settingOf,
   tableProblems,
   type AgentRow,
   type AgentRows,
 } from '../agent-table.js';
 import { api } from '../api.js';
-import type { Page } from '../app.js';
+import type { AppContext } from '../app.js';
 import { h, modal, replace, toast, type Child } from '../dom.js';
-import { icon } from '../icons.js';
+import { helpTip } from '../tooltip.js';
+import { providerTiles } from './providers.js';
 import { LANGUAGE_OPTIONS } from './start.js';
 
-interface DraftProvider {
-  name: string;
-  previousName?: string;
-  protocol: string;
-  baseURL: string;
-  key: 'none' | 'env' | 'stored' | 'value';
-  env: string;
-  value: string;
-  /** Hint of the key stored when loaded. */
-  stored?: string;
-  /** Variable name when loaded, and whether the service process has it. */
-  loadedEnv?: string;
-  envPresent?: boolean;
-}
-
-/** The default and stage rows are the agents table's. */
+/** The default and stage rows are the agents table's. Providers save on their own. */
 interface Draft extends AgentRows {
   engine: string;
   /** Empty means `last`, the default. */
@@ -53,9 +40,10 @@ interface Draft extends AgentRows {
   language: string;
   /** Empty means `all`, the default. */
   details: string;
-  providers: DraftProvider[];
   /** The fields each budget has, as typed; empty means the default. */
   budgets: Record<BudgetName, Partial<Record<BudgetField, string>>>;
+  /** As typed; empty means the default. */
+  concurrency: Record<ConcurrencyName, string>;
 }
 
 const rowsIn = (d: AgentRows): AgentRow[] => [d.agent, ...STAGES.map((s) => d.stages[s])];
@@ -118,14 +106,23 @@ const BUDGET_COLUMNS: Record<BudgetField, string> = {
   maxOutputTokens: 'Output tokens',
   maxRepairRounds: 'Repair rounds',
 };
+const CONCURRENCY_NAMES: readonly ConcurrencyName[] = ['scan', 'analyses'];
+const CONCURRENCY_FIELDS: Record<ConcurrencyName, { label: string; help: string }> = {
+  scan: {
+    label: 'Scan concurrency',
+    help: 'How many session logs a scan reads and converts at once.',
+  },
+  analyses: {
+    label: 'Analysis concurrency',
+    help: 'How many sessions are analyzed at once when several are; the rest wait their turn. Followed live sessions always run. The Sessions page can choose another number when it starts a batch.',
+  },
+};
 /** The problem keys each section's fields report, so its link can show a problem. */
 const SECTION_ERRORS: Record<string, readonly string[]> = {
+  'settings-general': ['concurrency.'],
   'settings-agents': ['agent.', 'stage.'],
   'settings-budgets': ['budget.'],
-  'settings-providers': ['provider.'],
 };
-const NAME = /^[a-zA-Z][\w-]{0,63}$/;
-const ENV = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 function budgetDraft(view: ConfigView): Draft['budgets'] {
   return Object.fromEntries(
@@ -159,46 +156,26 @@ function draftOf(view: ConfigView): Draft {
     language: view.language ?? '',
     details: view.details ?? '',
     ...rowsOf(view.agent, view.stages),
-    providers: view.providers.map((p) => ({
-      name: p.name,
-      previousName: p.name,
-      protocol: p.protocol ?? '',
-      baseURL: p.baseURL ?? '',
-      key: p.apiKey.kind,
-      env: p.apiKey.kind === 'env' ? p.apiKey.name : '',
-      value: '',
-      ...(p.apiKey.kind === 'stored' ? { stored: p.apiKey.hint } : {}),
-      ...(p.apiKey.kind === 'env'
-        ? { loadedEnv: p.apiKey.name, envPresent: p.apiKey.present }
-        : {}),
-    })),
     budgets: budgetDraft(view),
+    concurrency: Object.fromEntries(
+      CONCURRENCY_NAMES.map((c) => [c, String(view.concurrency[c] ?? '')]),
+    ) as Draft['concurrency'],
   };
+}
+
+function concurrencyOf(draft: Draft): Concurrency {
+  return Object.fromEntries(
+    CONCURRENCY_NAMES.flatMap((c) => {
+      const text = draft.concurrency[c].trim();
+      return text ? [[c, Number(text)]] : [];
+    }),
+  );
 }
 
 const opt = (value: string) => value.trim() || undefined;
 
-function providerInput(p: DraftProvider): ProviderInput {
-  const apiKey: ApiKeyInput =
-    p.key === 'env'
-      ? { kind: 'env', name: p.env.trim() }
-      : p.key === 'value'
-        ? { kind: 'value', value: p.value }
-        : p.key === 'stored'
-          ? { kind: 'keep' }
-          : { kind: 'none' };
-  const protocol = opt(p.protocol);
-  const baseURL = opt(p.baseURL);
-  return {
-    name: p.name.trim(),
-    ...(p.previousName ? { previousName: p.previousName } : {}),
-    ...(protocol ? { protocol } : {}),
-    ...(baseURL ? { baseURL } : {}),
-    apiKey,
-  };
-}
-
-function inputOf(draft: Draft): ConfigInput {
+/** The draft over the saved providers, whose keys stay as stored. */
+function inputOf(draft: Draft, view: ConfigView): ConfigInput {
   const engine = opt(draft.engine);
   const prefill = draft.prefill === 'last' || draft.prefill === 'settings' ? draft.prefill : '';
   const language = draft.language === 'en' || draft.language === 'zh' ? draft.language : '';
@@ -212,45 +189,24 @@ function inputOf(draft: Draft): ConfigInput {
     stages: Object.fromEntries(
       STAGES.flatMap((s) => (isEmpty(draft.stages[s]) ? [] : [[s, settingOf(draft.stages[s])]])),
     ),
-    providers: draft.providers.map(providerInput),
+    providers: view.providers.map(savedProviderInput),
     budgets: budgetsOf(draft),
+    concurrency: concurrencyOf(draft),
   };
 }
 
-function validURL(text: string) {
-  try {
-    const url = new URL(text);
-    return (
-      /^https?:$/.test(url.protocol) && !url.username && !url.password && !url.search && !url.hash
-    );
-  } catch {
-    return false;
+function problems(
+  draft: Draft,
+  providers: readonly string[],
+  view: ConfigView,
+): Map<string, string> {
+  const errors = tableProblems(draft, providers);
+  for (const c of CONCURRENCY_NAMES) {
+    const most = view.options.concurrency.max[c];
+    const text = draft.concurrency[c].trim();
+    if (text && (!/^\d+$/.test(text) || +text < 1 || +text > most))
+      errors.set('concurrency.' + c, `A whole number from 1 to ${most}`);
   }
-}
-
-function problems(draft: Draft): Map<string, string> {
-  const errors = new Map<string, string>();
-  const providers = new Set<string>();
-  draft.providers.forEach((p, i) => {
-    const name = p.name.trim();
-    if (!NAME.test(name))
-      errors.set(`provider.${i}.name`, 'Use a letter, then letters, digits, - or _ (up to 64)');
-    else if (providers.has(name))
-      errors.set(`provider.${i}.name`, 'Another provider has this name');
-    providers.add(name);
-  });
-  draft.providers.forEach((p, i) => {
-    if (p.baseURL.trim() && !validURL(p.baseURL.trim()))
-      errors.set(
-        `provider.${i}.baseURL`,
-        'An http(s) address without credentials, query or fragment',
-      );
-    if (p.key === 'env' && !ENV.test(p.env.trim()))
-      errors.set(`provider.${i}.env`, 'A variable name such as TEAM_MODEL_KEY');
-    if (p.key === 'value' && (!p.value || /[\r\n\0]/.test(p.value)))
-      errors.set(`provider.${i}.value`, 'Paste the key on one line');
-  });
-  for (const [key, message] of tableProblems(draft, [...providers])) errors.set(key, message);
   for (const b of BUDGET_NAMES)
     for (const [f, value] of Object.entries(draft.budgets[b])) {
       const least = f === 'maxRepairRounds' ? 0 : 1;
@@ -262,19 +218,21 @@ function problems(draft: Draft): Map<string, string> {
 }
 
 /** `theme` is the saved one: Save keeps it, and the page header changes it. */
-function preview(draft: Draft, theme: Theme): string {
-  const input = inputOf(draft);
+function preview(draft: Draft, view: ConfigView, theme: Theme): string {
+  const input = inputOf(draft, view);
   const out: Record<string, unknown> = {};
   if (input.engine) out.engine = input.engine;
   if (input.prefill) out.prefill = input.prefill;
   if (input.language) out.language = input.language;
   if (input.details) out.details = input.details;
   if (theme !== 'auto') out.theme = theme;
+  if (input.concurrency && Object.keys(input.concurrency).length)
+    out.concurrency = input.concurrency;
   if (Object.keys(input.agent).length) out.agent = input.agent;
   if (Object.keys(input.stages).length) out.stages = input.stages;
-  if (input.providers.length)
+  if (view.providers.length)
     out.providers = Object.fromEntries(
-      input.providers.map((p) => [
+      view.providers.map((p) => [
         p.name,
         {
           ...(p.protocol ? { protocol: p.protocol } : {}),
@@ -312,63 +270,44 @@ function highlighted(json: string): Child[] {
   return parts;
 }
 
-type Kind = 'provider';
-type Item = DraftProvider;
-const itemsOf = (d: Draft, kind: Kind): Item[] => (kind === 'provider' ? d.providers : []);
-
-/**
- * The saved configuration with one item of the draft saved or deleted, in the draft's order.
- * Unsaved edits to other items are left out; references follow a rename or a deletion.
- */
-function savingOne(saved: Draft, draft: Draft, kind: Kind, item: Item, remove: boolean): Draft {
-  const base = structuredClone(saved);
-  const old = itemsOf(base, kind);
-  const byName = new Map(old.map((s) => [s.name, s]));
-  const used = new Set<Item>();
-  const list: Item[] = [];
-  for (const current of itemsOf(draft, kind)) {
-    const previous = current.previousName ? byName.get(current.previousName) : undefined;
-    if (previous) used.add(previous);
-    if (current === item) {
-      if (!remove) list.push(structuredClone(item));
-    } else if (previous) list.push(previous);
-  }
-  list.push(...old.filter((s) => !used.has(s)));
-  base.providers = list;
-  if (item.previousName) retarget(base, item.previousName, remove ? '' : item.name.trim());
-  return base;
-}
-
 const isDefault = (d: Draft) =>
   !d.engine &&
   !d.prefill &&
   !d.language &&
   !d.details &&
   rowsIn(d).every(isEmpty) &&
-  BUDGET_NAMES.every((b) => Object.values(d.budgets[b]).every((v) => !v.trim()));
+  BUDGET_NAMES.every((b) => Object.values(d.budgets[b]).every((v) => !v.trim())) &&
+  CONCURRENCY_NAMES.every((c) => !d.concurrency[c].trim());
 
-export const settingsPage: Page = (container, ctx) => {
+/** The settings already open, so a second request only scrolls them. */
+let shown: ((section?: string) => void) | undefined;
+
+/**
+ * Settings in a dialog over the page: how much runs at once, what new analyses propose, the
+ * agents of each stage, the providers and the budgets. `section` is the id of the section to
+ * show first.
+ */
+export function openSettings(ctx: AppContext, section?: string) {
+  if (shown) return shown(section);
   let view: ConfigView | undefined;
   let draft: Draft | undefined;
   /** The draft of the file as last loaded or saved. */
-  let savedDraft: Draft | undefined;
   let saved = '';
   let saving = false;
+  const providerNames = () => view?.providers.map((p) => p.name) ?? [];
   /** Kept out of the draft, so a discovery never marks it changed. */
   const found = discoveries((name) => {
-    const p = draft?.providers.find((x) => x.name.trim() === name);
-    return p && providerInput(p);
+    const p = view?.providers.find((x) => x.name === name);
+    return p && savedProviderInput(p);
   });
-  /** The open tab of each list, kept across renders and renames. */
-  const open: Record<Kind, Item | undefined> = { provider: undefined };
-  const tabItems = new WeakMap<HTMLElement, { kind: Kind; item: Item }>();
   const body = h('div', { class: 'settings' }, h('p', { class: 'muted' }, 'Loading…'));
   const status = h('span', { class: 'save-status' });
+  const pathNote = h('span', { class: 'muted small path-note' });
   const save = h(
     'button',
     {
       class: 'button primary',
-      title: 'Write every change on this page to the configuration file',
+      title: 'Write every change in these settings to the configuration file',
       onclick: () => void submit(),
     },
     'Save',
@@ -390,9 +329,10 @@ export const settingsPage: Page = (container, ctx) => {
     {
       class: 'button quiet',
       title:
-        'Clear what new analyses propose, their language and detail cards, the default and each stage’s agent, provider, model and effort, the budgets and the engine. Providers stay. Save to apply.',
+        'Clear the scan and analysis concurrency, what new analyses propose, their language and detail cards, the default and each stage’s agent, provider, model and effort, the budgets and the engine. Providers stay. Save to apply.',
       onclick: () => {
         if (!draft) return;
+        for (const c of CONCURRENCY_NAMES) draft.concurrency[c] = '';
         draft.engine = '';
         draft.prefill = '';
         draft.language = '';
@@ -414,11 +354,11 @@ export const settingsPage: Page = (container, ctx) => {
       class: 'button quiet',
       title: 'Show what Save writes to the configuration file',
       onclick: () => {
-        if (!draft) return;
+        if (!draft || !view) return;
         const pre = h(
           'pre',
           { class: 'json-preview' },
-          highlighted(preview(draft, ctx.state.theme)),
+          highlighted(preview(draft, view, ctx.state.theme)),
         );
         previewText = pre;
         modal(
@@ -439,26 +379,46 @@ export const settingsPage: Page = (container, ctx) => {
     'File preview',
   );
   const nav = h('nav', { class: 'settings-nav', 'aria-label': 'Settings sections' });
+  /** Room below the last section, so that a link can bring any section to the top. */
+  const spacer = h('div', { 'aria-hidden': 'true' });
+  const main = h('div', { class: 'settings-main' }, body, spacer);
+  /** The section a link scrolled to, current while it is in view until the user scrolls. */
+  let pinned: string | undefined;
+  for (const type of ['wheel', 'touchmove', 'keydown', 'pointerdown'])
+    main.addEventListener(type, () => (pinned = undefined), { passive: true });
+  const scrollTo = (id: string, smooth: boolean) => {
+    const target = body.querySelector<HTMLElement>(`#${id}`);
+    if (!target) return;
+    if (target instanceof HTMLDetailsElement) target.open = true;
+    spacer.style.height = '';
+    // Settings that fit show every section already; room added there would grow the dialog.
+    if (main.scrollHeight > main.clientHeight) {
+      const offset =
+        target.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
+      spacer.style.height = `${Math.max(0, main.clientHeight - (main.scrollHeight - offset))}px`;
+    }
+    target.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+    pinned = id;
+    mark(id);
+  };
   /** Links follow the sections the last render produced. */
   const buildNav = () => {
     const sections = [...body.querySelectorAll<HTMLElement>('[data-nav]')];
     replace(
       nav,
-      sections.map((section) =>
+      sections.map((s) =>
         h(
           'a',
           {
             class: 'settings-nav-link',
-            href: '#' + section.id,
-            'data-target': section.id,
+            href: '#' + s.id,
+            'data-target': s.id,
             onclick: (event: Event) => {
               event.preventDefault();
-              if (section instanceof HTMLDetailsElement) section.open = true;
-              section.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              mark(section.id);
+              scrollTo(s.id, true);
             },
           },
-          section.dataset.nav!,
+          s.dataset.nav!,
         ),
       ),
     );
@@ -468,52 +428,36 @@ export const settingsPage: Page = (container, ctx) => {
     for (const link of nav.querySelectorAll<HTMLElement>('[data-target]'))
       link.classList.toggle('on', link.dataset.target === id);
   };
-  /** The section under the top bar is current; at the bottom of the page, the last one. */
+  /**
+   * The section at the top of the scrolled area is current; scrolled to its end without the
+   * spacer, the last one.
+   */
   const spy = () => {
     const sections = [...body.querySelectorAll<HTMLElement>('[data-nav]')];
-    const bottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+    const { top, bottom: end } = main.getBoundingClientRect();
+    const pin = pinned && body.querySelector(`#${pinned}`)?.getBoundingClientRect();
+    if (pin && pin.top < end && pin.bottom > top) return mark(pinned);
+    pinned = undefined;
+    const bottom =
+      !spacer.offsetHeight &&
+      main.scrollHeight > main.clientHeight + 4 &&
+      main.scrollTop + main.clientHeight >= main.scrollHeight - 4;
     const current = bottom
       ? sections.at(-1)
-      : (sections.filter((s) => s.getBoundingClientRect().top <= 120).at(-1) ?? sections[0]);
+      : (sections.filter((s) => s.getBoundingClientRect().top - top <= 48).at(-1) ?? sections[0]);
     mark(current?.id);
   };
   let frame = 0;
-  const onScroll = () => {
-    if (frame) return;
-    frame = requestAnimationFrame(() => {
-      frame = 0;
-      spy();
-    });
-  };
-  window.addEventListener('scroll', onScroll, { passive: true });
-  container.append(
-    h(
-      'div',
-      { class: 'page-head' },
-      h('h1', null, icon('settings-gear'), 'Settings'),
-      h('span', { class: 'grow' }),
-      status,
-    ),
-    h(
-      'div',
-      { class: 'settings-layout' },
-      nav,
-      h(
-        'div',
-        { class: 'settings-main' },
-        body,
-        h(
-          'div',
-          { class: 'save-bar' },
-          h('span', { class: 'muted small path-note' }),
-          h('span', { class: 'grow' }),
-          filePreview,
-          restore,
-          discard,
-          save,
-        ),
-      ),
-    ),
+  main.addEventListener(
+    'scroll',
+    () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        spy();
+      });
+    },
+    { passive: true },
   );
 
   const dirty = () => !!draft && JSON.stringify(draft) !== saved;
@@ -521,128 +465,41 @@ export const settingsPage: Page = (container, ctx) => {
   function loaded(next: ConfigView) {
     view = next;
     draft = draftOf(next);
-    savedDraft = draftOf(next);
     saved = JSON.stringify(draft);
     found.clear();
   }
 
-  const savedItem = (kind: Kind, item: Item) =>
-    item.previousName
-      ? itemsOf(savedDraft!, kind).find((s) => s.name === item.previousName)
-      : undefined;
-  const itemDirty = (kind: Kind, item: Item) => {
-    const old = savedItem(kind, item);
-    return !old || JSON.stringify(old) !== JSON.stringify(item);
-  };
-  const itemErrors = (kind: Kind, item: Item, errors: Map<string, string>) => {
-    const prefix = `${kind}.${itemsOf(draft!, kind).indexOf(item)}.`;
-    return [...errors.keys()].some((k) => k.startsWith(prefix));
-  };
-
-  /** Writes one item, or its deletion, and keeps the other unsaved edits in the draft. */
-  async function commitItem(kind: Kind, item: Item, remove: boolean) {
-    if (!draft || !savedDraft || saving) return;
-    saving = true;
-    update();
-    try {
-      const base = savingOne(savedDraft, draft, kind, item, remove);
-      const next = await api.put<ConfigView>('/api/config', inputOf(base));
-      view = next;
-      savedDraft = draftOf(next);
-      saved = JSON.stringify(savedDraft);
-      const list = itemsOf(draft, kind);
-      const at = list.indexOf(item);
-      if (remove) {
-        list.splice(at, 1);
-        retarget(draft, item.name, '');
-        open[kind] = list[Math.min(at, list.length - 1)];
-        toast(`Deleted ${kind} “${item.name}”`);
-      } else {
-        const fresh = itemsOf(savedDraft, kind).find((s) => s.name === item.name.trim());
-        if (fresh) {
-          list[at] = structuredClone(fresh);
-          open[kind] = list[at];
-        }
-        toast(`Saved ${kind} “${item.name.trim()}”`);
-      }
-    } catch (error) {
-      toast((error as Error).message, 'error');
-    } finally {
-      saving = false;
-      render();
+  /**
+   * A provider was added, edited or removed on its own: the saved state takes it, and the rows
+   * of the draft follow a rename or a removal. Other unsaved edits stay.
+   */
+  function providerSaved(next: ConfigView, from?: string, to?: string) {
+    view = next;
+    saved = JSON.stringify(draftOf(next));
+    if (from !== undefined) {
+      found.forget(from);
+      if (draft && from !== to) retarget(draft, from, to ?? '');
     }
-  }
-
-  function confirmDelete(kind: Kind, item: Item) {
-    const list = itemsOf(draft!, kind);
-    if (!savedItem(kind, item)) {
-      const at = list.indexOf(item);
-      list.splice(at, 1);
-      open[kind] = list[Math.min(at, list.length - 1)];
-      render();
-      return;
-    }
-    const s = savedDraft!;
-    const users = [
-      ...(s.agent.provider === item.previousName ? ['The default'] : []),
-      ...STAGES.filter((stage) => s.stages[stage].provider === item.previousName).map(
-        (stage) => view!.options.stages.find((o) => o.id === stage)?.label ?? stage,
-      ),
-    ];
-    const remove = h(
-      'button',
-      { class: 'button danger', title: 'Remove it from the configuration file now' },
-      'Delete',
-    );
-    const dialog = modal(
-      h(
-        'div',
-        { class: 'confirm' },
-        h(
-          'p',
-          null,
-          `This removes “${item.previousName}” from the configuration file now. Other unsaved changes stay unsaved.`,
-        ),
-        users.length > 0 &&
-          h(
-            'p',
-            { class: 'warn-note' },
-            `${users.join(', ')} ${users.length > 1 ? 'use' : 'uses'} it, and will fall back to ${s.agent.provider === item.previousName ? 'the agent’s own login and model' : 'the default'}.`,
-          ),
-        h(
-          'div',
-          { class: 'modal-actions' },
-          h(
-            'button',
-            { class: 'button quiet', title: 'Keep it', onclick: () => dialog.close() },
-            'Cancel',
-          ),
-          remove,
-        ),
-      ),
-      { title: `Delete ${kind} “${item.previousName}”?` },
-    );
-    remove.addEventListener('click', () => {
-      dialog.close();
-      void commitItem(kind, item, true);
-    });
+    render();
   }
 
   async function load() {
     try {
       loaded(await api.get<ConfigView>('/api/config'));
       render();
+      if (section) scrollTo(section, false);
+      section = undefined;
     } catch (error) {
       body.replaceChildren(h('p', { class: 'warn' }, (error as Error).message));
     }
   }
 
   async function submit() {
-    if (!draft || saving) return;
+    if (!draft || !view || saving) return;
     saving = true;
     update();
     try {
-      loaded(await api.put<ConfigView>('/api/config', inputOf(draft)));
+      loaded(await api.put<ConfigView>('/api/config', inputOf(draft, view)));
       toast('Settings saved');
     } catch (error) {
       toast((error as Error).message, 'error');
@@ -652,7 +509,7 @@ export const settingsPage: Page = (container, ctx) => {
     }
   }
 
-  /** The agents table of the last render; provider renames rebuild it in place. */
+  /** The agents table of the last render; provider changes rebuild it in place. */
   let agents: ReturnType<typeof agentTable> | undefined;
   /**
    * Each render fills a new holder before the swap. Moving the old one into the new tree would
@@ -666,7 +523,7 @@ export const settingsPage: Page = (container, ctx) => {
     agents = agentTable({
       view,
       rows: d,
-      providers: () => d.providers.map((p) => p.name.trim()).filter(Boolean),
+      providers: providerNames,
       discoveries: found,
       fallback: (stage) =>
         stage
@@ -680,10 +537,15 @@ export const settingsPage: Page = (container, ctx) => {
     replace(agentsHolder, agents.element);
   }
 
-  /** Refreshes the save bar, preview and name lists without rebuilding inputs. */
+  const providerGrid = h('div', { class: 'tiles' });
+  const renderProviders = () => {
+    if (view) replace(providerGrid, providerTiles(view, ctx.state.health, providerSaved));
+  };
+
+  /** Refreshes the save bar, preview and labels without rebuilding inputs. */
   function update() {
     if (!draft || !view) return;
-    const errors = problems(draft);
+    const errors = problems(draft, providerNames(), view);
     const keys = [...errors.keys()];
     for (const [id, prefixes] of Object.entries(SECTION_ERRORS))
       nav.querySelector(`[data-target="${id}"]`)?.classList.toggle(
@@ -693,22 +555,6 @@ export const settingsPage: Page = (container, ctx) => {
     save.disabled = saving || !dirty() || errors.size > 0;
     discard.disabled = saving || !dirty();
     restore.disabled = saving || isDefault(draft);
-    for (const element of body.querySelectorAll<HTMLElement>('[data-tab], [data-item-save]')) {
-      const entry = tabItems.get(element);
-      if (!entry) continue;
-      const { kind, item } = entry;
-      const changed = itemDirty(kind, item);
-      const broken = itemErrors(kind, item, errors);
-      if (element.dataset.tab !== undefined) {
-        element.querySelector('.tab-name')!.textContent = item.name.trim() || 'unnamed';
-        element.classList.toggle('dirty', changed);
-        element.classList.toggle('invalid', broken);
-        element.title = broken ? 'Has errors' : changed ? 'Unsaved changes' : 'Saved';
-      } else {
-        (element as HTMLButtonElement).disabled = saving || !changed || broken;
-        element.textContent = savedItem(kind, item) ? 'Save' : `Save new ${kind}`;
-      }
-    }
     status.textContent = saving
       ? 'Saving…'
       : dirty()
@@ -722,20 +568,19 @@ export const settingsPage: Page = (container, ctx) => {
       element.textContent = message ?? '';
       element.hidden = !message;
     }
-    if (previewText) replace(previewText, highlighted(preview(draft, ctx.state.theme)));
+    if (previewText) replace(previewText, highlighted(preview(draft, view, ctx.state.theme)));
     agents?.refresh();
   }
 
   const error = (key: string) =>
     h('div', { class: 'field-error', 'data-error': key, hidden: true });
 
-  const field = (name: string, help: Child, control: Child, errorKey?: string) =>
+  const field = (name: string, help: string, control: Child) =>
     h(
       'div',
       { class: 'field' },
-      h('label', null, name),
-      h('div', { class: 'control' }, control, errorKey && error(errorKey)),
-      help && h('div', { class: 'help' }, help),
+      h('label', null, name, helpTip(help)),
+      h('div', { class: 'control' }, control),
     );
 
   const text = (value: string, set: (v: string) => void, attrs: Record<string, string> = {}) =>
@@ -775,29 +620,11 @@ export const settingsPage: Page = (container, ctx) => {
             },
           },
           h('b', null, o.label, o.id === defaultId && h('span', { class: 'chip' }, 'default')),
-          h('span', null, o.description),
+          o.description && h('span', null, o.description),
         ),
       ),
     );
 
-  /** The last name of each provider that was not empty, which the rows refer to meanwhile. */
-  const named = new WeakMap<DraftProvider, string>();
-  /** Rows follow a renamed provider; while its name is cleared they keep the last one. */
-  const renameProvider = (p: DraftProvider, name: string) => {
-    const from = named.get(p) ?? p.name.trim();
-    p.name = name;
-    const to = name.trim();
-    if (!to) return;
-    named.set(p, to);
-    if (from && from !== to) {
-      retarget(draft!, from, to);
-      found.forget(from);
-    }
-    renderAgents();
-  };
-
-  const issuesFor = (prefix: string) =>
-    view!.issues.filter((i) => i.field === prefix || i.field.startsWith(prefix + '.'));
   const issueList = (list: readonly { message: string }[]) =>
     list.length > 0 &&
     h(
@@ -805,260 +632,6 @@ export const settingsPage: Page = (container, ctx) => {
       { class: 'issues' },
       list.map((i) => h('li', null, i.message)),
     );
-
-  function providerCard(p: DraftProvider, i: number): HTMLElement {
-    const keyTabs = (['none', 'env', p.stored !== undefined ? 'stored' : 'value'] as const).map(
-      (mode) =>
-        h(
-          'button',
-          {
-            type: 'button',
-            class: (
-              mode === 'value' || mode === 'stored'
-                ? p.key === 'stored' || p.key === 'value'
-                : p.key === mode
-            )
-              ? 'on'
-              : '',
-            title:
-              mode === 'none'
-                ? 'The provider needs no API key'
-                : mode === 'env'
-                  ? 'Read the API key from an environment variable of the service'
-                  : 'Keep the API key in the configuration file, readable only by you',
-            onclick: () => {
-              p.key = mode;
-              render();
-            },
-          },
-          mode === 'none' ? 'None' : mode === 'env' ? 'Environment variable' : 'Store in file',
-        ),
-    );
-    let keyControl: Child = h(
-      'span',
-      { class: 'muted small' },
-      'Requests carry no key; the endpoint must not need one.',
-    );
-    if (p.key === 'env')
-      keyControl = h(
-        'div',
-        { class: 'inline' },
-        text(p.env, (v) => (p.env = v), {
-          placeholder: 'TEAM_MODEL_KEY',
-          'aria-label': 'Variable name',
-        }),
-        p.loadedEnv !== undefined &&
-          p.env.trim() === p.loadedEnv &&
-          h(
-            'span',
-            { class: `presence ${p.envPresent ? 'ok' : 'missing'}` },
-            p.envPresent ? 'set in this environment' : 'not set where this service runs',
-          ),
-        error(`provider.${i}.env`),
-      );
-    else if (p.key === 'stored')
-      keyControl = h(
-        'div',
-        { class: 'inline' },
-        h('span', { class: 'stored' }, `A key is stored (${p.stored})`),
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'button small quiet',
-            title: 'Type a new API key in place of the stored one',
-            onclick: () => {
-              p.key = 'value';
-              p.value = '';
-              render();
-            },
-          },
-          'Replace',
-        ),
-      );
-    else if (p.key === 'value')
-      keyControl = h(
-        'div',
-        { class: 'inline' },
-        h('input', {
-          type: 'password',
-          value: p.value,
-          autocomplete: 'off',
-          placeholder: 'Paste the API key',
-          'aria-label': 'API key',
-          oninput: (e: Event) => {
-            p.value = (e.target as HTMLInputElement).value;
-            update();
-          },
-        }),
-        p.stored !== undefined &&
-          h(
-            'button',
-            {
-              type: 'button',
-              class: 'button small quiet',
-              title: 'Drop the typed key and keep using the stored one',
-              onclick: () => {
-                p.key = 'stored';
-                p.value = '';
-                render();
-              },
-            },
-            'Keep the stored key',
-          ),
-        error(`provider.${i}.value`),
-      );
-
-    const protocol = h(
-      'select',
-      {
-        'aria-label': 'Protocol',
-        onchange: (e: Event) => {
-          p.protocol = (e.target as HTMLSelectElement).value;
-          render();
-        },
-      },
-      h('option', { value: '' }, 'Choose a protocol'),
-      view!.options.protocols.map((t) => h('option', { value: t.id }, t.label)),
-    );
-    protocol.value = p.protocol;
-    const help = view!.options.protocols.find((t) => t.id === p.protocol)?.description;
-
-    return h(
-      'article',
-      { class: 'service-card' },
-      h(
-        'div',
-        { class: 'service-head' },
-        text(p.name, (v) => renameProvider(p, v), {
-          class: 'service-name',
-          placeholder: 'name',
-          'aria-label': 'Provider name',
-        }),
-      ),
-      error(`provider.${i}.name`),
-      field('Protocol', help ?? 'The API the endpoint speaks.', protocol),
-      field(
-        'Address',
-        'Base URL of the endpoint, such as https://gateway.example.org',
-        text(p.baseURL, (v) => (p.baseURL = v), { placeholder: 'https://…', inputmode: 'url' }),
-        `provider.${i}.baseURL`,
-      ),
-      field(
-        'API key',
-        p.key === 'value'
-          ? 'Saved in the configuration file with owner-only permissions; the browser never receives it back.'
-          : null,
-        h('div', null, h('div', { class: 'seg small' }, keyTabs), keyControl),
-      ),
-      issueList(issuesFor(`providers.${p.previousName ?? p.name}`)),
-      itemActions('provider', p),
-    );
-  }
-
-  function itemActions(kind: Kind, item: Item): HTMLElement {
-    const store = h(
-      'button',
-      {
-        type: 'button',
-        class: 'button small primary',
-        'data-item-save': '',
-        title: `Write only this ${kind} to the configuration file`,
-        onclick: () => void commitItem(kind, item, false),
-      },
-      'Save',
-    );
-    tabItems.set(store, { kind, item });
-    return h(
-      'div',
-      { class: 'item-actions' },
-      h(
-        'span',
-        { class: 'muted small' },
-        'Saves only this ' + kind + '; other unsaved changes stay unsaved.',
-      ),
-      h('span', { class: 'grow' }),
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'button small quiet danger',
-          title: `Remove this ${kind} after a confirmation`,
-          onclick: () => confirmDelete(kind, item),
-        },
-        'Delete',
-      ),
-      store,
-    );
-  }
-
-  /** One tab per item, `+` at the far right, and the open item's form below. */
-  function tabbed(
-    kind: Kind,
-    list: Item[],
-    panel: (item: Item, i: number) => HTMLElement,
-    create: () => Item,
-  ): HTMLElement {
-    const current = open[kind];
-    const shown =
-      (current && list.includes(current) ? current : list.find((x) => x.name === current?.name)) ??
-      list[0];
-    open[kind] = shown;
-    const bar = h(
-      'div',
-      { class: 'item-tabs', role: 'tablist' },
-      list.map((item) => {
-        const tab = h(
-          'button',
-          {
-            type: 'button',
-            role: 'tab',
-            class: `item-tab${item === shown ? ' on' : ''}`,
-            'aria-selected': String(item === shown),
-            'data-tab': '',
-            onclick: () => {
-              open[kind] = item;
-              render();
-            },
-          },
-          h('span', { class: 'dot' }),
-          h('span', { class: 'tab-name' }),
-        );
-        tabItems.set(tab, { kind, item });
-        return tab;
-      }),
-      h('span', { class: 'grow' }),
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'item-tab add',
-          title: `New ${kind}`,
-          'aria-label': `New ${kind}`,
-          onclick: () => {
-            const item = create();
-            list.push(item);
-            open[kind] = item;
-            render();
-            body
-              .querySelector<HTMLInputElement>(
-                `.tabbed[data-kind="${kind}"] .item-panel .service-name`,
-              )
-              ?.select();
-          },
-        },
-        '+',
-      ),
-    );
-    return h(
-      'div',
-      { class: 'tabbed', 'data-kind': kind },
-      bar,
-      shown
-        ? h('div', { class: 'item-panel', role: 'tabpanel' }, panel(shown, list.indexOf(shown)))
-        : h('p', { class: 'muted item-empty' }, 'No providers. Choose + to add one.'),
-    );
-  }
 
   function budgetTable(): HTMLElement {
     const d = draft!;
@@ -1079,8 +652,7 @@ export const settingsPage: Page = (container, ctx) => {
           h(
             'div',
             { class: 'stage-name' },
-            h('b', null, BUDGET_ROWS[b].label),
-            h('span', { class: 'muted small' }, BUDGET_ROWS[b].description),
+            h('b', null, BUDGET_ROWS[b].label, helpTip(BUDGET_ROWS[b].description)),
           ),
           BUDGET_FIELDS.map((f) => {
             const fallback = defaults[b]?.[f];
@@ -1115,9 +687,10 @@ export const settingsPage: Page = (container, ctx) => {
     const v = view;
     const topIssues = v.issues.filter((i) => !i.field.startsWith('providers.'));
     const opened = (selector: string) => !!body.querySelector<HTMLDetailsElement>(selector)?.open;
-    container.querySelector('.path-note')!.textContent = v.path;
+    pathNote.textContent = v.path;
     agentsHolder = h('div');
     renderAgents();
+    renderProviders();
     replace(
       body,
       !v.exists &&
@@ -1129,20 +702,36 @@ export const settingsPage: Page = (container, ctx) => {
       issueList(topIssues),
       h(
         'section',
+        { class: 'card', id: 'settings-general', 'data-nav': 'General' },
+        h('h2', null, 'General'),
+        CONCURRENCY_NAMES.map((c) => {
+          const most = v.options.concurrency.max[c];
+          return field(
+            CONCURRENCY_FIELDS[c].label,
+            `${CONCURRENCY_FIELDS[c].help} From 1 to ${most}; empty uses the default.`,
+            [
+              text(d.concurrency[c], (x) => (d.concurrency[c] = x), {
+                class: 'count-input',
+                inputmode: 'numeric',
+                placeholder: String(v.options.concurrency.defaults[c]),
+                'aria-label': CONCURRENCY_FIELDS[c].label,
+              }),
+              error('concurrency.' + c),
+            ],
+          );
+        }),
+      ),
+      h(
+        'section',
         { class: 'card', id: 'settings-agents', 'data-nav': 'Analysis agents' },
         h('h2', null, 'Analysis agents'),
-        h(
-          'p',
-          { class: 'muted' },
-          'Turning the log into actions is mechanical. The other stages each run on a coding agent and a model; a stage without its own choice uses the default. Without a provider, the agent’s own login serves the model. With one, Discover models lists what it serves; any name can be typed, listed or not. Only Claude, CodeBuddy and the Codex command honor the thinking effort.',
-        ),
         field(
           'New analyses propose',
           'Starting an analysis always shows these choices for confirmation first.',
           choices(PREFILL_OPTIONS, d.prefill, 'last', (x) => (d.prefill = x)),
         ),
         field(
-          'Language of analyses',
+          'Output language',
           'The language of box names, conclusions and detail cards. The start dialog proposes the language of the session’s last analysis, else this one.',
           choices(LANGUAGE_OPTIONS, d.language, 'en', (x) => (d.language = x)),
         ),
@@ -1165,45 +754,51 @@ export const settingsPage: Page = (container, ctx) => {
       ),
       h(
         'section',
-        { class: 'card', id: 'settings-budgets', 'data-nav': 'Budgets' },
-        h('h2', null, 'Budgets'),
-        h(
-          'p',
-          { class: 'muted' },
-          'Limits on model use. A run that reaches one stops with its work saved; raise the limit and resume to finish, since each launch starts a fresh allowance. Empty fields use the default shown.',
-        ),
-        budgetTable(),
+        { class: 'card', id: 'settings-providers', 'data-nav': 'Providers' },
+        h('h2', null, 'Providers'),
+        providerGrid,
       ),
       h(
         'section',
-        { class: 'card', id: 'settings-providers', 'data-nav': 'Providers' },
-        h('h2', null, 'Providers'),
-        h(
-          'p',
-          { class: 'muted' },
-          'Optional. By default the agent uses its own login. A provider sends requests through an API gateway or another compatible endpoint. Claude needs an Anthropic Messages endpoint; Codex needs a Responses endpoint; CodeBuddy needs a Chat Completions endpoint.',
-        ),
-        tabbed(
-          'provider',
-          d.providers,
-          (p, i) => providerCard(p, i),
-          () => {
-            let n = d.providers.length + 1;
-            while (d.providers.some((p) => p.name === `provider${n}`)) n++;
-            return {
-              name: `provider${n}`,
-              protocol: '',
-              baseURL: '',
-              key: 'env',
-              env: '',
-              value: '',
-            };
-          },
-        ),
+        { class: 'card', id: 'settings-budgets', 'data-nav': 'Budgets' },
+        h('h2', null, 'Budgets'),
+        budgetTable(),
       ),
     );
     buildNav();
     update();
+  }
+
+  function confirmDiscard() {
+    const ask = modal(
+      h(
+        'div',
+        { class: 'confirm' },
+        h('p', null, 'The changes in Settings are not saved yet. Providers are saved already.'),
+        h(
+          'div',
+          { class: 'modal-actions' },
+          h(
+            'button',
+            { class: 'button quiet', title: 'Go back to Settings', onclick: () => ask.close() },
+            'Keep editing',
+          ),
+          h(
+            'button',
+            {
+              class: 'button danger',
+              title: 'Close Settings and drop the unsaved changes',
+              onclick: () => {
+                ask.close();
+                dialog.close();
+              },
+            },
+            'Discard changes',
+          ),
+        ),
+      ),
+      { title: 'Discard unsaved changes?' },
+    );
   }
 
   const beforeUnload = (event: BeforeUnloadEvent) => {
@@ -1212,13 +807,42 @@ export const settingsPage: Page = (container, ctx) => {
   window.addEventListener('beforeunload', beforeUnload);
   const off = ctx.on((event) => {
     if (event.type === 'config' && !dirty() && !saving) void load();
+    if (event.type === 'health') renderProviders();
     if (event.type === 'state') update();
   });
-  void load();
-  return () => {
-    off();
-    window.removeEventListener('beforeunload', beforeUnload);
-    window.removeEventListener('scroll', onScroll);
-    cancelAnimationFrame(frame);
+  const dialog = modal(
+    [
+      h('div', { class: 'settings-layout' }, nav, main),
+      h(
+        'div',
+        { class: 'save-bar' },
+        status,
+        pathNote,
+        h('span', { class: 'grow' }),
+        filePreview,
+        restore,
+        discard,
+        save,
+      ),
+    ],
+    {
+      title: 'Settings',
+      className: 'settings-modal',
+      canClose: () => {
+        if (!dirty()) return true;
+        confirmDiscard();
+        return false;
+      },
+      onClose: () => {
+        shown = undefined;
+        off();
+        window.removeEventListener('beforeunload', beforeUnload);
+        cancelAnimationFrame(frame);
+      },
+    },
+  );
+  shown = (next) => {
+    if (next) scrollTo(next, true);
   };
-};
+  void load();
+}

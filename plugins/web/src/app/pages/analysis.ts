@@ -1,17 +1,20 @@
 import type { TimelineFrame } from '@tracemetis/core';
-import type {
-  ActionDetail,
-  AnalysisControl,
-  AnalysisEvent,
-  AnalysisSummary,
-  SessionEntry,
-  SubagentSummary,
+import {
+  AGENT_NAMES,
+  type ActionDetail,
+  type AnalysisControl,
+  type AnalysisEvent,
+  type AnalysisSummary,
+  type SessionEntry,
+  type SubagentSummary,
 } from '../../shared/protocol.js';
 import { decodeFrames } from '../../shared/timeline.js';
 import { api, listen } from '../api.js';
 import type { Page } from '../app.js';
 import { h, plural, relative, stamp, toast } from '../dom.js';
 import { icon, iconic } from '../icons.js';
+import { FORMAT_LOGOS, logo } from '../logos.js';
+import { notifyToggle } from '../notify.js';
 import { Viewer, type ViewerViewState } from '../viewer/viewer.js';
 import { agentStrip } from '../agents.js';
 import {
@@ -109,6 +112,7 @@ export const analysisPage: Page = (container, ctx, id) => {
     openSubagentFlow: (sa) => showSubagentActions(activeId, sa, current?.format),
     ...(ctx.state.mode === 'service'
       ? {
+          notifyToggle,
           analyzeSubagent: async (sa) => {
             try {
               await api.post<AnalysisSummary>(
@@ -127,6 +131,8 @@ export const analysisPage: Page = (container, ctx, id) => {
   /** Blocks of the latest tree without a detail card that the analysis has not asked for. */
   let skipped: readonly string[] = [];
   const title = h('h1', null, 'Loading…');
+  /** The logo of the agent that wrote the analyzed session. */
+  const mark = h('span', { class: 'agent-mark', hidden: true });
   const meta = h('span', { class: 'muted' });
   const badge = h('span');
   const buttons = h('span', { class: 'buttons' });
@@ -226,7 +232,7 @@ export const analysisPage: Page = (container, ctx, id) => {
           icon('arrow-left'),
         ),
       parentLink,
-      icon('type-hierarchy'),
+      mark,
       title,
       badge,
       meta,
@@ -296,7 +302,6 @@ export const analysisPage: Page = (container, ctx, id) => {
         control,
         log: () => showLog(path, summary.title ?? summary.id),
         exportHref: `${path}/export`,
-        open: false,
         ...(ctx.state.mode === 'service'
           ? {
               remove: () =>
@@ -339,6 +344,15 @@ export const analysisPage: Page = (container, ctx, id) => {
     const displayTitle = top?.subagentLabel ?? summary.title ?? summary.id;
     title.textContent = displayTitle;
     document.title = `${displayTitle} · TraceMetis`;
+    const format = summary.format;
+    mark.hidden = !format;
+    if (format) {
+      const name = AGENT_NAMES[format];
+      mark.title = name;
+      mark.setAttribute('role', 'img');
+      mark.setAttribute('aria-label', name);
+      mark.replaceChildren(logo(FORMAT_LOGOS[format]));
+    }
     badge.replaceChildren(stateBadge(summary));
     meta.textContent = describe(summary);
     const strip = agentStrip(summary);

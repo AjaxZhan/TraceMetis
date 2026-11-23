@@ -8,9 +8,10 @@ import {
 } from '../../shared/protocol.js';
 import { api } from '../api.js';
 import type { AppContext } from '../app.js';
-import { compact, h, modal, plural, toast } from '../dom.js';
+import { bytes, compact, h, modal, plural, toast, type Child } from '../dom.js';
 import { explainError } from '../errors.js';
 import { iconic } from '../icons.js';
+import { helpTip } from '../tooltip.js';
 import { agentPicker, prefilled } from './agent-picker.js';
 
 const ACTIVE_MS = 10 * 60 * 1000;
@@ -43,11 +44,31 @@ export function tokens(list: readonly SessionEntry[]) {
 
 const estimateNote = (t: { input: number; output: number }) =>
   h(
-    'p',
-    { class: 'estimate' },
-    h('b', null, `About ${compact(t.input)} input and ${compact(t.output)} output tokens.`),
-    ' This is a rough formula over the session size, for reference only; actual usage depends on the model and can differ a lot.',
+    'span',
+    { class: 'start-estimate' },
+    'Estimated about ',
+    h('b', null, compact(t.input)),
+    ' input / ',
+    h('b', null, compact(t.output)),
+    ' output tokens',
+    helpTip(
+      'A rough formula over the session size, for reference only; actual usage depends on the model and can differ a lot.',
+    ),
   );
+
+/** `Title · 92 actions · 121 KB`, or the count of sessions for several. */
+function sessionsLine(chosen: readonly SessionEntry[]): Child {
+  const actions = chosen.reduce((n, s) => n + (s.conversion?.actions ?? 0), 0);
+  const size = chosen.reduce((n, s) => n + (s.sizeBytes ?? s.conversion?.sizeBytes ?? 0), 0);
+  const name = chosen.length === 1 ? (chosen[0]!.title ?? basename(chosen[0]!.path)) : '';
+  return [
+    name
+      ? h('span', { class: 'start-name', title: name }, name)
+      : h('span', null, plural(chosen.length, 'session')),
+    h('span', null, plural(actions, 'action')),
+    size > 0 && h('span', null, bytes(size)),
+  ];
+}
 
 /** Follow or stop following a session; `changed` runs once the service has it. */
 export function followButton(s: SessionEntry, changed: () => void): HTMLElement {
@@ -105,16 +126,8 @@ export function watchButton(
 }
 
 export const LANGUAGE_OPTIONS: readonly ConfigOption[] = [
-  {
-    id: 'en',
-    label: 'English',
-    description: 'Names, conclusions and detail cards in English.',
-  },
-  {
-    id: 'zh',
-    label: '中文',
-    description: 'Names, conclusions and detail cards in Chinese.',
-  },
+  { id: 'en', label: 'English' },
+  { id: 'zh', label: '中文' },
 ];
 
 /** The language of the latest analysis that records one, from analyses oldest first. */
@@ -126,6 +139,8 @@ export interface StartOptions {
   readonly runCount: (s: SessionEntry) => number;
   /** The language of the session's last analysis, proposed before the saved default. */
   readonly lastLanguage?: (s: SessionEntry) => Language | undefined;
+  /** Complete analyses that may run at once; the number in Settings when omitted. */
+  readonly concurrency?: number;
   readonly started?: (started: readonly AnalysisSummary[]) => void;
 }
 
@@ -222,13 +237,16 @@ function chooseAgents(
   );
   let picker: ReturnType<typeof agentPicker> | undefined;
   const agents = h('div', { class: 'agents-choice' }, h('p', { class: 'muted' }, 'Loading…'));
-  const note = h('span', { class: 'muted small' });
+  const prefill = h('span', { class: 'muted' });
   // The sessions' last language when they agree, else the saved default, else English.
   const previous = chosen.map((s) => options.lastLanguage?.(s));
   const agreed = previous.every((l) => l === previous[0]) ? previous[0] : undefined;
   let language: Language | undefined;
-  const languageNote = h('span', { class: 'muted small' });
-  const languageChoices = h('div', { class: 'choices', role: 'radiogroup' });
+  const languageChoices = h('div', {
+    class: 'segmented',
+    role: 'radiogroup',
+    'aria-label': 'Output language',
+  });
   const showLanguage = () =>
     languageChoices.replaceChildren(
       ...LANGUAGE_OPTIONS.map((o) =>
@@ -237,7 +255,7 @@ function chooseAgents(
           {
             type: 'button',
             role: 'radio',
-            class: `choice${language === o.id ? ' on' : ''}`,
+            class: language === o.id ? 'on' : '',
             'aria-checked': String(language === o.id),
             title: `Write this analysis in ${o.label}`,
             onclick: () => {
@@ -245,18 +263,12 @@ function chooseAgents(
               showLanguage();
             },
           },
-          h('b', null, o.label),
-          h('span', null, o.description),
+          o.label,
         ),
       ),
     );
   // Settings say whether to write the detail cards; without a choice there, they are written.
-  const detailsNote = h('span', { class: 'muted small' });
-  const detailsBox = h('input', {
-    type: 'checkbox',
-    checked: true,
-    title: 'Clear it to have only names and conclusions; cards can be written later',
-  });
+  const detailsBox = h('input', { type: 'checkbox', checked: true });
   const checked = () => {
     const problem = picker?.problem();
     start.disabled = !picker || !!problem;
@@ -268,27 +280,16 @@ function chooseAgents(
   };
   const show = (view: ConfigView) => {
     if (!picker) {
-      const { choices, from } = prefilled(view);
-      picker = agentPicker(choices, checked);
-      note.textContent =
-        from === 'last'
-          ? 'Prefilled with the choices of your last analysis.'
-          : 'Prefilled from Settings.';
+      picker = agentPicker(prefilled(view), checked);
       agents.replaceChildren(picker.element);
       detailsBox.checked = view.details !== 'none';
-      detailsNote.textContent = view.details
-        ? 'Prefilled from Settings.'
-        : 'Written by default; Settings can change it.';
+      prefill.textContent =
+        (view.prefill ?? 'last') === 'last' && view.lastUsed
+          ? 'Prefilled from your last analysis'
+          : 'Prefilled from Settings';
     }
     if (!language) {
       language = agreed ?? view.language ?? 'en';
-      languageNote.textContent = agreed
-        ? chosen.length === 1
-          ? 'Prefilled with the language of this session’s last analysis.'
-          : 'Prefilled with the language of these sessions’ last analyses.'
-        : view.language
-          ? 'Prefilled with the default from Settings.'
-          : 'English is the default; Settings can change it.';
       showLanguage();
     }
     picker.show(view);
@@ -298,7 +299,7 @@ function chooseAgents(
     api.get<ConfigView>('/api/config').then(show, (error: unknown) => {
       agents.replaceChildren(h('p', { class: 'warn' }, (error as Error).message));
     });
-  // Providers and models added in Settings, in another tab, show up here.
+  // Providers and models saved in Settings, here or in another tab, show up here.
   const off = ctx.on((event) => {
     if (event.type === 'config') void load();
   });
@@ -306,104 +307,105 @@ function chooseAgents(
   const dialog = modal(
     h(
       'div',
-      { class: 'confirm' },
+      { class: 'start-body' },
       live
-        ? [
-            h(
-              'p',
-              null,
-              'TraceMetis re-reads this session every few seconds and adds a batch to the tree whenever enough new actions arrive. The agent’s session is only read, never changed.',
-            ),
-            h(
-              'p',
-              null,
-              'Stop watching at any time. Choose Finish when the agent is done to complete the tree and write the detail cards it asks for.',
-            ),
-          ]
-        : h(
+        ? h(
             'p',
-            null,
-            `Each session is analyzed separately with the agents and models below. Analyses run two at a time, and you can watch every tree being built.`,
-          ),
-      h(
-        'ul',
-        { class: 'confirm-list' },
-        chosen
-          .slice(0, 12)
-          .map((s) =>
-            h(
-              'li',
-              null,
-              h('span', { class: 'title' }, s.title ?? basename(s.path)),
-              h('span', { class: 'muted' }, ` · ${plural(s.conversion?.actions ?? 0, 'action')}`),
+            { class: 'start-note' },
+            'TraceMetis re-reads this session every few seconds and adds a batch to the tree whenever enough new actions arrive; the session is only read, never changed. Stop watching at any time, or choose Finish when the agent is done to complete the tree.',
+          )
+        : null,
+      chosen.length > 1 &&
+        h(
+          'ul',
+          { class: 'confirm-list' },
+          chosen
+            .slice(0, 12)
+            .map((s) =>
+              h(
+                'li',
+                null,
+                h('span', { class: 'title' }, s.title ?? basename(s.path)),
+                h('span', { class: 'muted' }, ` · ${plural(s.conversion?.actions ?? 0, 'action')}`),
+              ),
             ),
-          ),
-        chosen.length > 12 && h('li', { class: 'muted' }, `and ${chosen.length - 12} more`),
-      ),
-      estimateNote(t),
-      h(
-        'section',
-        { class: 'agents-section' },
-        h('div', { class: 'agents-head' }, h('h3', null, 'Language')),
-        languageNote,
-        languageChoices,
-      ),
-      h(
-        'section',
-        { class: 'agents-section' },
-        h('div', { class: 'agents-head' }, h('h3', null, 'Detail cards')),
-        detailsNote,
-        h(
-          'label',
-          { class: 'check details-choice' },
-          detailsBox,
-          'Write a detail card for every block once the tree is finished',
+          chosen.length > 12 && h('li', { class: 'muted' }, `and ${chosen.length - 12} more`),
         ),
-        h(
-          'p',
-          { class: 'muted small' },
-          'A card holds the reader questions and facts of one block, three model calls each. Without them the tree shows names and conclusions; the analysis page can still write the cards of every block or of one block at a time.',
-        ),
-      ),
       h(
         'section',
-        { class: 'agents-section' },
+        { class: 'start-section' },
         h(
           'div',
-          { class: 'agents-head' },
-          h('h3', null, 'Agents and models'),
+          { class: 'start-head' },
+          h('h3', null, 'Analysis engine'),
+          prefill,
           h('span', { class: 'grow' }),
           h(
-            'a',
+            'button',
             {
-              class: 'button small quiet',
-              href: '#/settings',
-              target: '_blank',
-              rel: 'opener',
-              title: 'Opens Settings in a new tab; saved changes show up here',
+              type: 'button',
+              class: 'link',
+              title: 'Opens Settings over this dialog; saved providers and models show up here',
+              onclick: () => ctx.openSettings('settings-providers'),
             },
             'Manage providers',
           ),
         ),
-        note,
         agents,
       ),
       h(
-        'div',
-        { class: 'modal-actions' },
+        'section',
+        { class: 'start-section' },
         h(
-          'button',
-          {
-            class: 'button quiet',
-            title: 'Close without starting anything',
-            onclick: () => dialog.close(),
-          },
-          'Cancel',
+          'div',
+          { class: 'start-head' },
+          h('h3', null, 'Output language'),
+          h('span', { class: 'muted' }, 'Used for goal names, conclusions and detail cards'),
         ),
-        start,
+        languageChoices,
+      ),
+      h(
+        'div',
+        { class: 'start-foot' },
+        h(
+          'div',
+          { class: 'start-foot-text' },
+          h(
+            'label',
+            {
+              class: 'check',
+              title:
+                'A card holds the reader questions and facts of one block. Without them the tree shows names and conclusions; the analysis page can still write the cards of every block or of one block at a time.',
+            },
+            detailsBox,
+            h('b', null, 'Write a detail card for every block when done'),
+            h('span', { class: 'muted' }, '3 more model calls per block'),
+          ),
+          estimateNote(t),
+        ),
+        h(
+          'div',
+          { class: 'start-buttons' },
+          h(
+            'button',
+            {
+              class: 'button quiet',
+              title: 'Close without starting anything',
+              onclick: () => dialog.close(),
+            },
+            'Cancel',
+          ),
+          start,
+        ),
       ),
     ),
-    { title, wide: true, onClose: off },
+    {
+      title,
+      subtitle: sessionsLine(chosen),
+      wide: true,
+      className: 'start-modal',
+      onClose: off,
+    },
   );
   start.addEventListener('click', async () => {
     if (!picker) return;
@@ -415,6 +417,7 @@ function chooseAgents(
         ...(language ? { language } : {}),
         details: detailsBox.checked,
         agents: picker.value(),
+        ...(options.concurrency ? { concurrency: options.concurrency } : {}),
       });
       dialog.close();
       options.started?.(started);

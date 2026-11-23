@@ -89,12 +89,19 @@ export function modal(
   content: Child,
   options: {
     readonly title?: string;
+    /** A line under the title. */
+    readonly subtitle?: Child;
     readonly wide?: boolean;
     /** Extra classes of the dialog. */
     readonly className?: string;
     readonly onClose?: () => void;
+    /** Asked when Esc, the close button or a click beside the dialog would close it. */
+    readonly canClose?: () => boolean;
   } = {},
 ): { readonly dialog: HTMLDialogElement; close(): void } {
+  const request = () => {
+    if (options.canClose?.() !== false) dialog.close();
+  };
   const dialog = h(
     'dialog',
     {
@@ -103,14 +110,21 @@ export function modal(
     h(
       'div',
       { class: 'modal-head' },
-      h('h2', null, options.title ?? ''),
+      options.subtitle
+        ? h(
+            'div',
+            { class: 'modal-titles' },
+            h('h2', null, options.title ?? ''),
+            h('p', { class: 'modal-subtitle' }, options.subtitle),
+          )
+        : h('h2', null, options.title ?? ''),
       h(
         'button',
         {
           class: 'icon-button',
           'aria-label': 'Close',
           title: 'Close (Esc)',
-          onclick: () => dialog.close(),
+          onclick: request,
         },
         '×',
       ),
@@ -121,12 +135,23 @@ export function modal(
     dialog.remove();
     options.onClose?.();
   });
+  dialog.addEventListener('cancel', (event) => {
+    if (options.canClose?.() === false) event.preventDefault();
+  });
   dialog.addEventListener('click', (event) => {
-    if (event.target === dialog) dialog.close();
+    if (event.target === dialog) request();
   });
   document.body.appendChild(dialog);
   dialog.showModal();
   return { dialog, close: () => dialog.close() };
+}
+
+/** Hovering `host` shows `text` only while `clipped` cuts it off. */
+export function titleWhenClipped(clipped: HTMLElement, text: string, host: HTMLElement = clipped) {
+  host.addEventListener('pointerenter', () => {
+    if (clipped.scrollWidth > clipped.clientWidth) host.title = text;
+    else host.removeAttribute('title');
+  });
 }
 
 export function toast(message: string, kind: 'info' | 'error' = 'info') {

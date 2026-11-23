@@ -1,5 +1,6 @@
 import type { TimelineFrame } from '@tracemetis/core';
 import { clock, h, plural, replace } from '../dom.js';
+import { icon, type IconName } from '../icons.js';
 
 export interface TimelineState {
   readonly frames: readonly TimelineFrame[];
@@ -41,13 +42,17 @@ export class Timeline {
   private dragging = false;
 
   constructor(private readonly handlers: TimelineHandlers) {
-    const button = (label: string, title: string, onclick: () => void) =>
-      h('button', { class: 'tl-button', title, 'aria-label': title, onclick }, label);
+    const button = (name: IconName, title: string, onclick: () => void) =>
+      h('button', { class: 'tl-button', title, 'aria-label': title, onclick }, icon(name));
     this.buttons = {
-      first: button('⏮', 'First batch (Home)', () => handlers.seek(0)),
-      prev: button('◀', 'Previous batch (←)', () => handlers.seek((this.state?.index ?? 0) - 1)),
-      next: button('▶', 'Next batch (→)', () => handlers.seek((this.state?.index ?? 0) + 1)),
-      last: button('⏭', 'Last batch (End)', () =>
+      first: button('skip-back', 'First batch (Home)', () => handlers.seek(0)),
+      prev: button('step-back', 'Previous batch (←)', () =>
+        handlers.seek((this.state?.index ?? 0) - 1),
+      ),
+      next: button('step-forward', 'Next batch (→)', () =>
+        handlers.seek((this.state?.index ?? 0) + 1),
+      ),
+      last: button('skip-forward', 'Last batch (End)', () =>
         handlers.seek((this.state?.frames.length ?? 1) - 1),
       ),
     };
@@ -132,7 +137,8 @@ export class Timeline {
     this.buttons.first.disabled = this.buttons.prev.disabled = index <= 0;
     this.buttons.next.disabled = this.buttons.last.disabled = index >= frames.length - 1;
     this.playButton.disabled = frames.length < 2;
-    this.playButton.textContent = state.playing ? '❚❚' : '▶';
+    const glyph = state.playing ? 'media-pause' : 'media-play';
+    if (!this.playButton.querySelector(`.icon-${glyph}`)) replace(this.playButton, icon(glyph));
     this.playButton.classList.toggle('on', state.playing);
     this.speedSelect.value = String(state.speed);
 

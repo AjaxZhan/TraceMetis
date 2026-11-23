@@ -175,6 +175,7 @@ function fakeHost() {
     deleted: string[];
     theme: Theme;
     actionDetails: [string, number][];
+    completed: string[];
   } = {
     frames: [],
     consent: false,
@@ -184,6 +185,7 @@ function fakeHost() {
     deleted: [],
     theme: 'auto',
     actionDetails: [],
+    completed: [],
   };
   const unsupported = async (): Promise<never> => {
     throw new HostError('not in this test', 501);
@@ -197,6 +199,8 @@ function fakeHost() {
         consent: { decided: state.consent, granted: state.consent },
         scan: { state: 'idle', found: 0, converted: 0, failed: 0, pending: 0 },
         scanRoots: {},
+        sessionCounts: {},
+        analysisCount: 1,
         health: [],
         theme: state.theme,
       };
@@ -214,6 +218,10 @@ function fakeHost() {
     },
     scan: unsupported,
     importSession: unsupported,
+    async completePath(path) {
+      state.completed.push(path);
+      return { base: '~/', entries: [{ name: 'logs', directory: true }], more: false };
+    },
     followSession: unsupported,
     async sessionActions(id) {
       if (id !== 's1') throw new HostError('Unknown session ' + id, 404);
@@ -437,6 +445,27 @@ test('a session lists its converted actions and opens one with its events', asyn
     ['s1', 1],
     ['s1', 9],
   ]);
+});
+
+test('a typed path reaches the host for completion', async (t) => {
+  const { port, token, state } = await serve(t);
+  const host = `127.0.0.1:${port}`;
+  const get = (query: string, headers: Record<string, string> = {}) =>
+    call(port, '/api/sessions/complete' + query, { headers: { host, ...headers } });
+  const auth = { authorization: 'Bearer ' + token };
+  assert.equal((await get('?path=~/')).status, 401);
+  assert.equal((await get('?path=' + 'a'.repeat(5000), auth)).status, 400);
+  const found = await get('?path=' + encodeURIComponent('~/my logs/ro'), auth);
+  assert.equal(found.status, 200);
+  assert.deepEqual(JSON.parse(found.body).entries, [{ name: 'logs', directory: true }]);
+  assert.equal((await get('', auth)).status, 200);
+  assert.deepEqual(state.completed, ['~/my logs/ro', '']);
+  const upload = await call(port, '/api/sessions/upload?name=s.jsonl', {
+    method: 'POST',
+    headers: { host, ...auth, 'content-type': 'application/octet-stream' },
+    body: '{}',
+  });
+  assert.equal(upload.status, 404, 'files are added by their path only');
 });
 
 test('the saved theme reaches the host and colors the page before its script runs', async (t) => {

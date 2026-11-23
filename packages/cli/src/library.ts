@@ -28,9 +28,11 @@ import {
   type ConsentState,
   type ConversionSummary,
   type ScanProgress,
+  type SessionCounts,
   type SessionEntry,
 } from '@tracemetis/web';
 import { writeJson } from './goal-run.js';
+import { expandHome } from './paths.js';
 import { convertTrajectory, type Conversion } from './trajectory.js';
 
 const sources = {
@@ -57,8 +59,8 @@ export interface LibraryOptions {
   readonly workDirectory: string;
   /** Directories to scan per agent instead of each agent's home. */
   readonly roots?: Partial<Record<AgentFormat, readonly string[]>>;
-  /** Sessions a scan converts at once; 8 when omitted. */
-  readonly concurrency?: number;
+  /** Sessions a scan converts at once, asked when a scan starts; 8 when omitted. */
+  readonly concurrency?: () => Promise<number>;
   readonly onChange: (change: 'sessions' | 'scan' | 'consent') => void;
 }
 
@@ -193,6 +195,13 @@ export class SessionLibrary {
     );
   }
 
+  get counts(): SessionCounts {
+    const counts: Partial<Record<AgentFormat, number>> = {};
+    for (const entry of this.entries.values())
+      counts[entry.format] = (counts[entry.format] ?? 0) + 1;
+    return counts;
+  }
+
   get(id: string): SessionEntry | undefined {
     return this.entries.get(id);
   }
@@ -288,6 +297,7 @@ export class SessionLibrary {
         failed = 0,
         lastSave = Date.now();
       const queue = [...todo];
+      const count = (await this.options.concurrency?.().catch(() => undefined)) ?? 8;
       const worker = async () => {
         for (let entry = queue.shift(); entry; entry = queue.shift()) {
           signal.throwIfAborted();
@@ -303,9 +313,7 @@ export class SessionLibrary {
           }
         }
       };
-      await Promise.all(
-        Array.from({ length: Math.min(this.options.concurrency ?? 8, queue.length) }, worker),
-      );
+      await Promise.all(Array.from({ length: Math.min(count, queue.length) }, worker));
       this.progress = {
         ...without(this.progress, 'current'),
         state: 'done',
@@ -393,7 +401,7 @@ export class SessionLibrary {
 
   /** Adds one log without scanning anything else; the format is detected when omitted. */
   async import(file: string, format?: AgentFormat): Promise<SessionEntry> {
-    const path = resolve(file);
+    const path = resolve(expandHome(file));
     let info;
     try {
       info = await stat(path);

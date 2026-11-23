@@ -290,7 +290,12 @@ export async function startWebServer(
     }
   };
 
-  async function api(req: IncomingMessage, res: ServerResponse, path: string[]) {
+  async function api(
+    req: IncomingMessage,
+    res: ServerResponse,
+    path: string[],
+    query: URLSearchParams,
+  ) {
     const method = req.method ?? 'GET';
     const [resource, id, sub, arg] = path;
     if (resource === 'analyses' && id && sub === 'subagents' && arg) {
@@ -349,6 +354,11 @@ export async function startWebServer(
           200,
           await host.importSession(input.path.trim(), input.format as AgentFormat | undefined),
         );
+      }
+      case 'GET sessions/complete': {
+        const typed = query.get('path') ?? '';
+        if (typed.length > 4096) throw new HostError('path is too long');
+        return json(res, 200, await host.completePath(typed));
       }
       case 'POST sessions/:id/follow': {
         const { follow } = record(await body(req));
@@ -539,7 +549,7 @@ export async function startWebServer(
       .split('/')
       .filter(Boolean)
       .map(decodeURIComponent);
-    await api(req, res, path);
+    await api(req, res, path, url.searchParams);
   }
 
   const server = createServer((req, res) => {

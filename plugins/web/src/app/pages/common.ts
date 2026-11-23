@@ -1,7 +1,7 @@
 import type { AnalysisControl, AnalysisState, AnalysisSummary } from '../../shared/protocol.js';
 import { api } from '../api.js';
 import { analyzingText, detailsText, newActions, pendingActions, totalActions } from '../agents.js';
-import { h, modal, plural, toast } from '../dom.js';
+import { h, modal, plural, relative, toast } from '../dom.js';
 import { explainError, originalError } from '../errors.js';
 import { iconic, type IconName } from '../icons.js';
 
@@ -112,8 +112,6 @@ export interface ButtonOptions {
   readonly control: (action: AnalysisControl) => void;
   readonly log: () => void;
   readonly exportHref: string;
-  /** Include a link to the viewer. */
-  readonly open: boolean;
   /** More buttons, placed before Log so that Log stays last. */
   readonly extra?: readonly HTMLElement[];
   /** Offers Delete while nothing runs the analysis. */
@@ -152,18 +150,6 @@ export function analysisButtons(s: AnalysisSummary, options: ButtonOptions): HTM
   const button = (name: IconName, label: string, title: string, onclick: () => void, kind = '') =>
     h('button', { class: `button small iconic ${kind}`, title, onclick }, iconic(name, label));
   const next = continueButton(s, () => options.control('resume'));
-  if (options.open)
-    result.push(
-      h(
-        'a',
-        {
-          class: 'button small soft iconic',
-          href: `#/analysis/${encodeURIComponent(s.id)}`,
-          title: 'Open the goal tree, the details and the timeline',
-        },
-        iconic('search', 'Open'),
-      ),
-    );
   if (s.managed && active(s))
     result.push(
       button(
@@ -264,6 +250,84 @@ export function confirmDeleteAnalysis(s: AnalysisSummary, deleted: () => void) {
         toast((error as Error).message, 'error');
       },
     );
+  });
+}
+
+/** Asks before deleting several analyses; `deleted` gets the IDs that are gone, even after a failure. */
+export function confirmDeleteAnalyses(
+  list: readonly AnalysisSummary[],
+  deleted: (ids: ReadonlySet<string>) => void,
+  run?: (s: AnalysisSummary) => string | undefined,
+) {
+  const outside = list.filter((s) => !s.stored);
+  const remove = h(
+    'button',
+    { class: 'button danger', title: 'Delete the selected analyses now' },
+    `Delete ${plural(list.length, 'analysis', 'analyses')}`,
+  );
+  const dialog = modal(
+    h(
+      'div',
+      { class: 'confirm' },
+      h(
+        'p',
+        null,
+        'This removes the goal trees, the detail cards, the exported pages and the logs of these analyses. The session logs they read are not touched.',
+      ),
+      h(
+        'ul',
+        { class: 'confirm-list delete-list' },
+        list.map((s) => {
+          const name = run?.(s);
+          return h(
+            'li',
+            null,
+            h('span', { class: 'title', title: s.title ?? s.id }, s.title ?? s.id),
+            h(
+              'span',
+              { class: 'muted' },
+              `${name ? name + ' · ' : ''}started ${relative(s.createdAt)}`,
+            ),
+          );
+        }),
+      ),
+      outside.length > 0 &&
+        h(
+          'p',
+          { class: 'muted' },
+          `${plural(outside.length, 'analysis was', 'analyses were')} written outside the work directory; ${outside.length === 1 ? 'it only leaves' : 'they only leave'} the list and ${outside.length === 1 ? 'its files stay' : 'their files stay'} where they are.`,
+        ),
+      h(
+        'div',
+        { class: 'modal-actions' },
+        h(
+          'button',
+          { class: 'button quiet', title: 'Keep them', onclick: () => dialog.close() },
+          'Cancel',
+        ),
+        remove,
+      ),
+    ),
+    { title: `Delete ${plural(list.length, 'analysis', 'analyses')}?` },
+  );
+  remove.addEventListener('click', () => {
+    remove.disabled = true;
+    void (async () => {
+      const gone = new Set<string>();
+      let failure: string | undefined;
+      for (const s of list) {
+        try {
+          await api.delete(`/api/analyses/${encodeURIComponent(s.id)}`);
+          gone.add(s.id);
+        } catch (error) {
+          failure ??= `${s.title ?? s.id}: ${(error as Error).message}`;
+        }
+      }
+      dialog.close();
+      if (failure) toast(`Deleted ${gone.size} of ${list.length}. ${failure}`, 'error');
+      else toast(`${plural(gone.size, 'analysis', 'analyses')} deleted`);
+      if (gone.size) deleted(gone);
+    })();
   });
 }
 

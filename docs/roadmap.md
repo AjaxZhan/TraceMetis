@@ -280,6 +280,15 @@ Gaps:
       over the size of the loaded data, such as its character count, and is shown
       for reference only. (`tracemetis serve`, Sessions page; `tracemetis sessions`.)
 
+## Web service lists
+
+- [ ] Paging on the Sessions and Analyses pages. Today `/api/sessions` and
+      `/api/analyses` return every entry; Sessions draws the first 200 rows and adds
+      200 more per "Show more" click, and Analyses draws every block. Page on the
+      server, keep search, filters, directory groups and per-session analysis blocks
+      whole across pages, and keep selections for batch analysis and deletion when
+      the page changes.
+
 ## Skill edition
 
 - [ ] The release script also produces a skill edition for users who prefer an agent

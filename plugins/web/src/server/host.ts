@@ -13,6 +13,7 @@ import type {
   DiscoverModelsResult,
   HealthEntry,
   HealthTarget,
+  PathCompletion,
   ScanProgress,
   ServiceEvent,
   ServiceState,
@@ -48,6 +49,8 @@ export interface WebHost {
   /** Starts a scan of the default agent locations and returns at once. */
   scan(): Promise<ScanProgress>;
   importSession(path: string, format?: AgentFormat): Promise<SessionEntry>;
+  /** The folders and session logs a partly typed path can continue with. */
+  completePath(path: string): Promise<PathCompletion>;
   /** A followed session's latest complete analysis continues by itself when its log grows. */
   followSession(id: string, follow: boolean): Promise<SessionEntry>;
   /** The converted actions of a session; a log that has grown is converted again first. */

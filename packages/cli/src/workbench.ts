@@ -30,6 +30,7 @@ import {
   type HealthEntry,
   type HealthTarget,
   type HostEvent,
+  type PathCompletion,
   type ScanProgress,
   type ServiceState,
   type SessionActions,
@@ -51,9 +52,13 @@ import {
   type PresentationState,
 } from './analysis-files.js';
 import { resolveAgents } from './agents.js';
+import { completePath } from './paths.js';
 import {
+  DEFAULT_CONCURRENCY,
   LANGUAGES,
+  MAX_CONCURRENCY,
   STAGES,
+  concurrencyOf,
   inlineModel,
   readConfig,
   readLegacyModels,
@@ -91,8 +96,6 @@ export interface WorkbenchOptions {
   /** A viewer shows the analyses a command runs; it has no library and starts nothing. */
   readonly mode: 'service' | 'viewer';
   readonly roots?: LibraryOptions['roots'];
-  /** Complete analyses that run at once; live ones always start. */
-  readonly concurrency?: number;
   readonly pollMs?: number;
   /**
    * How often followed sessions are checked, and how long a log must stay unchanged before a
@@ -186,6 +189,8 @@ interface Job {
   readonly id: string;
   readonly args: readonly string[];
   readonly live: boolean;
+  /** Complete analyses that may run while this one starts, when its batch chose a number. */
+  readonly limit?: number;
   readonly controller: AbortController;
   state: 'queued' | 'running';
   /** Runs after this job ends, such as finishing a watched log. */
@@ -260,6 +265,8 @@ export class Workbench implements WebHost {
   private readonly tracked = new Map<string, Tracked>();
   private readonly jobs = new Map<string, Job>();
   private readonly queue: Job[] = [];
+  /** Complete analyses that run at once, from the configuration; live ones always start. */
+  private analysisLimit: number = DEFAULT_CONCURRENCY.analyses;
   private readonly running = new Set<Promise<void>>();
   private readonly registry: string;
   private timer: NodeJS.Timeout | undefined;
@@ -293,12 +300,15 @@ export class Workbench implements WebHost {
 
   static async open(options: WorkbenchOptions): Promise<Workbench> {
     const workbench = new Workbench(options);
-    if (options.mode === 'service')
+    if (options.mode === 'service') {
       workbench.library = await SessionLibrary.open({
         workDirectory: options.workDirectory,
         ...(options.roots ? { roots: options.roots } : {}),
+        concurrency: async () => concurrencyOf(await readConfig(options.configPath)).scan,
         onChange: (change) => workbench.libraryChanged(change),
       });
+      workbench.limitFrom(await readConfig(options.configPath).catch(() => undefined));
+    }
     await mkdir(workbench.registry, { recursive: true, mode: 0o700 });
     if (workbench.library) await workbench.loadRegistry();
     workbench.timer = setInterval(() => void workbench.poll(), options.pollMs ?? 500);
@@ -345,7 +355,7 @@ export class Workbench implements WebHost {
       this.emit({ type: 'scan', scan: this.library.scanProgress });
     else if (change === 'sessions') {
       this.retitle();
-      this.emit({ type: 'sessions' });
+      this.emit({ type: 'sessions', counts: this.library?.counts ?? {} });
     } else void this.state().then((state) => this.emit({ type: 'state', state }));
   }
 
@@ -383,6 +393,8 @@ export class Workbench implements WebHost {
         pending: 0,
       },
       scanRoots: this.library?.scanRoots ?? {},
+      sessionCounts: this.library?.counts ?? {},
+      analysisCount: this.tracked.size,
       ...(this.focus ? { focus: this.focus } : {}),
       health: this.healthList(),
       // A configuration file that does not read leaves the pages in the system's colors.
@@ -537,6 +549,11 @@ export class Workbench implements WebHost {
     return this.requireLibrary().import(path, format);
   }
 
+  completePath(path: string): Promise<PathCompletion> {
+    this.requireLibrary();
+    return completePath(path);
+  }
+
   async followSession(id: string, follow: boolean): Promise<SessionEntry> {
     if (this.options.mode === 'viewer')
       throw new HostError('Following needs the TraceMetis service', 501);
@@ -616,6 +633,7 @@ export class Workbench implements WebHost {
     this.requireLibrary();
     const before = (await readConfig(this.options.configPath)).providers;
     const view = await saveConfigView(this.options.configPath, input);
+    this.limitFrom(await readConfig(this.options.configPath));
     this.emit({ type: 'config' });
     if (this.options.health) {
       const after = (await readConfig(this.options.configPath)).providers;
@@ -905,7 +923,12 @@ export class Workbench implements WebHost {
       throw new HostError('language must be ' + LANGUAGES.join(' or '));
     if (request.details !== undefined && typeof request.details !== 'boolean')
       throw new HostError('details must be a boolean');
+    const limit = request.concurrency;
+    const most = MAX_CONCURRENCY.analyses;
+    if (limit !== undefined && !(Number.isSafeInteger(limit) && limit >= 1 && limit <= most))
+      throw new HostError(`concurrency must be a whole number from 1 to ${most}`);
     const config = await readConfig(this.options.configPath);
+    this.limitFrom(config);
     const chosen = agentArgs(config, request.agents);
     const language = request.language ?? config.language ?? 'en';
     const details: DetailsSetting = (request.details ?? config.details !== 'none') ? 'all' : 'none';
@@ -931,7 +954,7 @@ export class Workbench implements WebHost {
       await this.saveRecord(record);
       await library.linkAnalysis(entry.id, record.id);
       const t = await this.track(record);
-      this.enqueue(t, this.arguments(t, live ? 'watch' : 'start'));
+      this.enqueue(t, this.arguments(t, live ? 'watch' : 'start'), limit);
       started.push(t.summary!);
     }
     if (request.agents) await writeJson(this.lastUsedPath, request.agents);
@@ -1061,11 +1084,12 @@ export class Workbench implements WebHost {
     return [...args, ...resume, ...extra, ...(live ? ['--watch'] : [])];
   }
 
-  private enqueue(t: Tracked, args: readonly string[]) {
+  private enqueue(t: Tracked, args: readonly string[], limit?: number) {
     const job: Job = {
       id: t.record.id,
       args,
       live: args.includes('--watch'),
+      ...(limit === undefined ? {} : { limit }),
       controller: new AbortController(),
       state: 'queued',
     };
@@ -1074,14 +1098,20 @@ export class Workbench implements WebHost {
     this.pump();
   }
 
+  /** A raised limit starts queued analyses at once. */
+  private limitFrom(config: UserConfig | undefined) {
+    if (!config) return;
+    this.analysisLimit = concurrencyOf(config).analyses;
+    this.pump();
+  }
+
   private pump() {
     if (this.closed) return;
-    const limit = this.options.concurrency ?? 2;
     const busy = () =>
       [...this.jobs.values()].filter((j) => j.state === 'running' && !j.live).length;
     for (let i = 0; i < this.queue.length;) {
       const job = this.queue[i]!;
-      if (!job.live && busy() >= limit) {
+      if (!job.live && busy() >= (job.limit ?? this.analysisLimit)) {
         i++;
         continue;
       }

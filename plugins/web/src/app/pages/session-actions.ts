@@ -8,7 +8,17 @@ import {
   type SubagentSummary,
 } from '../../shared/protocol.js';
 import { api } from '../api.js';
-import { clock, h, modal, plural, relative, replace, stamp, type Child } from '../dom.js';
+import {
+  clock,
+  h,
+  modal,
+  plural,
+  relative,
+  replace,
+  stamp,
+  titleWhenClipped,
+  type Child,
+} from '../dom.js';
 import { icon, type IconName } from '../icons.js';
 import { eventView } from '../viewer/detail.js';
 import { isActive } from './start.js';
@@ -84,22 +94,31 @@ function content(a: Action, query: string): HTMLElement {
   );
 }
 
+/** Starts an analysis of the shown session; `done` closes the actions once one starts. */
+export interface AnalyzeOption {
+  /** The session was analyzed before. */
+  readonly again: boolean;
+  start(done: () => void): void;
+}
+
 interface ActionsModalOptions {
   readonly base: string;
   readonly initial: SessionEntry;
   readonly subagentRole?: string;
   readonly allowReload?: (session: SessionEntry) => boolean;
+  readonly analyze?: AnalyzeOption | undefined;
 }
 
 /**
  * Shows the actions converted from a session's log, the units an analysis groups into goals,
  * without starting one. An action opens to the events it was made of.
  */
-export function showSessionActions(entry: SessionEntry) {
+export function showSessionActions(entry: SessionEntry, analyze?: AnalyzeOption) {
   openActionsModal({
     base: `/api/sessions/${encodeURIComponent(entry.id)}/actions`,
     initial: entry,
     allowReload: isActive,
+    analyze,
   });
 }
 
@@ -165,7 +184,6 @@ function openActionsModal(options: ActionsModalOptions) {
     failedBox,
     'Failed only',
   );
-  const shown = h('span', { class: 'muted small' });
   const reload = h(
     'button',
     {
@@ -176,8 +194,23 @@ function openActionsModal(options: ActionsModalOptions) {
     },
     'Reload',
   );
+  const { analyze } = options;
+  const start =
+    analyze &&
+    h(
+      'button',
+      {
+        class: 'button small primary',
+        title: analyze.again
+          ? 'Start another analysis from the beginning; earlier ones are kept'
+          : 'Build the goal tree of this session',
+        onclick: () => analyze.start(() => close()),
+      },
+      icon(analyze.again ? 'debug-restart' : 'play'),
+      analyze.again ? 'Re-analyze' : 'Analyze',
+    );
   const list = h('div', { class: 'sa-list' }, h('p', { class: 'muted' }, 'Loading actions…'));
-  modal(
+  const { dialog, close } = modal(
     h(
       'div',
       { class: 'sa' },
@@ -189,8 +222,8 @@ function openActionsModal(options: ActionsModalOptions) {
         kinds,
         failedToggle,
         h('span', { class: 'grow' }),
-        shown,
         reload,
+        start,
       ),
       list,
     ),
@@ -200,7 +233,16 @@ function openActionsModal(options: ActionsModalOptions) {
       className: 'session-actions',
     },
   );
+  const heading = dialog.querySelector<HTMLElement>('.modal-head h2')!;
+  titleWhenClipped(heading, heading.textContent ?? '');
   search.focus();
+
+  function pathLine(path: string) {
+    const text = h('span', null, path);
+    const line = h('div', { class: 'sa-path' }, icon('note'), text);
+    titleWhenClipped(text, path, line);
+    return line;
+  }
 
   function renderMeta() {
     const c = session.conversion;
@@ -222,13 +264,7 @@ function openActionsModal(options: ActionsModalOptions) {
         session.updatedAt &&
           h('span', { title: stamp(session.updatedAt) }, `Updated ${relative(session.updatedAt)}`),
       ),
-      session.path &&
-        h(
-          'div',
-          { class: 'sa-path', title: session.path },
-          icon('note'),
-          h('span', null, session.path),
-        ),
+      session.path && pathLine(session.path),
     );
     reload.hidden = !(options.allowReload?.(session) ?? false);
   }
@@ -279,10 +315,6 @@ function openActionsModal(options: ActionsModalOptions) {
 
     const visible =
       filter.kind === 'all' ? searched : searched.filter(([a]) => a.kind === filter.kind);
-    shown.textContent =
-      visible.length === actions.length
-        ? plural(actions.length, 'action')
-        : `${visible.length.toLocaleString()} of ${plural(actions.length, 'action')}`;
     if (!visible.length) {
       replace(
         list,

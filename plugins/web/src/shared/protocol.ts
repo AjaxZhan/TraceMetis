@@ -13,6 +13,26 @@ export const AGENT_NAMES: Readonly<Record<AgentFormat, string>> = {
 };
 export const AGENT_FORMATS = Object.keys(AGENT_NAMES) as AgentFormat[];
 
+/** Sessions in the library by agent; an agent without sessions is left out. */
+export type SessionCounts = Readonly<Partial<Record<AgentFormat, number>>>;
+
+/** A folder or session log that a typed path can continue with. */
+export interface PathEntry {
+  readonly name: string;
+  readonly directory: boolean;
+  /** Last change of a file, as an ISO date. */
+  readonly modified?: string;
+}
+
+/** What a partly typed path can continue with: folders, then session logs, newest first. */
+export interface PathCompletion {
+  /** The typed text up to its last slash; an entry completes it as `base + name`. */
+  readonly base: string;
+  readonly entries: readonly PathEntry[];
+  /** More entries matched than are listed. */
+  readonly more: boolean;
+}
+
 export interface ConversionSummary {
   readonly revision: number;
   /** Native sessions in the file; only single-session files can be analyzed. */
@@ -79,6 +99,10 @@ export interface ServiceState {
   readonly scan: ScanProgress;
   /** Directories a scan reads for each agent; empty in viewer mode. */
   readonly scanRoots: Readonly<Partial<Record<AgentFormat, readonly string[]>>>;
+  /** Scanned and added sessions; empty in viewer mode. */
+  readonly sessionCounts: SessionCounts;
+  /** Analyses on the list, started here or by a command. */
+  readonly analysisCount: number;
   /** Viewer mode opens this analysis. */
   readonly focus?: string;
   /** Agent logins and provider reachability; empty in viewer mode. */
@@ -289,6 +313,8 @@ export interface StartAnalysesRequest {
    * asked for. The saved default when omitted.
    */
   readonly details?: boolean;
+  /** Complete analyses that may run at once while these start; the saved number when omitted. */
+  readonly concurrency?: number;
 }
 
 /**
@@ -320,7 +346,7 @@ export type AnalysisControl = 'cancel' | 'resume' | 'finish' | 'watch';
 /** Messages on `/api/events`. */
 export type ServiceEvent =
   | { readonly type: 'state'; readonly state: ServiceState }
-  | { readonly type: 'sessions' }
+  | { readonly type: 'sessions'; readonly counts: SessionCounts }
   | { readonly type: 'scan'; readonly scan: ScanProgress }
   | { readonly type: 'analyses'; readonly analyses: readonly AnalysisSummary[] }
   | { readonly type: 'config' }
@@ -376,7 +402,7 @@ export interface AgentSetting {
 export interface ConfigOption {
   readonly id: string;
   readonly label: string;
-  readonly description: string;
+  readonly description?: string;
 }
 
 export interface ConfigIssue {
@@ -403,6 +429,10 @@ export type Budgets = Readonly<
   Partial<Record<BudgetName, Readonly<Partial<Record<BudgetField, number>>>>>
 >;
 
+/** `scan` counts session logs converted together, `analyses` complete analyses run together. */
+export type ConcurrencyName = 'scan' | 'analyses';
+export type Concurrency = Readonly<Partial<Record<ConcurrencyName, number>>>;
+
 export interface ConfigView {
   readonly path: string;
   readonly exists: boolean;
@@ -421,10 +451,16 @@ export interface ConfigView {
   readonly providers: readonly ProviderView[];
   /** The limits the file sets; the rest use `options.budgets`. */
   readonly budgets: Budgets;
+  /** The numbers the file sets; the rest use `options.concurrency.defaults`. */
+  readonly concurrency: Concurrency;
   readonly issues: readonly ConfigIssue[];
   readonly options: {
     /** The default limits; a field a budget lacks does not apply to it. */
     readonly budgets: Budgets;
+    readonly concurrency: {
+      readonly defaults: Readonly<Record<ConcurrencyName, number>>;
+      readonly max: Readonly<Record<ConcurrencyName, number>>;
+    };
     readonly engines: readonly ConfigOption[];
     readonly agents: readonly ConfigOption[];
     readonly protocols: readonly ConfigOption[];
@@ -453,6 +489,8 @@ export interface ConfigInput {
   readonly providers: readonly ProviderInput[];
   /** Replaces the file's limits; omitted keeps them. */
   readonly budgets?: Budgets;
+  /** Replaces the file's numbers; omitted keeps them. */
+  readonly concurrency?: Concurrency;
 }
 
 /**

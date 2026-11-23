@@ -56,6 +56,29 @@ export const DEFAULT_BUDGETS = {
   },
 } as const satisfies Record<BudgetName, BudgetSetting>;
 
+/**
+ * How much the web service does at once: `scan` is the number of session logs a scan converts
+ * together, `analyses` the number of complete analyses that run together (followed live
+ * sessions always run).
+ */
+export const CONCURRENCY = ['scan', 'analyses'] as const;
+export type ConcurrencyName = (typeof CONCURRENCY)[number];
+export type ConcurrencySetting = Partial<Record<ConcurrencyName, number>>;
+export const DEFAULT_CONCURRENCY = { scan: 8, analyses: 2 } as const satisfies Record<
+  ConcurrencyName,
+  number
+>;
+export const MAX_CONCURRENCY = { scan: 32, analyses: 8 } as const satisfies Record<
+  ConcurrencyName,
+  number
+>;
+
+/** The configured numbers over the defaults. */
+export const concurrencyOf = (config: UserConfig): Record<ConcurrencyName, number> => ({
+  ...DEFAULT_CONCURRENCY,
+  ...config.concurrency,
+});
+
 export const PREFILLS = ['last', 'settings'] as const;
 export type Prefill = (typeof PREFILLS)[number];
 /** Languages of the reader text an analysis writes; `en` when unset. */
@@ -81,6 +104,7 @@ export type UserConfig = {
   stages: Partial<Record<Stage, AgentSetting>>;
   providers: Record<string, ProviderConfig>;
   budgets: Partial<Record<BudgetName, BudgetSetting>>;
+  concurrency: ConcurrencySetting;
 };
 
 export const emptyConfig = (): UserConfig => ({
@@ -88,6 +112,7 @@ export const emptyConfig = (): UserConfig => ({
   stages: Object.create(null) as UserConfig['stages'],
   providers: Object.create(null) as UserConfig['providers'],
   budgets: Object.create(null) as UserConfig['budgets'],
+  concurrency: {},
 });
 
 /** The configured limits over the defaults. */
@@ -121,6 +146,8 @@ Keys: engine
       provider.<name>.{${providerFields.join(',')}}
       budget.goals.{${budgetFields.slice(0, 3).join(',')}}
       budget.presentation.{${budgetFields.join(',')}}
+      concurrency.scan                      session logs a scan converts at once (default ${DEFAULT_CONCURRENCY.scan}, up to ${MAX_CONCURRENCY.scan})
+      concurrency.analyses                  complete analyses the web service runs at once (default ${DEFAULT_CONCURRENCY.analyses}, up to ${MAX_CONCURRENCY.analyses})
 File: ~/.tracemetis/config.json
 List masks API keys. An explicit get prints the selected value.
 `;
@@ -138,7 +165,8 @@ type Path =
       readonly name: string;
       readonly field: (typeof providerFields)[number];
     }
-  | { readonly kind: 'budget'; readonly name: BudgetName; readonly field: BudgetField };
+  | { readonly kind: 'budget'; readonly name: BudgetName; readonly field: BudgetField }
+  | { readonly kind: 'concurrency'; readonly name: ConcurrencyName };
 
 const pick = <T extends string>(list: readonly T[], value: string | undefined) =>
   list.find((f) => f.toLowerCase() === value?.toLowerCase());
@@ -154,6 +182,10 @@ function keyPath(key: string): Path {
   if (parts.length === 2 && section === 'agent') {
     const field = pick(agentFields, parts[1]);
     if (field) return { kind: 'agent', field };
+  }
+  if (parts.length === 2 && section === 'concurrency') {
+    const name = pick(CONCURRENCY, parts[1]);
+    if (name) return { kind: 'concurrency', name };
   }
   if (parts.length === 3) {
     const [, name, last] = parts as [string, string, string];
@@ -192,7 +224,9 @@ const label = (path: Path) =>
       ? `agent.${path.field}`
       : path.kind === 'stage'
         ? `stage.${path.stage}.${path.field}`
-        : `${path.kind}.${path.name}.${path.field}`;
+        : path.kind === 'concurrency'
+          ? `concurrency.${path.name}`
+          : `${path.kind}.${path.name}.${path.field}`;
 
 function check(path: Path, value: unknown): asserts value is string {
   const key = label(path);
@@ -204,7 +238,8 @@ function check(path: Path, value: unknown): asserts value is string {
     path.kind === 'language' ||
     path.kind === 'details' ||
     path.kind === 'theme' ||
-    path.kind === 'budget'
+    path.kind === 'budget' ||
+    path.kind === 'concurrency'
       ? path.kind
       : path.field;
   switch (field) {
@@ -261,18 +296,33 @@ function check(path: Path, value: unknown): asserts value is string {
   }
 }
 
+const whole = (value: unknown) =>
+  typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : value;
+
 /** A whole number, from JSON or from the command line. */
 function limit(path: Path & { kind: 'budget' }, value: unknown): number {
-  const n = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : value;
+  const n = whole(value);
   const least = path.field === 'maxRepairRounds' ? 0 : 1;
   if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < least)
     throw new Error(`${label(path)} must be a whole number of at least ${least}`);
   return n;
 }
 
+function workers(path: Path & { kind: 'concurrency' }, value: unknown): number {
+  const n = whole(value);
+  const most = MAX_CONCURRENCY[path.name];
+  if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 1 || n > most)
+    throw new Error(`${label(path)} must be a whole number from 1 to ${most}`);
+  return n;
+}
+
 function setPath(config: UserConfig, path: Path, value: unknown) {
   if (path.kind === 'budget') {
     (config.budgets[path.name] ??= {})[path.field] = limit(path, value);
+    return;
+  }
+  if (path.kind === 'concurrency') {
+    config.concurrency[path.name] = workers(path, value);
     return;
   }
   check(path, value);
@@ -356,6 +406,8 @@ function unsetPath(config: UserConfig, path: Path): boolean {
       if (!Object.keys(budget).length) delete config.budgets[path.name];
       return true;
     }
+    case 'concurrency':
+      return drop(config.concurrency, path.name);
   }
 }
 
@@ -544,6 +596,13 @@ export async function readConfig(path = defaultConfigPath()): Promise<UserConfig
               setPath(config, keyPath(`budget.${name}.${field}`), value);
           }
           break;
+        case 'concurrency':
+          if (!object(v)) throw fail('concurrency');
+          for (const [name, value] of Object.entries(v)) {
+            if (!CONCURRENCY.some((c) => c === name)) throw fail('concurrency ' + name);
+            setPath(config, keyPath('concurrency.' + name), value);
+          }
+          break;
         default:
           throw new Error('Unknown top-level key in ' + path);
       }
@@ -579,6 +638,9 @@ export function serializeConfig(config: UserConfig): Record<string, unknown> {
   if (Object.keys(config.providers).length) out.providers = { ...config.providers };
   const budgets = BUDGETS.filter((b) => Object.keys(config.budgets[b] ?? {}).length);
   if (budgets.length) out.budgets = Object.fromEntries(budgets.map((b) => [b, config.budgets[b]]));
+  const concurrency = CONCURRENCY.filter((c) => config.concurrency[c] !== undefined);
+  if (concurrency.length)
+    out.concurrency = Object.fromEntries(concurrency.map((c) => [c, config.concurrency[c]]));
   return out;
 }
 
@@ -607,6 +669,10 @@ function entries(config: UserConfig) {
   for (const name of BUDGETS)
     for (const [field, value] of Object.entries(config.budgets[name] ?? {}))
       result.set(`budget.${name}.${field}`, String(value));
+  for (const name of CONCURRENCY) {
+    const value = config.concurrency[name];
+    if (value !== undefined) result.set('concurrency.' + name, String(value));
+  }
   return result;
 }
 

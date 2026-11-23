@@ -35,7 +35,7 @@ function title(e: HealthEntry): string {
 }
 
 /** Rechecks one agent or provider; the result arrives as a `health` event. */
-function recheck(target: HealthTarget) {
+export function recheck(target: HealthTarget) {
   void api
     .post('/api/health', { kind: target.kind, id: target.id })
     .catch((error: Error) => toast(error.message, 'error'));
@@ -110,31 +110,26 @@ export function statusTooltip(
         : !entries
           ? 'This viewer stops when its analysis ends.'
           : status.light === 'warn'
-            ? 'Sign in to an agent or set up a provider in Settings. Click to check again.'
+            ? 'Sign in to an agent, or add a provider on the home page or in Settings. Click to check again.'
             : 'Click to check again.',
     ),
   ];
 }
 
-/** A labelled light per agent and provider; `kinds` limits which are shown. */
-export function healthLights(
-  entries: readonly HealthEntry[],
-  kinds: readonly HealthEntry['kind'][] = ['agent', 'provider'],
-): HTMLElement[] {
-  return entries
-    .filter((e) => kinds.includes(e.kind))
-    .map((e) =>
-      h(
-        'button',
-        {
-          type: 'button',
-          class: `health-item ${e.kind}`,
-          title: title(e),
-          onmouseenter: (event: Event) => ((event.currentTarget as HTMLElement).title = title(e)),
-          onclick: () => recheck(e),
-        },
-        healthLabel(e),
-        h('span', { class: `light ${e.state}` }),
-      ),
-    );
+/** The light and state of one agent login or provider; a click checks it again. */
+export function healthButton(e: HealthEntry): HTMLElement {
+  const state = STATE_TEXT[e.state][e.kind === 'agent' ? 0 : 1];
+  return h(
+    'button',
+    {
+      type: 'button',
+      class: 'health-state',
+      'data-state': e.state,
+      title: title(e),
+      onmouseenter: (event: Event) => ((event.currentTarget as HTMLElement).title = title(e)),
+      onclick: () => recheck(e),
+    },
+    h('span', { class: `light ${e.state}` }),
+    state.charAt(0).toUpperCase() + state.slice(1),
+  );
 }

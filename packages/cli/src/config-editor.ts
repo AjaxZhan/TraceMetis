@@ -12,6 +12,8 @@ import {
   BUDGETS,
   CONFIG_NAME,
   DEFAULT_BUDGETS,
+  DEFAULT_CONCURRENCY,
+  MAX_CONCURRENCY,
   STAGES,
   emptyConfig,
   readConfig,
@@ -24,6 +26,7 @@ import {
 
 const options: ConfigView['options'] = {
   budgets: DEFAULT_BUDGETS,
+  concurrency: { defaults: DEFAULT_CONCURRENCY, max: MAX_CONCURRENCY },
   agents: [
     {
       id: 'claude',
@@ -177,6 +180,7 @@ export async function configView(path: string): Promise<ConfigView> {
     budgets: Object.fromEntries(
       BUDGETS.flatMap((b) => (config.budgets[b] ? [[b, { ...config.budgets[b] }]] : [])),
     ),
+    concurrency: { ...config.concurrency },
     issues: issues(config),
     options,
   };
@@ -216,6 +220,12 @@ export async function saveConfigView(path: string, input: ConfigInput): Promise<
       for (const [name, fields] of Object.entries(input.budgets))
         for (const [field, value] of Object.entries(fields ?? {}))
           apply(config, `budget.${name}.${field}`, value);
+    if (input.concurrency === undefined) config.concurrency = old.concurrency;
+    else if (!input.concurrency || typeof input.concurrency !== 'object')
+      throw new HostError('concurrency: expected an object of numbers');
+    else
+      for (const [name, value] of Object.entries(input.concurrency))
+        apply(config, 'concurrency.' + name, value);
     if (input.engine) apply(config, 'engine', input.engine);
     if (input.prefill) apply(config, 'prefill', input.prefill);
     if (input.language) apply(config, 'language', input.language);

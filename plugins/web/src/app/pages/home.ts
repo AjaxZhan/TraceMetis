@@ -1,0 +1,537 @@
+import {
+  AGENT_FORMATS,
+  AGENT_NAMES,
+  type AgentFormat,
+  type ConfigOption,
+  type ConfigView,
+  type ConsentState,
+  type HealthEntry,
+  type ScanProgress,
+} from '../../shared/protocol.js';
+import { api } from '../api.js';
+import type { AppContext, Page } from '../app.js';
+import { h, modal, plural, relative, replace, stamp, toast } from '../dom.js';
+import { healthButton, recheck, recheckAll } from '../health.js';
+import { icon } from '../icons.js';
+import { FORMAT_LOGOS, logo, type LogoName } from '../logos.js';
+import { addSession } from './add-session.js';
+import { providerRows } from './providers.js';
+
+const SOURCES: Readonly<Record<AgentFormat, { readonly what: string; readonly reads: string }>> = {
+  'claude-code': {
+    what: 'Project sessions',
+    reads: 'the Claude Code session logs in this folder, with the names kept in them',
+  },
+  codex: {
+    what: 'Current and archived sessions',
+    reads:
+      'the Codex session logs in these folders, and the thread names Codex keeps in session_index.jsonl',
+  },
+  cursor: {
+    what: 'Project chat transcripts',
+    reads:
+      'the Cursor agent transcripts in this folder, and, without changing anything, the chat names each Cursor app keeps',
+  },
+  workbuddy: {
+    what: 'Project sessions',
+    reads: 'the WorkBuddy session logs in this folder, with the names kept in them',
+  },
+};
+
+/** Agents that can run analyses, by their configuration ids, and how to log in to each. */
+const ENGINES: Readonly<
+  Record<
+    string,
+    {
+      readonly name: string;
+      readonly logo: LogoName;
+      readonly login?: readonly (readonly [step: string, command: string])[];
+    }
+  >
+> = {
+  claude: {
+    name: 'Claude Code',
+    logo: 'claude-code',
+    login: [
+      ['Run', 'claude'],
+      ['Then type', '/login'],
+    ],
+  },
+  codex: { name: 'Codex', logo: 'codex', login: [['Run', 'codex login']] },
+  pi: { name: 'Pi', logo: 'pi' },
+  cursor: { name: 'Cursor', logo: 'cursor', login: [['Run', 'npx agent-sdk login']] },
+  codebuddy: { name: 'CodeBuddy', logo: 'codebuddy' },
+};
+
+/** The folders a scan reads for `formats`, and where it keeps what it converts. */
+function showScope(ctx: AppContext, formats: readonly AgentFormat[]) {
+  const one = formats.length === 1 ? formats[0] : undefined;
+  const count = one ? (ctx.state.sessionCounts[one] ?? 0) : 0;
+  const roots = ctx.state.scanRoots;
+  const dialog = modal(
+    h(
+      'div',
+      { class: 'scope' },
+      h(
+        'p',
+        { class: 'scope-intro' },
+        one
+          ? `A scan reads ${SOURCES[one].reads}. Nothing is uploaded.`
+          : 'A scan reads the session logs in the folders below, and the names Codex and each Cursor app keep for those sessions. Nothing is uploaded.',
+      ),
+      h(
+        'dl',
+        { class: 'scope-list' },
+        formats.map((f) => [
+          h('dt', null, AGENT_NAMES[f]),
+          h(
+            'dd',
+            null,
+            (roots[f] ?? []).map((root) => h('code', null, root)),
+          ),
+        ]),
+        h('dt', null, 'Converted sessions are kept in'),
+        h('dd', null, h('code', null, `${ctx.state.workDirectory}/sessions`)),
+      ),
+      one &&
+        count > 0 &&
+        h(
+          'p',
+          { class: 'muted small' },
+          `${plural(count, 'session')} from ${AGENT_NAMES[one]} ${count === 1 ? 'is' : 'are'} in your list.`,
+        ),
+      h(
+        'p',
+        { class: 'scope-note' },
+        'Scanning happens on this computer and calls no model. Once you start an analysis, the sessions you choose are processed by the models you set up.',
+      ),
+      h(
+        'div',
+        { class: 'modal-actions' },
+        h('button', { class: 'button primary', onclick: () => dialog.close() }, 'Got it'),
+      ),
+    ),
+    { title: one ? `${AGENT_NAMES[one]} session source` : 'Scan scope' },
+  );
+}
+
+/** Isometric plates with blocks on top, wired to a few nodes: a goal tree being built. */
+function illustration(): SVGSVGElement {
+  const pts = (...xy: number[]) => xy.reduce((s, v, i) => s + (i % 2 ? ',' : i ? ' ' : '') + v, '');
+  const plate = (cx: number, cy: number, w: number, t: number) =>
+    `<polygon class="side-l" points="${pts(cx - w, cy, cx, cy + w / 2, cx, cy + w / 2 + t, cx - w, cy + t)}"/>` +
+    `<polygon class="side-r" points="${pts(cx, cy + w / 2, cx + w, cy, cx + w, cy + t, cx, cy + w / 2 + t)}"/>` +
+    `<polygon class="top" points="${pts(cx, cy - w / 2, cx + w, cy, cx, cy + w / 2, cx - w, cy)}"/>`;
+  const block = (x: number, y: number, s: number, height: number, tone: string) => {
+    const top = y - height;
+    return (
+      `<g class="block ${tone}">` +
+      `<polygon class="l" points="${pts(x - s, top, x, top + s / 2, x, y + s / 2, x - s, y)}"/>` +
+      `<polygon class="r" points="${pts(x, top + s / 2, x + s, top, x + s, y, x, y + s / 2)}"/>` +
+      `<polygon class="t" points="${pts(x, top - s / 2, x + s, top, x, top + s / 2, x - s, top)}"/>` +
+      '</g>'
+    );
+  };
+  const spark = (x: number, y: number) =>
+    `<path class="spark" d="M${x - 4} ${y}h8M${x} ${y - 4}v8"/>`;
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', 'hero-art');
+  svg.setAttribute('viewBox', '0 0 460 280');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML =
+    '<g class="wires">' +
+    '<path d="M112 190 72 210H30"/><path d="M348 190l42 21 34-17"/>' +
+    '<path d="M262 238l38 19h44"/><path d="M348 140l40-20h26"/><path d="M171 110l-32-16h-22"/>' +
+    '</g>' +
+    block(22, 211, 8, 4, 'mint') +
+    block(430, 192, 8, 4, 'lilac') +
+    block(352, 257, 8, 4, 'mint') +
+    block(422, 120, 8, 4, 'lilac') +
+    block(110, 94, 8, 4, 'lilac') +
+    '<g class="plates">' +
+    [185, 170, 155, 140].map((cy) => plate(230, cy, 118, 7)).join('') +
+    '</g>' +
+    block(275, 132, 18, 6, 'mint') +
+    block(214, 128, 22, 26, 'lilac') +
+    block(185, 145, 18, 6, 'mint') +
+    block(248, 147, 22, 26, 'lilac') +
+    spark(92, 150) +
+    spark(304, 42) +
+    spark(420, 252) +
+    spark(46, 70);
+  return svg;
+}
+
+/** The commands that log in to an agent, then a check that picks the login up. */
+function showLogin(
+  entry: HealthEntry,
+  name: string,
+  steps: NonNullable<(typeof ENGINES)[string]['login']>,
+) {
+  const dialog = modal(
+    h(
+      'div',
+      { class: 'login-help' },
+      h('p', { class: 'muted' }, `In a terminal on this computer:`),
+      h(
+        'ol',
+        { class: 'login-steps' },
+        steps.map(([step, command]) => h('li', null, step, ' ', h('code', null, command))),
+      ),
+      h(
+        'p',
+        { class: 'muted small' },
+        'Once you are logged in, check again. The check reads the login on this computer and spends no tokens.',
+      ),
+      h(
+        'div',
+        { class: 'modal-actions' },
+        h('button', { class: 'button', onclick: () => dialog.close() }, 'Close'),
+        h(
+          'button',
+          {
+            class: 'button primary',
+            onclick: () => {
+              recheck(entry);
+              dialog.close();
+            },
+          },
+          icon('refresh-cw'),
+          'Check again',
+        ),
+      ),
+    ),
+    { title: `Log in to ${name}` },
+  );
+}
+
+function engineRow(option: ConfigOption, entry: HealthEntry | undefined): HTMLElement {
+  const known = ENGINES[option.id];
+  const name = known?.name ?? option.label;
+  return h(
+    'div',
+    { class: 'engine-row', title: option.description },
+    h(
+      'span',
+      { class: 'engine-badge' },
+      known ? logo(known.logo) : option.id.slice(0, 2).toUpperCase(),
+    ),
+    h('span', { class: 'engine-text' }, h('span', { class: 'engine-name' }, name)),
+    h(
+      'span',
+      { class: 'engine-status' },
+      entry
+        ? healthButton(entry)
+        : h(
+            'span',
+            {
+              class: 'health-state',
+              title:
+                'TraceMetis cannot check this agent’s login; an analysis that uses it will tell.',
+            },
+            h('span', { class: 'light' }),
+            'No login check',
+          ),
+      entry?.state === 'down' &&
+        known?.login &&
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'home-link',
+            title: `How to log in to ${name}`,
+            onclick: () => showLogin(entry, name, known.login!),
+          },
+          'Log in',
+        ),
+    ),
+  );
+}
+
+/** Where a first visit lands: scanning, adding one file, and what analyses can run on. */
+export const homePage: Page = (container, ctx) => {
+  /** Set by a scan started here, which then opens the sessions it found. */
+  let scanning = false;
+  let config: ConfigView | undefined;
+  const total = () => Object.values(ctx.state.sessionCounts).reduce((sum, n) => sum + (n ?? 0), 0);
+  const added = () => ctx.navigate('#/sessions');
+
+  const scanButton = h(
+    'button',
+    {
+      class: 'button hero-primary',
+      title:
+        'Find the agent sessions on this computer and convert them locally; nothing is uploaded and no model is called',
+      onclick: () => void scan(),
+    },
+    icon('scan-line'),
+    'Scan this computer',
+  );
+  const status = h('div', { class: 'hero-status', 'aria-live': 'polite' });
+  const sourceGrid = h('div', { class: 'tiles' });
+  const engineList = h('div', { class: 'engine-list' });
+  const engineCount = h('span', { class: 'count-chip' });
+
+  container.append(
+    h(
+      'section',
+      { class: 'hero' },
+      h(
+        'div',
+        { class: 'hero-copy' },
+        h('div', { class: 'hero-eyebrow' }, 'Local scan'),
+        h('h1', null, 'Find your local sessions'),
+        h(
+          'p',
+          { class: 'hero-lead' },
+          'Trace every step of a task from your agents’ session logs.',
+          h('br'),
+          'Scanning stays on this computer; a model is called only for the sessions you choose.',
+        ),
+        h(
+          'div',
+          { class: 'buttons' },
+          scanButton,
+          h(
+            'button',
+            {
+              class: 'button hero-ghost',
+              title: 'Add one session log without scanning anything else',
+              onclick: () => addSession(added),
+            },
+            icon('file-text'),
+            'Import a single file',
+          ),
+        ),
+        status,
+      ),
+      illustration(),
+    ),
+    h(
+      'div',
+      { class: 'home-columns' },
+      h(
+        'section',
+        { class: 'home-section' },
+        h(
+          'div',
+          { class: 'home-head' },
+          h('h2', null, 'Session sources'),
+          h('span', { class: 'count-chip' }, AGENT_FORMATS.length),
+          h('span', { class: 'grow' }),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'home-link',
+              title: 'The folders a scan reads and where it keeps what it converts',
+              onclick: () => showScope(ctx, AGENT_FORMATS),
+            },
+            icon('shield-check'),
+            'View scan scope',
+          ),
+        ),
+        h(
+          'p',
+          { class: 'home-lead' },
+          'TraceMetis reads the session logs on this computer and converts them; then you can pick any session to analyze.',
+        ),
+        sourceGrid,
+      ),
+      h(
+        'section',
+        { class: 'home-section' },
+        h(
+          'div',
+          { class: 'home-head' },
+          h('h2', null, 'Analysis engines'),
+          engineCount,
+          h('span', { class: 'grow' }),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'home-link',
+              title:
+                'Check every agent login and provider again; a check reads local logins and asks providers for their models, and spends no tokens',
+              onclick: () => recheckAll(),
+            },
+            icon('refresh-cw'),
+            'Check again',
+          ),
+        ),
+        h(
+          'p',
+          { class: 'home-lead' },
+          'Analyses call an agent you are logged in to, or a model provider you add.',
+        ),
+        engineList,
+      ),
+    ),
+  );
+
+  function renderSources() {
+    replace(
+      sourceGrid,
+      AGENT_FORMATS.map((f) => {
+        const count = ctx.state.sessionCounts[f];
+        return h(
+          'button',
+          {
+            type: 'button',
+            class: 'tile source',
+            title: `Where a scan looks for ${AGENT_NAMES[f]} sessions`,
+            onclick: () => showScope(ctx, [f]),
+          },
+          h('span', { class: 'tile-icon brand' }, logo(FORMAT_LOGOS[f])),
+          h(
+            'span',
+            { class: 'tile-text' },
+            h('span', { class: 'tile-name' }, AGENT_NAMES[f]),
+            h('span', { class: 'tile-sub' }, SOURCES[f].what),
+          ),
+          !!count &&
+            h(
+              'span',
+              { class: 'count-chip', title: `${plural(count, 'session')} in the list` },
+              count,
+            ),
+          icon('chevron-right'),
+        );
+      }),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'tile source manual',
+          title: 'Add one session log by typing its path',
+          onclick: () => addSession(added),
+        },
+        h('span', { class: 'tile-icon manual' }, icon('file-text')),
+        h(
+          'span',
+          { class: 'tile-text' },
+          h('span', { class: 'tile-name' }, 'Add session manually'),
+          h('span', { class: 'tile-sub' }, 'Type the path of a .jsonl file'),
+        ),
+        icon('chevron-right'),
+      ),
+    );
+  }
+
+  function renderStatus() {
+    const s = ctx.state.scan;
+    scanButton.disabled = s.state === 'discovering' || s.state === 'converting';
+    const open = h(
+      'a',
+      { href: '#/sessions', title: 'Go to the list of sessions' },
+      'Open Sessions',
+    );
+    if (s.state === 'discovering')
+      replace(status, h('span', { class: 'spinner' }), `Looking for sessions… ${s.found} found`);
+    else if (s.state === 'converting')
+      replace(
+        status,
+        h('span', { class: 'spinner' }),
+        `Converting ${s.converted + s.failed} of ${s.pending}`,
+        h(
+          'div',
+          { class: 'progress' },
+          h('span', {
+            style: `width:${s.pending ? Math.round(((s.converted + s.failed) / s.pending) * 100) : 0}%`,
+          }),
+        ),
+      );
+    else if (s.state === 'failed')
+      replace(status, h('span', { class: 'warn' }, `Scan failed: ${s.error ?? 'unknown error'}`));
+    else if (total())
+      replace(
+        status,
+        plural(total(), 'session'),
+        ' in your list',
+        s.finishedAt &&
+          h('span', { title: stamp(s.finishedAt) }, ` · scanned ${relative(s.finishedAt)}`),
+        ' · ',
+        open,
+      );
+    else if (s.state === 'done')
+      replace(status, 'No sessions were found in the scanned folders. Add a session file instead.');
+    else status.replaceChildren();
+  }
+
+  function renderEngines() {
+    const health = ctx.state.health;
+    const agents: readonly ConfigOption[] =
+      config?.options.agents ??
+      health
+        .filter((e) => e.kind === 'agent')
+        .map((e) => ({ id: e.id, label: e.id, description: '' }));
+    engineCount.textContent = String(agents.length + (config?.providers.length ?? 0));
+    replace(
+      engineList,
+      agents.map((a) =>
+        engineRow(
+          a,
+          health.find((e) => e.kind === 'agent' && e.id === a.id),
+        ),
+      ),
+      config &&
+        providerRows(config, health, (next) => {
+          config = next;
+          renderEngines();
+        }),
+    );
+  }
+
+  async function scan() {
+    try {
+      if (!ctx.state.consent.granted) {
+        const consent = await api.post<ConsentState>('/api/consent', { granted: true });
+        ctx.state = { ...ctx.state, consent };
+      }
+      scanning = true;
+      ctx.state = { ...ctx.state, scan: await api.post<ScanProgress>('/api/sessions/scan') };
+      renderStatus();
+    } catch (error) {
+      toast((error as Error).message, 'error');
+    }
+  }
+
+  const loadConfig = () =>
+    api.get<ConfigView>('/api/config').then(
+      (view) => {
+        config = view;
+        renderEngines();
+      },
+      (error: unknown) => toast((error as Error).message, 'error'),
+    );
+
+  const off = ctx.on((event) => {
+    if (event.type === 'scan') {
+      renderStatus();
+      // Once discovery ends the list has its sessions, which convert on the Sessions page.
+      const listed = event.scan.state === 'converting' || event.scan.state === 'done';
+      if (scanning && listed && total()) {
+        scanning = false;
+        ctx.navigate('#/sessions');
+      }
+    } else if (event.type === 'sessions') {
+      renderSources();
+      renderStatus();
+    } else if (event.type === 'health') renderEngines();
+    else if (event.type === 'config') void loadConfig();
+    else if (event.type === 'state') {
+      renderStatus();
+      renderEngines();
+    }
+  });
+  const timer = setInterval(renderStatus, 60_000);
+  renderSources();
+  renderStatus();
+  renderEngines();
+  void loadConfig();
+  return () => {
+    off();
+    clearInterval(timer);
+  };
+};

@@ -9,6 +9,7 @@ import {
   type SessionEntry,
 } from '@tracemetis/web';
 import { analysisPaths, writeAnalysisPage } from './analysis-files.js';
+import { concurrencyOf, readConfig } from './config.js';
 import type { CliOutput } from './index.js';
 import { SessionLibrary } from './library.js';
 import { readService, type ServiceFile } from './service.js';
@@ -101,7 +102,12 @@ export async function runSessions(args: readonly string[], output: CliOutput): P
   const service = await readService(workDirectory);
   let library: SessionLibrary | undefined;
   try {
-    if (!service) library = await SessionLibrary.open({ workDirectory, onChange: () => {} });
+    if (!service)
+      library = await SessionLibrary.open({
+        workDirectory,
+        concurrency: async () => concurrencyOf(await readConfig()).scan,
+        onChange: () => {},
+      });
     if (command === 'list') {
       const entries = service
         ? await call<SessionEntry[]>(service, 'GET', 'sessions')

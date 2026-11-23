@@ -1,11 +1,13 @@
 import { AGENT_NAMES, type AnalysisControl, type AnalysisSummary } from '../../shared/protocol.js';
 import { api } from '../api.js';
 import type { Page } from '../app.js';
-import { h, relative, stamp, toast } from '../dom.js';
+import { h, plural, relative, stamp, toast } from '../dom.js';
 import { agentStrip, totalActions } from '../agents.js';
 import { icon } from '../icons.js';
 import {
+  active,
   analysisButtons,
+  confirmDeleteAnalyses,
   confirmDeleteAnalysis,
   describe,
   errorBlock,
@@ -64,6 +66,11 @@ export const analysesPage: Page = (container, ctx, session) => {
     ),
     list,
   );
+  // Only service mode can delete; a running analysis must be stopped before it can be picked.
+  const service = ctx.state.mode === 'service';
+  const selected = new Set<string>();
+  const bar = h('div', { class: 'selection-bar', hidden: true });
+  if (service) container.append(bar);
 
   let all: readonly AnalysisSummary[] = [];
   let analyses: readonly AnalysisSummary[] = [];
@@ -88,7 +95,80 @@ export const analysesPage: Page = (container, ctx, session) => {
       icon('type-hierarchy'),
       session ? `Analyses of “${title ?? 'this session'}”` : 'Analyses',
     );
+    for (const id of [...selected]) {
+      const s = analyses.find((a) => a.id === id);
+      if (!s || active(s)) selected.delete(id);
+    }
     render();
+  };
+  /**
+   * Selects or unselects every analysis of `items` that can be deleted. The label takes clicks
+   * on the whole left edge of its header or row.
+   */
+  const picker = (items: readonly AnalysisSummary[], label: string) => {
+    const ids = items.filter((s) => !active(s)).map((s) => s.id);
+    const box = h('input', {
+      type: 'checkbox',
+      class: 'pick',
+      'aria-label': label,
+      disabled: !ids.length,
+      onchange: () => {
+        for (const id of ids) {
+          if (box.checked) selected.add(id);
+          else selected.delete(id);
+        }
+        render();
+      },
+    });
+    box.checked = ids.length > 0 && ids.every((id) => selected.has(id));
+    box.indeterminate = !box.checked && ids.some((id) => selected.has(id));
+    return h(
+      'label',
+      { class: 'pick-cell', title: ids.length ? label : 'Stop the analysis before deleting it' },
+      box,
+    );
+  };
+  const renderBar = () => {
+    const chosen = analyses.filter((s) => selected.has(s.id));
+    bar.hidden = !chosen.length;
+    if (!chosen.length) return;
+    bar.replaceChildren(
+      h('span', null, h('b', null, plural(chosen.length, 'analysis', 'analyses')), ' selected'),
+      h('span', { class: 'grow' }),
+      h(
+        'button',
+        {
+          class: 'button quiet',
+          title: 'Unselect every analysis',
+          onclick: () => {
+            selected.clear();
+            render();
+          },
+        },
+        'Clear',
+      ),
+      h(
+        'button',
+        {
+          class: 'button danger',
+          title: 'Delete the selected analyses after a confirmation',
+          onclick: () =>
+            confirmDeleteAnalyses(
+              chosen,
+              (gone) => {
+                for (const id of gone) selected.delete(id);
+                update(all.filter((a) => !gone.has(a.id)));
+              },
+              (s) => {
+                const list = s.session ? runs.get(s.session) : undefined;
+                return list && list.length > 1 ? `Run ${list.indexOf(s) + 1}` : undefined;
+              },
+            ),
+        },
+        icon('trash'),
+        chosen.length === 1 ? 'Delete' : `Delete ${chosen.length}`,
+      ),
+    );
   };
   const control = async (id: string, action: AnalysisControl) => {
     try {
@@ -97,7 +177,19 @@ export const analysesPage: Page = (container, ctx, session) => {
       toast((error as Error).message, 'error');
     }
   };
+  /** As a Sessions row: a click anywhere but on a control or in selected text opens `id`. */
+  const openable = <T extends HTMLElement>(element: T, id: string): T => {
+    element.classList.add('openable');
+    element.addEventListener('click', (event) => {
+      const target = event.target as Element;
+      if (target.closest('a, button, input, select, label, details, .buttons')) return;
+      if (getSelection()?.isCollapsed === false) return;
+      ctx.navigate(`#/analysis/${encodeURIComponent(id)}`);
+    });
+    return element;
+  };
   const render = () => {
+    renderBar();
     if (!analyses.length) {
       list.replaceChildren(
         h(
@@ -124,12 +216,17 @@ export const analysesPage: Page = (container, ctx, session) => {
         const first = items[0]!;
         const several = items.length > 1;
         const all = first.session ? runs.get(first.session) : undefined;
-        return h(
-          'section',
-          { class: `session-block${several ? ' several' : ''}` },
+        const head = h(
+          'header',
+          { class: 'session-block-head' },
           h(
-            'header',
-            { class: 'session-block-head' },
+            'div',
+            { class: 'block-title' },
+            service &&
+              picker(
+                items,
+                several ? 'Select every analysis of this session' : 'Select the analysis',
+              ),
             h(
               'a',
               {
@@ -140,16 +237,25 @@ export const analysesPage: Page = (container, ctx, session) => {
               icon('comment-discussion'),
               first.title ?? first.id,
             ),
-            h(
-              'div',
-              { class: 'row-sub' },
-              first.format && h('span', { class: 'chip agent' }, AGENT_NAMES[first.format]),
-              several && h('span', { class: 'chip' }, `${items.length} analyses`),
-              first.source && h('span', { class: 'path', title: first.source }, first.source),
-            ),
           ),
+          h(
+            'div',
+            { class: 'row-sub' },
+            first.format &&
+              h('span', { class: `chip agent ${first.format}` }, AGENT_NAMES[first.format]),
+            several && h('span', { class: 'chip' }, `${items.length} analyses`),
+            first.source && h('span', { class: 'path', title: first.source }, first.source),
+          ),
+        );
+        const block = h(
+          'section',
+          {
+            class: `session-block${several ? ' several' : ''}${!several && selected.has(first.id) ? ' selected' : ''}${service ? ' picking' : ''}`,
+          },
+          several ? openable(head, first.id) : head,
           items.map((s) => row(s, all ? all.indexOf(s) + 1 : 0, several)),
         );
+        return several ? block : openable(block, first.id);
       }),
     );
   };
@@ -158,15 +264,18 @@ export const analysesPage: Page = (container, ctx, session) => {
     const path = `/api/analyses/${encodeURIComponent(s.id)}`;
     const total = totalActions(s);
     const progress = total ? Math.min(1, s.analyzedActions / total) : 0;
-    return h(
+    const article = h(
       'article',
-      { class: `analysis-row state-${s.state}` },
+      {
+        class: `analysis-row state-${s.state}${several && selected.has(s.id) ? ' selected' : ''}`,
+      },
       h(
         'div',
         { class: 'row-main' },
         h(
           'div',
           { class: 'row-sub run-line' },
+          service && several && picker([s], 'Select this analysis'),
           several &&
             h(
               'a',
@@ -197,7 +306,6 @@ export const analysesPage: Page = (container, ctx, session) => {
           control: (action) => void control(s.id, action),
           log: () => showLog(path, s.title ?? s.id),
           exportHref: `${path}/export`,
-          open: true,
           ...(ctx.state.mode === 'service'
             ? {
                 remove: () =>
@@ -207,6 +315,7 @@ export const analysesPage: Page = (container, ctx, session) => {
         }),
       ),
     );
+    return several ? openable(article, s.id) : article;
   };
   const load = () =>
     api

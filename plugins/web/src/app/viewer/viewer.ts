@@ -5,6 +5,7 @@ import { h, plural, reducedMotion, replace, type Child } from '../dom.js';
 import { icon, iconic, type IconName } from '../icons.js';
 import { renderDetail, showAction } from './detail.js';
 import { diffModels, notable, type Change } from './diff.js';
+import { FirstBatch } from './first-batch.js';
 import { budgetFor, openGoals, type Level } from './fold.js';
 import { ancestors, anchor, buildModel, subtreeActions, type TreeModel } from './model.js';
 import { Timeline } from './timeline.js';
@@ -19,6 +20,8 @@ export interface ViewerSource {
   openSubagentFlow?(subagent: SubagentSummary): void;
   analyzeSubagent?(subagent: SubagentSummary): Promise<void>;
   openSubagentTree?(subagent: SubagentSummary, parentGoalTitle?: string): void;
+  /** A switch that asks for a notification when analysis `id` ends. */
+  notifyToggle?(id: string): HTMLElement | null;
 }
 
 export interface ViewerData {
@@ -102,7 +105,10 @@ export class Viewer {
   private readonly crumbs: HTMLElement;
   private readonly levels: HTMLElement;
   private readonly status: HTMLElement;
+  private readonly main: HTMLElement;
+  private readonly firstBatch: FirstBatch;
   private readonly search: HTMLInputElement;
+  private readonly detailToggle: HTMLButtonElement;
   private readonly resize: ResizeObserver;
   private budget = 60;
 
@@ -173,6 +179,25 @@ export class Viewer {
       },
     });
     this.status = h('div', { class: 'canvas-status', role: 'status' });
+    this.firstBatch = new FirstBatch(source.notifyToggle?.bind(source));
+    this.main = h(
+      'div',
+      { class: 'viewer-main' },
+      this.tree.element,
+      this.status,
+      this.firstBatch.element,
+    );
+    this.detailToggle = h(
+      'button',
+      {
+        class: 'icon-button panel-toggle',
+        title: 'Show or hide details',
+        'aria-label': 'Show or hide details',
+        'aria-pressed': 'true',
+        onclick: () => this.showDetail(this.element.classList.contains('no-detail')),
+      },
+      icon('panel-right'),
+    );
     const bar = h(
       'div',
       { class: 'viewer-bar' },
@@ -180,27 +205,13 @@ export class Viewer {
       h('span', { class: 'grow' }),
       this.search,
       this.levels,
-      h(
-        'button',
-        {
-          class: 'icon-button',
-          title: 'Show or hide details',
-          'aria-label': 'Show or hide details',
-          onclick: () => this.element.classList.toggle('no-detail'),
-        },
-        '▤',
-      ),
+      this.detailToggle,
     );
     this.element = h(
       'div',
       { class: 'viewer', tabindex: '0' },
       bar,
-      h(
-        'div',
-        { class: 'viewer-body' },
-        h('div', { class: 'viewer-main' }, this.tree.element, this.status),
-        this.detail,
-      ),
+      h('div', { class: 'viewer-body' }, this.main, this.detail),
       this.timeline.element,
     );
     this.element.addEventListener('keydown', (event) => this.key(event));
@@ -221,6 +232,7 @@ export class Viewer {
   destroy() {
     this.pause();
     this.resize.disconnect();
+    this.firstBatch.destroy();
   }
 
   load(data: ViewerData) {
@@ -295,6 +307,7 @@ export class Viewer {
   /** Keeps the first `from` frames and appends `frames`. */
   replaceFrames(from: number, frames: readonly TimelineFrame[]) {
     this.frames = [...this.frames.slice(0, from), ...frames];
+    this.updateStatus();
     for (const index of [...this.models.keys()]) if (index >= from) this.models.delete(index);
     if (this.following && !this.playing) this.go(this.frames.length - 1);
     else if (this.index >= from || this.index >= this.frames.length) {
@@ -545,8 +558,14 @@ export class Viewer {
       ?.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' });
   }
 
+  private showDetail(show: boolean) {
+    this.element.classList.toggle('no-detail', !show);
+    this.detailToggle.setAttribute('aria-pressed', String(show));
+    replace(this.detailToggle, icon(show ? 'panel-right' : 'panel-right-off'));
+  }
+
   private showSubagents(key: string) {
-    this.element.classList.remove('no-detail');
+    this.showDetail(true);
     this.subagentsFocusKey = key;
     if (this.selected !== key) this.select(key);
     else this.renderDetail();
@@ -761,8 +780,15 @@ export class Viewer {
                 ? 'Waiting to start…'
                 : 'Working…'
             : '';
+    const waiting =
+      !this.frames.length &&
+      !!s &&
+      ['queued', 'running', 'watching'].includes(s.state) &&
+      s.phase !== 'presentation';
+    this.firstBatch.update(waiting ? s : undefined);
+    this.main.classList.toggle('waiting', waiting);
     this.status.replaceChildren(text ? h('span', { class: 'spinner' }) : '', text);
-    this.status.hidden = !text;
+    this.status.hidden = !text || waiting;
   }
 
   private updateTimeline() {

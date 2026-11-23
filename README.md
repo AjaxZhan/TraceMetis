@@ -81,11 +81,14 @@ npm run serve -- --port 9000 --open
 ```
 
 The command prints a local address; open it in a browser. Press `Ctrl+C` to stop
-the service. On the first visit, the Sessions page asks before scanning and names
-the folders it reads. The scan runs on this computer, makes no model calls and
-uploads nothing; it converts every Claude Code, Codex, Cursor and WorkBuddy session into
-TraceMetis events and actions under `~/.tracemetis/sessions`. To convert one log instead,
-enter its path under **Add one session file**.
+the service. The first visit opens the home page, which names the folders a scan reads
+and scans them on **Scan this computer**. The scan runs on this computer, makes no model
+calls and uploads nothing; it converts every Claude Code, Codex, Cursor and WorkBuddy session
+into TraceMetis events and actions under `~/.tracemetis/sessions`. To convert one log
+instead, choose **Import a single file** and type its path; the field completes folder and
+file names as you type. The home page
+also lists the agents analyses can run on, whether each is logged in, and the model providers,
+which it adds, edits and removes.
 
 Cursor agent transcripts (`~/.cursor/projects/<workspace>/agent-transcripts/`) record
 requests, replies and tool calls but no tool output, record IDs or clock times. Their
@@ -107,8 +110,8 @@ is committed; changed, moved and removed blocks are marked briefly, and large tr
 fold to fit the canvas. The start dialog asks whether to write every block's detail card;
 without them, the analysis page writes the cards of the whole tree, or of one selected block,
 when you ask. A finished analysis replays batch by batch and exports as
-one HTML file. **Settings** edits `~/.tracemetis/config.json` without showing stored
-API keys. The [web plugin guide](plugins/web/README.md) describes the viewer,
+one HTML file. **Settings**, the gear in the header, edits `~/.tracemetis/config.json`
+without showing stored API keys. The [web plugin guide](plugins/web/README.md) describes the viewer,
 folding, effects and the service's security rules.
 
 The same operations are available on the command line:
@@ -306,11 +309,11 @@ not fall back to native login. Old files with `labeler`, `label_model`, `service
 one takes over its provider, model and effort. The next write saves the new form. The retired `reviewer`, `review_model` and
 `review_service` keys are ignored. JSON comments are not supported.
 
-The Settings page of `tracemetis serve` edits the same file. Each row of its agents table,
+Settings in `tracemetis serve` edits the same file. Each row of its agents table,
 the default and every stage, has an agent, a provider, a model name and a thinking effort.
-With a provider chosen, **Discover models** lists the provider's models (`GET /v1/models`,
-with Anthropic or bearer authentication) when the provider supports it, and the model field
-then offers them as well as taking typed text. A model name that is not listed can still be
+Choosing a provider asks it for its models (`GET /v1/models`, with Anthropic or bearer
+authentication) when the provider supports it, and **Discover models** asks again; the model
+field then offers them as well as taking typed text. A model name that is not listed can still be
 typed. Stored API keys are never sent back to the page.
 
 ### Command-line configuration
@@ -336,8 +339,14 @@ tracemetis config stage.present.client codex
 tracemetis config language zh                         # en (default) or zh
 tracemetis config details none                        # all (default) or none: cards on request
 tracemetis config theme dark                          # auto (default), light or dark web pages
+tracemetis config concurrency.scan 16                 # session logs a scan converts at once: 8 (default), up to 32
+tracemetis config concurrency.analyses 4              # web service analyses run at once: 2 (default), up to 8
 tracemetis config --list
 ```
+
+The General section of the web service's Settings edits both numbers. Followed live
+sessions always run and do not count toward `concurrency.analyses`. When several sessions
+are selected, the Sessions page can choose another number for that batch.
 
 Set `TEAM_MODEL_KEY` in the environment before analysis. To store the key itself
 in the JSON file, run `tracemetis config set --stdin provider.team.apiKey` with
@@ -386,7 +395,7 @@ the defaults:
 tracemetis config budget.presentation.maxInputTokens 12000000
 ```
 
-The Budgets card in the web service's Settings page edits the same fields; an empty field
+The Budgets section of the web service's Settings edits the same fields; an empty field
 keeps the default.
 
 Budgets are not part of a run's manifest, and a resumed run starts with a fresh budget.

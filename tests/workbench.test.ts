@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -9,6 +9,7 @@ import { test, type TestContext } from 'node:test';
 import type { DiscoveredTrace } from '@tracemetis/core';
 import { claudeCodeSource, codexSource } from '@tracemetis/trajectory';
 import { SessionLibrary } from '../packages/cli/dist/library.js';
+import { completePath, expandHome } from '../packages/cli/dist/paths.js';
 import { configView, discoverModels, saveConfigView } from '../packages/cli/dist/config-editor.js';
 import { readConfig, serializeConfig } from '../packages/cli/dist/config.js';
 import { reportModelCall } from '../packages/cli/dist/health.js';
@@ -311,6 +312,7 @@ test('importing one log detects its format and rejects files that are not agent 
     [entry.id],
     'importing scans nothing else',
   );
+  assert.deepEqual(library.counts, { codex: 1 });
   await assert.rejects(library.import(file, 'claude-code'), /not a Claude Code session log/);
   await assert.rejects(library.import(file, 'cursor'), /not a Cursor session log/);
   const notes = join(root, 'notes.jsonl');
@@ -320,6 +322,52 @@ test('importing one log detects its format and rejects files that are not agent 
     /not a Claude Code, Codex, Cursor or WorkBuddy session log/,
   );
   await assert.rejects(library.import(join(root, 'missing.jsonl')), /No such file/);
+});
+
+test('a typed path completes with folders, then session logs newest first', async (t) => {
+  const home = await temporary(t);
+  const projects = join(home, '.claude', 'projects');
+  await mkdir(join(projects, 'app', 'sub'), { recursive: true });
+  await mkdir(join(projects, 'api'));
+  await mkdir(join(projects, 'App Two'));
+  await mkdir(join(projects, '.hidden'));
+  await writeFile(join(projects, 'notes.txt'), 'x');
+  const older = join(projects, 'a-old.jsonl');
+  const newer = join(projects, 'a-new.jsonl');
+  await writeFile(older, '{}\n');
+  await writeFile(newer, '{}\n');
+  await utimes(older, new Date('2026-01-01T00:00:00Z'), new Date('2026-01-01T00:00:00Z'));
+  await utimes(newer, new Date('2026-02-01T00:00:00Z'), new Date('2026-02-01T00:00:00Z'));
+
+  const all = await completePath('~/.claude/projects/', home);
+  assert.equal(all.base, '~/.claude/projects/');
+  assert.deepEqual(
+    all.entries.map((e) => e.name),
+    ['api', 'app', 'App Two', 'a-new.jsonl', 'a-old.jsonl'],
+    'folders by name, then logs newest first; other files and hidden entries are left out',
+  );
+  assert.equal(all.entries[3]!.modified, '2026-02-01T00:00:00.000Z');
+  assert.equal(all.more, false);
+  assert.deepEqual(
+    (await completePath('~/.claude/projects/AP', home)).entries.map((e) => e.name),
+    ['api', 'app', 'App Two'],
+    'the typed start matches regardless of case',
+  );
+  assert.deepEqual(
+    (await completePath('~/.claude/projects/.', home)).entries.map((e) => e.name),
+    ['.hidden'],
+  );
+  assert.deepEqual((await completePath(projects + '/app/', home)).entries, [
+    { name: 'sub', directory: true },
+  ]);
+  assert.deepEqual((await completePath('~/.cl', home)).entries, [
+    { name: '.claude', directory: true },
+  ]);
+  assert.equal((await completePath('', home)).base, '~/', 'nothing typed lists the home folder');
+  assert.deepEqual((await completePath('~/missing/', home)).entries, []);
+  assert.equal(expandHome('~/a/b', home), join(home, 'a', 'b'));
+  assert.equal(expandHome('~', home), home);
+  assert.equal(expandHome('/x/~/y', home), '/x/~/y');
 });
 
 test('a session reads its converted actions and converts the log again once it has grown', async (t) => {
@@ -462,12 +510,17 @@ test('the configuration editor never returns stored keys and keeps them across e
 
 test('the configuration editor shows, replaces and clears budgets and the detail-card default, and keeps the theme', async (t) => {
   const path = join(await temporary(t), 'config.json');
-  await writeFile(path, '{"theme":"dark","budgets":{"presentation":{"maxInputTokens":9000000}}}');
+  await writeFile(
+    path,
+    '{"theme":"dark","budgets":{"presentation":{"maxInputTokens":9000000}},"concurrency":{"scan":12}}',
+  );
   const form = { agent: {}, stages: {}, providers: [] };
   let view = await configView(path);
   assert.deepEqual(view.budgets, { presentation: { maxInputTokens: 9_000_000 } });
   assert.equal(view.options.budgets.goals?.maxRepairRounds, undefined);
   assert.equal(view.options.budgets.presentation?.maxRepairRounds, 1);
+  assert.deepEqual(view.concurrency, { scan: 12 });
+  assert.deepEqual(view.options.concurrency.defaults, { scan: 8, analyses: 2 });
 
   view = await saveConfigView(path, {
     ...form,
@@ -480,6 +533,7 @@ test('the configuration editor shows, replaces and clears budgets and the detail
   });
   assert.equal(view.details, 'none');
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')).budgets, view.budgets);
+  assert.deepEqual(view.concurrency, { scan: 12 }, 'a form without the numbers keeps them');
   await assert.rejects(
     saveConfigView(path, { ...form, details: 'some' as 'none' }),
     /details must be all or none/,
@@ -492,10 +546,19 @@ test('the configuration editor shows, replaces and clears budgets and the detail
     { present: { maxModelCalls: 5 } },
   ])
     await assert.rejects(saveConfigView(path, { ...form, budgets }), /budget/i);
+  for (const concurrency of [
+    { analyses: 0 },
+    { scan: 33 },
+    { threads: 2 } as Record<string, number>,
+  ])
+    await assert.rejects(saveConfigView(path, { ...form, concurrency }), /concurrency/);
   assert.equal(await readFile(path, 'utf8'), before);
 
-  view = await saveConfigView(path, { ...form, budgets: {} });
+  view = await saveConfigView(path, { ...form, concurrency: { analyses: 3 } });
+  assert.deepEqual(view.concurrency, { analyses: 3 });
+  view = await saveConfigView(path, { ...form, budgets: {}, concurrency: {} });
   assert.deepEqual(view.budgets, {});
+  assert.deepEqual(view.concurrency, {});
   assert.equal(view.details, undefined, 'the form replaces every setting it shows');
   assert.equal(JSON.parse(await readFile(path, 'utf8')).budgets, undefined);
   assert.equal(JSON.parse(await readFile(path, 'utf8')).theme, 'dark', 'the header sets it');
@@ -767,6 +830,76 @@ test('start dialog choices become analysis flags, are validated and are remember
     workbench.startAnalyses({ sessions: [entry.id], details: 'yes' as unknown as boolean }),
     /details must be a boolean/,
   );
+});
+
+test('complete analyses run as many at once as Settings or their start allow', async (t) => {
+  const root = await temporary(t);
+  const configPath = join(root, 'config.json');
+  await writeFile(configPath, JSON.stringify({ concurrency: { analyses: 1 } }));
+  let running = 0;
+  let most = 0;
+  const waiting: (() => void)[] = [];
+  const workbench = await Workbench.open({
+    workDirectory: join(root, 'work'),
+    configPath,
+    version: 'test',
+    mode: 'service',
+    runAnalysis: (_args, _output, { signal }) =>
+      new Promise<number>((resolve) => {
+        running++;
+        most = Math.max(most, running);
+        let ended = false;
+        const end = () => {
+          if (ended) return;
+          ended = true;
+          running--;
+          resolve(1);
+        };
+        waiting.push(end);
+        signal.addEventListener('abort', end, { once: true });
+      }),
+  });
+  t.after(() => workbench.close());
+  const until = async (ok: () => boolean | Promise<boolean>) => {
+    const deadline = Date.now() + 10_000;
+    while (!(await ok())) {
+      if (Date.now() > deadline) throw new Error('timed out');
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  };
+  const settle = () =>
+    until(async () => {
+      for (const end of waiting.splice(0)) end();
+      return !(await workbench.analyses()).some((a) => a.managed);
+    });
+  const form = { agent: {}, stages: {}, providers: [] };
+  const sessions: string[] = [];
+  for (const name of ['one', 'two', 'three']) {
+    const file = join(root, name + '.jsonl');
+    await writeFile(file, jsonl(claudeRows(name, '/work/' + name, 'Explain ' + name)));
+    sessions.push((await workbench.importSession(file)).id);
+  }
+
+  await workbench.startAnalyses({ sessions });
+  await until(() => running === 1);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(running, 1, 'Settings allow one at a time');
+  waiting.shift()!();
+  await until(() => running === 1 && waiting.length === 1);
+  await workbench.saveConfig({ ...form, concurrency: { analyses: 3 } });
+  await until(() => running === 2);
+  assert.equal(most, 2, 'a raised number starts the queued analysis at once');
+  await settle();
+
+  await workbench.saveConfig({ ...form, concurrency: { analyses: 1 } });
+  for (const concurrency of [0, 9, 1.5])
+    await assert.rejects(
+      workbench.startAnalyses({ sessions, concurrency }),
+      /concurrency must be a whole number from 1 to 8/,
+    );
+  await workbench.startAnalyses({ sessions, concurrency: 3 });
+  await until(() => running === 3);
+  await settle();
 });
 
 test('logins and providers are checked once at start, then follow model calls until rechecked', async (t) => {
