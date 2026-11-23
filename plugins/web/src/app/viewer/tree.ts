@@ -524,30 +524,40 @@ export class TreeView {
             { class: 'chip incident', title: plural(goal.incidents.length, 'incident') },
             `⚠ ${goal.incidents.length}`,
           ),
-        node.total > 0 &&
-          h(
-            'span',
-            {
-              class: 'chip count',
-              title: `${plural(node.total, 'action')} in this block${
-                node.direct.length !== node.total ? `, ${node.direct.length} directly` : ''
-              }`,
-            },
-            String(node.total),
-          ),
+        this.corner(node, zoomable && node.children.length > 0),
       ),
-      zoomable &&
-        node.children.length > 0 &&
-        h(
-          'button',
-          {
-            class: 'zoom-in iconic',
-            'data-act': 'focus',
-            'data-key': node.key,
-            title: 'Show only this block and what is inside it (double-click or F)',
-          },
-          iconic('move-diagonal', 'Focus on this block'),
-        ),
+    );
+  }
+
+  /** The action count and the Focus button share one slot; on hover the button takes its place. */
+  private corner(node: GoalNode, zoomable: boolean) {
+    const count =
+      node.total > 0 &&
+      h(
+        'span',
+        {
+          class: 'chip count',
+          title: `${plural(node.total, 'action')} in this block${
+            node.direct.length !== node.total ? `, ${node.direct.length} directly` : ''
+          }`,
+        },
+        String(node.total),
+      );
+    if (!zoomable) return count;
+    return h(
+      'span',
+      { class: 'corner' },
+      count,
+      h(
+        'button',
+        {
+          class: 'zoom-in iconic',
+          'data-act': 'focus',
+          'data-key': node.key,
+          title: 'Show only this block and what is inside it (double-click or F)',
+        },
+        iconic('move-diagonal', 'Focus on this block'),
+      ),
     );
   }
 
