@@ -195,9 +195,22 @@ export function planReorgs(
     const qGap = curEnd - sa.at(-1)!;
     const ch = kids.get(gid) ?? [];
     const dc = descCount.get(gid) ?? 0;
-    if (dc < 4 || isCleanLeafLoop(gid, kids, descCount)) continue;
+    const uCount = uncertainFor(gid);
+    const settledCount = sa.filter((i) => settled.has(i)).length;
+    const ownDirect = (direct.get(gid) ?? []).filter((i) => !(isRoot && isUser(i))).length;
+    if (
+      dc < 4 ||
+      (!isRoot &&
+        uCount < 2 &&
+        settledCount < 4 &&
+        ownDirect < 7 &&
+        isCleanLeafLoop(gid, kids, descCount))
+    )
+      continue;
+    const rootQuiet = qGap >= quietWindow || last;
+    const isQuiet = qGap >= quietWindow || (longGap && qGap >= 10) || last;
     const mode: ReorgMode =
-      nActs <= MAX_ACTION_SCOPE && dc <= 28 && !isRoot ? 'action' : 'skeleton';
+      nActs <= MAX_ACTION_SCOPE && dc <= 28 && (!isRoot || rootQuiet) ? 'action' : 'skeleton';
     const st = nodes[gid] ?? {};
     const prevActs = Number(st.act_count ?? 0),
       prevKids = Number(st.n_kids ?? 0);
@@ -205,12 +218,8 @@ export function planReorgs(
       deltaKids = ch.length - prevKids;
     if (deltaActs < (mode === 'skeleton' ? (last ? 50 : 95) : 24)) continue;
     const quietKids = ch.filter(quietChild).length;
-    const isQuiet = qGap >= quietWindow || (longGap && qGap >= 10) || last;
-    const uCount = uncertainFor(gid);
-    const settledCount = sa.filter((i) => settled.has(i)).length;
-    const ownDirect = (direct.get(gid) ?? []).filter((i) => !(isRoot && isUser(i))).length;
     let reason: string | undefined;
-    if (!isRoot && isQuiet) {
+    if ((!isRoot && isQuiet) || (isRoot && rootQuiet)) {
       if (ch.length >= 6) reason = `子树已静默且同层平铺 ${ch.length} 个子目标`;
       else if (ownDirect >= 7 && ch.length >= 2)
         reason = `子树已静默且父容器积压 ${ownDirect} 个直接动作需细分归位`;
@@ -227,7 +236,7 @@ export function planReorgs(
       (!isRoot || last || qGap >= quietWindow)
     )
       reason = `同层严重平铺 ${ch.length} 个子目标（其中 ${quietKids} 个已静默）`;
-    if (!reason && last && (ch.length >= 6 || (!isRoot && hasTrueAsymmetry(gid, kids, descCount))))
+    if (!reason && last && (ch.length >= 6 || hasTrueAsymmetry(gid, kids, descCount)))
       reason = `收尾阶段章节骨架对齐（新增 ${deltaActs} 步动作）`;
     if (reason) candidates.push([depth.get(gid)!, gid, mode, reason]);
   }
@@ -421,7 +430,7 @@ ${rootRule}
 2. **新建与编号**：已有的目标 id 保持不变；新增中间目标时，id 从 \`g${nextGoal}\` 往上顺延，\`add\` 必须填 \`parent\`（在 \`${top}\` 子树内）、\`name\`、\`summary\`、\`progress\` 和至少一条真实的动作 \`evidence\`（如 \`[{"action": ${lo}}]\`）。
 3. **通用结构准则**：
    - **共用前置工作上提**：按 \`GOAL_DEFINITION.md\` 第 3 节，若某几步是为后面多个兄弟目标共同做的准备，应挂到这些兄弟最近的共同父目标下（与它们平级），不要塞进其中某一个兄弟的内部；
-   - **同层平铺按逻辑角色收拢**：同层兄弟较多且其中几个合起来服务于同一个子目的时，补建中间目标收拢；分组依据是它们在任务里的逻辑角色，不是发生的时间先后；但**严禁为了凑对称建只有 1 个子目标且无直接动作的空壳层**（某个兄弟缺某部分就空缺）；
+   - **同层平铺按逻辑角色收拢（保留真实循环轮次）**：同层（尤其顶层根目标下）若平铺了多个承担不同职责的步骤，把合起来服务于同一个中间结果（满足 \`GOAL_DEFINITION.md\` 第 1、3 节）的几个兄弟收拢进新建的中间目标；分组依据是它们在任务里的逻辑角色，不是按数量切块。反之，按 \`GOAL_DEFINITION.md\` 第 4 节属于“按设计重复同一种做法”的循环轮次或对同一批对象的逐项同质处理，各轮在同一循环目标下保持平级，不要把轮次硬拆成“前几轮/后几轮”（若循环轮次与前置准备、收尾工作混排在同一层，则把这组轮次整体收进一个循环子目标）。**严禁为了凑对称建只有 1 个子目标且无直接动作的空壳层，也严禁把当前父目标下的全部子目标原封不动塞进唯一一个新建容器里套壳**；
    - **平行兄弟结构一致与补做归位**：做同一种事的平行兄弟，内部尽量按一致的维度组织；事后补做的工作，按它实际服务的目标归位，不要因为发生得晚就挂到后面不相干的目标下；
    - **上层说明自包含**：上层目标的 \`summary\` 要写清它下面按什么划分子目标、各部分分别是什么以及整体结论，让没看过原始日志的读者直接看懂。
 4. **清理欠账与输出**：定案后用 \`resolve\` 清理 \`subtree.md\` 中的 \`uK\` 记录；若当前结构已清晰合理无需改动，输出空的 \`\`\`\` \`\`\`ops
@@ -547,24 +556,25 @@ export function sanitizeSubtree(
       const g = m.goals.get(gid);
       if (!g || g.status === 'failed') continue;
       const ch = m.kids.get(gid) ?? [];
-      if ((m.direct.get(gid) ?? []).length || ch.length !== 1) continue;
-      m.goals.get(ch[0]!)!.parent = g.parent;
-      const seen = new Set<string>(),
-        order: Row[] = [];
-      for (const o of L2.order ?? []) {
-        const b = o.before === gid ? ch[0] : o.before,
-          a = o.after === gid ? ch[0] : o.after;
-        const key = JSON.stringify([b, a]);
-        if (
-          b !== a &&
-          !seen.has(key) &&
-          (m.goals.get(b as string)?.parent ?? null) === (m.goals.get(a as string)?.parent ?? null)
-        ) {
-          seen.add(key);
-          order.push({ ...o, before: b, after: a });
-        }
-      }
-      L2.order = order;
+      if ((m.direct.get(gid) ?? []).length || !ch.length) continue;
+      const par = typeof g.parent === 'string' && m.goals.has(g.parent) ? g.parent : null;
+      const parDirect =
+        par == null
+          ? 0
+          : (m.direct.get(par) ?? []).filter(
+              (i) => !(m.goals.get(par)!.parent == null && actions[i - 1]?.kind === 'user'),
+            ).length;
+      const singleShell = ch.length === 1;
+      const redundantFullWrap =
+        ch.length >= 2 && par != null && (m.kids.get(par) ?? []).length === 1 && parDirect === 0;
+      if (!singleShell && !redundantFullWrap) continue;
+      for (const c of ch) m.goals.get(c)!.parent = g.parent;
+      const repl = singleShell ? ch[0]! : par!;
+      L2.order = (L2.order ?? []).flatMap((o) => {
+        const b = o.before === gid ? repl : o.before,
+          a = o.after === gid ? repl : o.after;
+        return b === a ? [] : [{ ...o, before: b, after: a }];
+      });
       L2.goals = L2.goals.filter((x) => x.id !== gid);
       delete S2[gid];
       changed = true;
@@ -894,7 +904,10 @@ export async function runReorg(
             }),
           ];
     for (const nid of stamped) {
-      const sa = after.subActs.get(nid) ?? [];
+      const isNodeRoot = after.goals.get(nid)?.parent == null;
+      const sa = (after.subActs.get(nid) ?? []).filter(
+        (i) => !(isNodeRoot && byN.get(i)?.kind === 'user'),
+      );
       nodes[nid] = {
         act_count: sa.length,
         hi: sa.at(-1) ?? 0,
