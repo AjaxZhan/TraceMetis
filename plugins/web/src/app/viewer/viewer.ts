@@ -1,6 +1,15 @@
 import { analyzingText, detailsText } from '../agents.js';
 import type { Action, Presentation, TimelineFrame } from '@tracemetis/core';
 import type { ActionDetail, AnalysisSummary, SubagentSummary } from '../../shared/protocol.js';
+import {
+  DEFAULT_DETAIL_WIDTH,
+  MAX_DETAIL_WIDTH,
+  MIN_DETAIL_WIDTH,
+  clampDetailWidth,
+  maxDetailWidth,
+  parseViewerLayout,
+  type ViewerLayout,
+} from '../../shared/layout.js';
 import { h, plural, reducedMotion, replace, type Child } from '../dom.js';
 import { icon, iconic, type IconName } from '../icons.js';
 import { renderDetail, showAction } from './detail.js';
@@ -71,6 +80,30 @@ const LEVEL_TEXT: Record<string, { label: string; title: string; icon?: IconName
   all: { label: 'Expand all', title: 'Unfold everything (E)', icon: 'expand-all' },
 };
 
+const LAYOUT_KEY = 'tracemetis.viewer.layout';
+
+function readLayout(): ViewerLayout {
+  try {
+    return parseViewerLayout(localStorage.getItem(LAYOUT_KEY));
+  } catch {
+    return {};
+  }
+}
+
+function writeLayout(layout: ViewerLayout) {
+  try {
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
+  } catch {
+    // Offline exports and private windows may refuse storage.
+  }
+}
+
+function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const item of a) if (!b.has(item)) return false;
+  return true;
+}
+
 export class Viewer {
   readonly element: HTMLElement;
   private frames: readonly TimelineFrame[] = [];
@@ -99,21 +132,32 @@ export class Viewer {
   private changes = new Map<string, Change>();
   private models = new Map<number, TreeModel>();
   private shown: TreeModel | undefined;
+  private lastOpen: ReadonlySet<string> = new Set();
+  private detailWidth: number | undefined;
+  private detailHidden = false;
+  private timelineHidden = false;
+  private resizing = false;
   private readonly tree: TreeView;
   private readonly timeline: Timeline;
+  private readonly body: HTMLElement;
   private readonly detail: HTMLElement;
+  private readonly resizer: HTMLElement;
+  private readonly detailToggle: HTMLButtonElement;
   private readonly crumbs: HTMLElement;
   private readonly levels: HTMLElement;
   private readonly status: HTMLElement;
   private readonly main: HTMLElement;
   private readonly firstBatch: FirstBatch;
   private readonly search: HTMLInputElement;
-  private readonly detailToggle: HTMLButtonElement;
   private readonly resize: ResizeObserver;
   private budget = 60;
 
   constructor(private readonly source: ViewerSource) {
     this.following = source.live;
+    const saved = readLayout();
+    this.detailWidth = saved.detailWidth;
+    this.detailHidden = saved.noDetail ?? false;
+    this.timelineHidden = saved.noTimeline ?? false;
     this.tree = new TreeView({
       select: (key) => this.select(key),
       toggle: (key, open) => {
@@ -148,8 +192,20 @@ export class Viewer {
         this.following = true;
         this.go(this.frames.length - 1);
       },
+      toggle: (hidden) => this.setTimelineHidden(hidden),
     });
     this.detail = h('aside', { class: 'viewer-detail', 'aria-label': 'Details' });
+    this.resizer = h('div', {
+      class: 'detail-resizer',
+      role: 'separator',
+      tabindex: '0',
+      'aria-orientation': 'vertical',
+      'aria-label': 'Resize details panel',
+      'aria-valuemin': String(MIN_DETAIL_WIDTH),
+      'aria-valuemax': String(MAX_DETAIL_WIDTH),
+      'aria-valuenow': String(this.detailWidth ?? DEFAULT_DETAIL_WIDTH),
+      title: 'Drag to resize details; double-click to reset width',
+    });
     this.crumbs = h('nav', { class: 'crumbs', 'aria-label': 'Focus' });
     this.levels = h(
       'div',
@@ -159,6 +215,7 @@ export class Viewer {
         return h(
           'button',
           {
+            type: 'button',
             ...(text.icon ? { class: 'iconic' } : {}),
             'data-level': String(level),
             title: text.title,
@@ -190,13 +247,14 @@ export class Viewer {
     this.detailToggle = h(
       'button',
       {
+        type: 'button',
         class: 'icon-button panel-toggle',
-        title: 'Show or hide details',
+        title: 'Show or hide details (D)',
         'aria-label': 'Show or hide details',
-        'aria-pressed': 'true',
-        onclick: () => this.showDetail(this.element.classList.contains('no-detail')),
+        'aria-pressed': String(!this.detailHidden),
+        onclick: () => this.setDetailHidden(!this.detailHidden),
       },
-      icon('panel-right'),
+      icon(this.detailHidden ? 'panel-right-off' : 'panel-right'),
     );
     const bar = h(
       'div',
@@ -207,23 +265,32 @@ export class Viewer {
       this.levels,
       this.detailToggle,
     );
+    this.body = h('div', { class: 'viewer-body' }, this.main, this.resizer, this.detail);
+    const classes = [
+      'viewer',
+      this.detailHidden ? 'no-detail' : '',
+      this.timelineHidden ? 'no-timeline' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
     this.element = h(
       'div',
-      { class: 'viewer', tabindex: '0' },
+      { class: classes, tabindex: '0' },
       bar,
-      h('div', { class: 'viewer-body' }, this.main, this.detail),
+      this.body,
       this.timeline.element,
     );
+    if (this.detailWidth !== undefined)
+      this.element.style.setProperty('--detail-width', `${this.detailWidth}px`);
+    this.bindResizer();
     this.element.addEventListener('keydown', (event) => this.key(event));
     let pending = false;
     this.resize = new ResizeObserver(() => {
-      const next = budgetFor(this.tree.element.clientWidth, this.tree.element.clientHeight);
-      if (Math.abs(next - this.budget) < 6 || pending) return;
-      this.budget = next;
+      if (this.resizing || pending) return;
       pending = true;
       requestAnimationFrame(() => {
         pending = false;
-        if (this.shown) this.render(false);
+        this.syncBudget();
       });
     });
     this.resize.observe(this.tree.element);
@@ -450,6 +517,11 @@ export class Viewer {
       this.updateTimeline();
       return;
     }
+    if (!this.shown && !this.resizing) {
+      const w = this.tree.element.clientWidth;
+      const h = this.tree.element.clientHeight;
+      if (w > 0 && h > 0) this.budget = budgetFor(w, h);
+    }
     if (this.focus && !model.goals.has(this.focus)) this.focus = undefined;
     const matches = this.matches(model);
     const open = openGoals({
@@ -462,6 +534,7 @@ export class Viewer {
       focus: this.focus,
       matches,
     });
+    this.lastOpen = open;
     this.tree.render({
       model,
       previous,
@@ -551,6 +624,7 @@ export class Viewer {
 
   private showUsers(key: string) {
     this.usersOpen = key;
+    if (this.detailHidden) this.setDetailHidden(false);
     if (this.selected !== key) this.select(key);
     else this.renderDetail();
     this.detail
@@ -559,9 +633,7 @@ export class Viewer {
   }
 
   private showDetail(show: boolean) {
-    this.element.classList.toggle('no-detail', !show);
-    this.detailToggle.setAttribute('aria-pressed', String(show));
-    replace(this.detailToggle, icon(show ? 'panel-right' : 'panel-right-off'));
+    if (show === this.detailHidden) this.setDetailHidden(!show);
   }
 
   private showSubagents(key: string) {
@@ -578,6 +650,142 @@ export class Viewer {
         this.detail.querySelector('.d-subagents')?.classList.remove('pulse');
       }
     }, 1400);
+  }
+
+  private saveLayout() {
+    writeLayout({
+      ...(this.detailWidth !== undefined ? { detailWidth: this.detailWidth } : {}),
+      ...(this.detailHidden ? { noDetail: true } : {}),
+      ...(this.timelineHidden ? { noTimeline: true } : {}),
+    });
+  }
+
+  private applyDetailWidth(width: number, save: boolean) {
+    this.detailWidth = width;
+    this.element.style.setProperty('--detail-width', `${width}px`);
+    this.resizer.setAttribute('aria-valuenow', String(width));
+    if (save) this.saveLayout();
+  }
+
+  private resetDetailWidth() {
+    this.detailWidth = undefined;
+    this.element.style.removeProperty('--detail-width');
+    this.resizer.setAttribute('aria-valuenow', String(DEFAULT_DETAIL_WIDTH));
+    this.saveLayout();
+    requestAnimationFrame(() => this.syncBudget());
+  }
+
+  private setDetailHidden(hidden: boolean) {
+    this.detailHidden = hidden;
+    this.element.classList.toggle('no-detail', hidden);
+    this.detailToggle.setAttribute('aria-pressed', String(!hidden));
+    replace(this.detailToggle, icon(hidden ? 'panel-right-off' : 'panel-right'));
+    this.saveLayout();
+    requestAnimationFrame(() => this.syncBudget());
+  }
+
+  private setTimelineHidden(hidden: boolean) {
+    this.timelineHidden = hidden;
+    if (hidden && this.playing) this.pause();
+    this.element.classList.toggle('no-timeline', hidden);
+    this.saveLayout();
+    requestAnimationFrame(() => this.syncBudget());
+  }
+
+  private bindResizer() {
+    let grabOffset = 0;
+    this.resizer.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || this.detailHidden) return;
+      event.preventDefault();
+      this.resizing = true;
+      grabOffset = event.clientX - this.detail.getBoundingClientRect().left;
+      this.element.classList.add('resizing');
+      this.resizer.setPointerCapture(event.pointerId);
+    });
+    this.resizer.addEventListener('pointermove', (event) => {
+      if (!this.resizing) return;
+      const rect = this.body.getBoundingClientRect();
+      this.applyDetailWidth(
+        clampDetailWidth(rect.right - (event.clientX - grabOffset), rect.width),
+        false,
+      );
+    });
+    const stop = () => {
+      if (!this.resizing) return;
+      this.resizing = false;
+      this.element.classList.remove('resizing');
+      this.saveLayout();
+      this.syncBudget();
+    };
+    this.resizer.addEventListener('pointerup', stop);
+    this.resizer.addEventListener('pointercancel', stop);
+    this.resizer.addEventListener('lostpointercapture', stop);
+    this.resizer.addEventListener('dblclick', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.resetDetailWidth();
+    });
+    this.resizer.addEventListener('keydown', (event) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const step = event.shiftKey ? 64 : 24;
+      const current = Math.round(this.detail.getBoundingClientRect().width) || DEFAULT_DETAIL_WIDTH;
+      const bodyWidth = this.body.getBoundingClientRect().width;
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.applyDetailWidth(clampDetailWidth(current + step, bodyWidth), true);
+        requestAnimationFrame(() => this.syncBudget());
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.applyDetailWidth(clampDetailWidth(current - step, bodyWidth), true);
+        requestAnimationFrame(() => this.syncBudget());
+      } else if (event.key === 'Enter' || event.key === '0') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.resetDetailWidth();
+      }
+    });
+  }
+
+  private syncBudget() {
+    if (this.resizing) return;
+    const w = this.tree.element.clientWidth;
+    const h = this.tree.element.clientHeight;
+    if (w <= 0 || h <= 0) return;
+    const bodyWidth = this.body.getBoundingClientRect().width;
+    if (bodyWidth > 0)
+      this.resizer.setAttribute('aria-valuemax', String(maxDetailWidth(bodyWidth)));
+    const next = budgetFor(w, h);
+    if (Math.abs(next - this.budget) < 6) return;
+    this.budget = next;
+    const model = this.shown;
+    if (!model || this.level !== 'auto') return;
+    const matches = this.matches(model);
+    const open = openGoals({
+      model,
+      level: this.level,
+      budget: this.budget,
+      overrides: this.overrides,
+      hot: this.hot,
+      selected: this.selected ? anchor(model, this.selected) : undefined,
+      focus: this.focus,
+      matches,
+    });
+    if (sameSet(open, this.lastOpen)) return;
+    this.lastOpen = open;
+    this.tree.render({
+      model,
+      open,
+      fullLists: this.fullLists,
+      selected: this.selected,
+      focus: this.focus,
+      matches,
+      changes: this.changes,
+      animate: false,
+      effects: false,
+      hot: this.hot,
+    });
   }
 
   private zoomOut() {
@@ -624,6 +832,11 @@ export class Viewer {
     this.level = level;
     this.overrides.clear();
     this.fullLists.clear();
+    if (level === 'auto') {
+      const w = this.tree.element.clientWidth;
+      const h = this.tree.element.clientHeight;
+      if (w > 0 && h > 0) this.budget = budgetFor(w, h);
+    }
     this.render(true);
   }
 
@@ -638,6 +851,7 @@ export class Viewer {
       }
       return;
     }
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
     const step = (index: number) => {
       event.preventDefault();
       this.pause();
@@ -654,12 +868,14 @@ export class Viewer {
       case 'End':
         return step(this.frames.length - 1);
       case ' ':
+        if (target.closest('button, a, summary')) return;
         event.preventDefault();
         return this.playing ? this.pause() : this.play();
       case '/':
         event.preventDefault();
         return this.search.focus();
       case 'f':
+      case 'F':
         if (this.selected?.startsWith('g:')) this.zoomIn(this.selected);
         return;
       case '0':
@@ -668,9 +884,17 @@ export class Viewer {
       case '3':
         return this.setLevel(Number(event.key) as Level);
       case 'a':
+      case 'A':
         return this.setLevel('auto');
       case 'e':
+      case 'E':
         return this.setLevel('all');
+      case 'd':
+      case 'D':
+        return this.setDetailHidden(!this.detailHidden);
+      case 't':
+      case 'T':
+        return this.setTimelineHidden(!this.timelineHidden);
       case 'Escape':
         if (this.focus) this.zoomOut();
         else if (this.selected) this.select(this.selected);

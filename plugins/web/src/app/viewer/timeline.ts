@@ -1,6 +1,6 @@
 import type { TimelineFrame } from '@tracemetis/core';
 import { clock, h, plural, replace } from '../dom.js';
-import { icon, type IconName } from '../icons.js';
+import { icon, iconic, type IconName } from '../icons.js';
 
 export interface TimelineState {
   readonly frames: readonly TimelineFrame[];
@@ -25,6 +25,7 @@ export interface TimelineHandlers {
   pause(): void;
   speed(value: number): void;
   follow(): void;
+  toggle?(hidden: boolean): void;
 }
 
 const SPEEDS = [0.5, 1, 2, 4, 8];
@@ -33,6 +34,7 @@ export class Timeline {
   readonly element: HTMLElement;
   private readonly track: HTMLElement;
   private readonly label: HTMLElement;
+  private readonly barSummary: HTMLElement;
   private readonly playButton: HTMLButtonElement;
   private readonly liveButton: HTMLButtonElement;
   private readonly speedSelect: HTMLSelectElement;
@@ -43,7 +45,11 @@ export class Timeline {
 
   constructor(private readonly handlers: TimelineHandlers) {
     const button = (name: IconName, title: string, onclick: () => void) =>
-      h('button', { class: 'tl-button', title, 'aria-label': title, onclick }, icon(name));
+      h(
+        'button',
+        { type: 'button', class: 'tl-button', title, 'aria-label': title, onclick },
+        icon(name),
+      );
     this.buttons = {
       first: button('skip-back', 'First batch (Home)', () => handlers.seek(0)),
       prev: button('step-back', 'Previous batch (←)', () =>
@@ -57,6 +63,7 @@ export class Timeline {
       ),
     };
     this.playButton = h('button', {
+      type: 'button',
       class: 'tl-button play',
       title: 'Replay (Space)',
       onclick: () => (this.state?.playing ? handlers.pause() : handlers.play()),
@@ -71,8 +78,13 @@ export class Timeline {
       },
       SPEEDS.map((s) => h('option', { value: String(s) }, `${s}×`)),
     );
-    this.liveButton = h('button', { class: 'tl-live', onclick: () => handlers.follow() });
+    this.liveButton = h('button', {
+      type: 'button',
+      class: 'tl-live',
+      onclick: () => handlers.follow(),
+    });
     this.label = h('span', { class: 'tl-label' });
+    this.barSummary = h('span', { class: 'tl-bar-summary' });
     this.track = h('div', {
       class: 'tl-track',
       role: 'slider',
@@ -80,25 +92,82 @@ export class Timeline {
       'aria-label': 'Timeline',
     });
     this.axis = h('div', { class: 'tl-axis' });
+
+    const seam =
+      handlers.toggle &&
+      h(
+        'div',
+        {
+          class: 'tl-seam',
+          title: 'Drag down or click to hide timeline (T)',
+          'aria-hidden': 'true',
+        },
+        h('span', { class: 'tl-grip' }),
+      );
+
+    const bar =
+      handlers.toggle &&
+      h(
+        'div',
+        {
+          class: 'tl-bar',
+          title: 'Pull up or click to show timeline (T)',
+        },
+        this.barSummary,
+        h('span', { class: 'tl-pull', 'aria-hidden': 'true' }, icon('chevron-up')),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'tl-button iconic tl-open',
+            title: 'Show the timeline (T)',
+            onpointerdown: (e: Event) => e.stopPropagation(),
+            onclick: () => handlers.toggle!(false),
+          },
+          iconic('chevron-up', 'Show timeline'),
+        ),
+      );
+
     this.element = h(
       'div',
       { class: 'timeline' },
+      seam,
       h(
         'div',
-        { class: 'tl-controls' },
-        this.buttons.first,
-        this.buttons.prev,
-        this.playButton,
-        this.buttons.next,
-        this.buttons.last,
-        this.speedSelect,
-        this.label,
-        h('span', { class: 'grow' }),
-        this.liveButton,
+        { class: 'tl-body' },
+        h(
+          'div',
+          { class: 'tl-controls' },
+          this.buttons.first,
+          this.buttons.prev,
+          this.playButton,
+          this.buttons.next,
+          this.buttons.last,
+          this.speedSelect,
+          this.label,
+          h('span', { class: 'grow' }),
+          this.liveButton,
+          handlers.toggle &&
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'tl-button iconic tl-hide',
+                title: 'Hide the timeline (T)',
+                onclick: () => handlers.toggle!(true),
+              },
+              iconic('chevron-down', 'Hide timeline'),
+            ),
+        ),
+        this.track,
+        this.axis,
       ),
-      this.track,
-      this.axis,
+      bar,
     );
+
+    if (seam) this.bindDrawerGesture(seam, 'down', () => handlers.toggle!(true));
+    if (bar) this.bindDrawerGesture(bar, 'up', () => handlers.toggle!(false));
+
     this.track.addEventListener('pointerdown', (event) => {
       this.dragging = true;
       this.track.setPointerCapture(event.pointerId);
@@ -110,6 +179,47 @@ export class Timeline {
     const stop = () => (this.dragging = false);
     this.track.addEventListener('pointerup', stop);
     this.track.addEventListener('pointercancel', stop);
+  }
+
+  private bindDrawerGesture(target: HTMLElement, direction: 'up' | 'down', trigger: () => void) {
+    let pointerId: number | undefined;
+    let startX = 0;
+    let startY = 0;
+    let pulled = false;
+    let moved = false;
+
+    target.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      pointerId = event.pointerId;
+      startX = event.clientX;
+      startY = event.clientY;
+      pulled = false;
+      moved = false;
+      target.setPointerCapture(event.pointerId);
+    });
+
+    target.addEventListener('pointermove', (event) => {
+      if (pointerId !== event.pointerId || pulled) return;
+      const dy = event.clientY - startY;
+      const dx = event.clientX - startX;
+      if (Math.abs(dy) > 4 || Math.abs(dx) > 4) moved = true;
+      if (direction === 'up' && dy <= -8) {
+        pulled = true;
+        trigger();
+      } else if (direction === 'down' && dy >= 12) {
+        pulled = true;
+        trigger();
+      }
+    });
+
+    const finish = (event: PointerEvent, allowClick: boolean) => {
+      if (pointerId !== event.pointerId) return;
+      pointerId = undefined;
+      if (target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId);
+      if (allowClick && !pulled && !moved) trigger();
+    };
+    target.addEventListener('pointerup', (event) => finish(event, true));
+    target.addEventListener('pointercancel', (event) => finish(event, false));
   }
 
   private total() {
@@ -142,9 +252,11 @@ export class Timeline {
     this.playButton.classList.toggle('on', state.playing);
     this.speedSelect.value = String(state.speed);
 
-    if (!frame)
-      this.label.textContent = state.analyzing ? 'Building the first batch…' : 'No batches yet';
-    else {
+    if (!frame) {
+      const empty = state.analyzing ? 'Building the first batch…' : 'No batches yet';
+      this.label.textContent = empty;
+      this.barSummary.textContent = empty;
+    } else {
       const range =
         frame.actions.to >= frame.actions.from
           ? `actions ${frame.actions.from}–${frame.actions.to}`
@@ -160,6 +272,14 @@ export class Timeline {
             { class: 'tl-warn', title: 'Issues remained after repair' },
             ' · unresolved issues',
           ),
+      );
+      const past = index < frames.length - 1;
+      replace(
+        this.barSummary,
+        h('span', { class: past ? 'tl-past' : 'tl-cur' }, `Batch ${index + 1} of ${frames.length}`),
+        ` · ${plural(total, 'action')}`,
+        state.live &&
+          h('span', { class: 'tl-bar-live' }, state.following ? ' · ● Live' : ' · Live'),
       );
     }
 

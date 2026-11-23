@@ -10,9 +10,10 @@ import type {
   TraceEvent,
 } from '@tracemetis/core';
 import type { ActionDetail, SubagentSummary } from '../../shared/protocol.js';
-import { clock, h, modal, plural, stamp, type Child } from '../dom.js';
+import { describeToolCall, formatToolResult, toolParts } from '../../shared/trace.js';
+import { clock, h, modal, plural, replace, stamp, type Child } from '../dom.js';
 import { icon } from '../icons.js';
-import { markdown } from './markdown.js';
+import { inlineMarkdown, markdown } from './markdown.js';
 import {
   ancestors,
   goalKey,
@@ -62,7 +63,7 @@ function claim(c: Claim | undefined, ctx: DetailContext): Child {
   return h(
     'div',
     { class: 'claim' },
-    h('span', null, c.text),
+    h('span', null, inlineMarkdown(c.text)),
     ' ',
     h('span', { class: `basis ${c.basis}`, title: `Basis: ${basisLabel[c.basis]}` }, c.basis),
     evidenceLinks(c.evidence, ctx),
@@ -590,11 +591,27 @@ function userMessages(ctx: DetailContext, indexes: readonly number[]): Child {
           },
           `#${i}`,
         ),
-        h('p', null, ctx.actions[i - 1]?.description ?? ''),
+        markdown(ctx.actions[i - 1]?.description ?? ''),
       ),
     ),
   );
   return details;
+}
+
+function toolSummaryNodes(description: string): Child[] {
+  const tool = toolParts(description);
+  return [
+    tool.name &&
+      h(
+        'span',
+        { class: 'sa-tool' },
+        tool.name,
+        tool.calls > 1 &&
+          h('span', { class: 'sa-calls', title: `${tool.calls} calls` }, `×${tool.calls}`),
+      ),
+    tool.input && h('span', { class: 'sa-input' }, tool.input),
+    tool.failed > 0 && h('span', { class: 'chip sa-fail' }, `${tool.failed} failed`),
+  ];
 }
 
 function actionList(ctx: DetailContext, indexes: readonly number[], title: string): Child {
@@ -607,6 +624,7 @@ function actionList(ctx: DetailContext, indexes: readonly number[], title: strin
       { class: 'action-list' },
       shown.map((i) => {
         const action = ctx.actions[i - 1];
+        const description = action?.description ?? 'Unknown action';
         return h(
           'li',
           null,
@@ -618,7 +636,11 @@ function actionList(ctx: DetailContext, indexes: readonly number[], title: strin
               onclick: () => ctx.openAction(i),
             },
             h('span', { class: `a-kind ${action?.kind ?? ''}` }, `#${i}`),
-            h('span', { class: 'a-text' }, action?.description ?? 'Unknown action'),
+            h(
+              'span',
+              { class: 'a-text' },
+              action?.kind === 'tool' ? toolSummaryNodes(description) : inlineMarkdown(description),
+            ),
           ),
         );
       }),
@@ -951,27 +973,237 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
   );
 }
 
-const MAX_TEXT = 12_000;
+const MAX_TEXT = 16_000;
 
-export function eventView(event: TraceEvent): HTMLElement {
+const shorten = (text: string, full: boolean) =>
+  !full && text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) + '\n…' : text;
+
+function modeButton(label: string, title: string, onToggle: (raw: boolean) => void) {
+  let active = false;
+  const btn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'ev-mode',
+      'aria-pressed': 'false',
+      title,
+      onclick: () => {
+        active = !active;
+        btn.classList.toggle('on', active);
+        btn.setAttribute('aria-pressed', String(active));
+        onToggle(active);
+      },
+    },
+    label,
+  );
+  return btn;
+}
+
+function payloadView(payload: TraceEvent['payload'], label = 'Payload'): Child {
+  if (payload === undefined) return null;
+  return h(
+    'details',
+    { class: 'ev-details' },
+    h('summary', null, label),
+    h('pre', { class: 'ev-payload' }, JSON.stringify(payload, null, 2).slice(0, 40_000)),
+  );
+}
+
+export function eventView(event: TraceEvent, pairedSubagent = false): HTMLElement {
+  const agent = event.agentId !== 'main' && h('span', { class: 'chip' }, event.agentId);
+  const time = h('span', { class: 'muted' }, clock(event.timestamp));
+
+  if (
+    event.kind === 'user-message' ||
+    event.kind === 'assistant-message' ||
+    event.kind === 'reasoning'
+  ) {
+    const text = event.text ?? '';
+    let full = false;
+    let raw = false;
+    const holder = h('div', { class: 'ev-content' });
+    const renderBody = () => {
+      const shown = shorten(text, full);
+      holder.replaceChildren(raw ? h('pre', { class: 'ev-text' }, shown) : markdown(shown));
+    };
+    if (text) renderBody();
+    const toggle =
+      text &&
+      modeButton('Raw', 'Switch between rendered Markdown and raw source', (on) => {
+        raw = on;
+        renderBody();
+      });
+    return h(
+      'li',
+      { class: `ev ${event.kind}` },
+      h(
+        'div',
+        { class: 'ev-head' },
+        h('span', { class: 'chip' }, event.kind),
+        agent,
+        time,
+        toggle && h('span', { class: 'grow' }),
+        toggle,
+      ),
+      text && holder,
+      text.length > MAX_TEXT &&
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'link',
+            title: 'Show the full message instead of the shortened one',
+            onclick: (e: Event) => {
+              full = true;
+              renderBody();
+              (e.currentTarget as HTMLElement).remove();
+            },
+          },
+          `Show all ${text.length.toLocaleString()} characters`,
+        ),
+      payloadView(event.payload),
+    );
+  }
+
+  if (event.kind === 'tool-call') {
+    const info = describeToolCall(event);
+    const prose = info.markdown;
+    const primary = prose ?? info.code ?? event.text ?? '';
+    let full = false;
+    let raw = false;
+    const holder = h('div', { class: 'ev-content' });
+    const renderBody = () => {
+      const shown = shorten(primary, full);
+      holder.replaceChildren(
+        prose && !raw
+          ? markdown(shown)
+          : h('pre', { class: info.code ? 'ev-code' : 'ev-text' }, shown),
+      );
+    };
+    if (primary) renderBody();
+    const toggle =
+      prose &&
+      modeButton('Raw', 'Switch between rendered Markdown and raw source', (on) => {
+        raw = on;
+        renderBody();
+      });
+    return h(
+      'li',
+      { class: 'ev tool-call' },
+      h(
+        'div',
+        { class: 'ev-head' },
+        h('span', { class: 'chip' }, 'tool-call'),
+        info.name && h('span', { class: 'chip ev-tool' }, info.name),
+        info.badge && h('span', { class: 'chip' }, info.badge),
+        agent,
+        time,
+        toggle && h('span', { class: 'grow' }),
+        toggle,
+      ),
+      info.label && h('p', { class: 'ev-call-label' }, info.label),
+      primary && holder,
+      primary.length > MAX_TEXT &&
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'link',
+            title: 'Show the full input instead of the shortened one',
+            onclick: (e: Event) => {
+              full = true;
+              renderBody();
+              (e.currentTarget as HTMLElement).remove();
+            },
+          },
+          `Show all ${primary.length.toLocaleString()} characters`,
+        ),
+      payloadView(event.payload, 'Input payload'),
+    );
+  }
+
+  if (event.kind === 'tool-result') {
+    const res = formatToolResult(event, pairedSubagent);
+    let full = false;
+    let mode: 'md' | 'text' | 'raw' = res.renderMarkdown ? 'md' : 'text';
+    const holder = h('div', { class: 'ev-content' });
+    const renderBody = () => {
+      const source = mode === 'raw' ? res.rawText : res.text;
+      const shown = shorten(source, full);
+      holder.replaceChildren(
+        mode === 'md' ? markdown(shown) : h('pre', { class: 'ev-text' }, shown),
+      );
+    };
+    if (res.rawText) renderBody();
+
+    let toggle: HTMLElement | false = false;
+    if (res.canToggleMarkdown) {
+      if (res.renderMarkdown) {
+        toggle = modeButton('Raw', 'Switch between rendered Markdown and raw output', (on) => {
+          mode = on ? 'raw' : 'md';
+          renderBody();
+        });
+      } else {
+        toggle = modeButton('Markdown', 'Render this tool output as Markdown', (on) => {
+          mode = on ? 'md' : 'text';
+          renderBody();
+        });
+      }
+    } else if (res.unwrapped) {
+      toggle = modeButton('Raw', 'Show the raw JSON wrapper instead of extracted stdout', (on) => {
+        mode = on ? 'raw' : 'text';
+        renderBody();
+      });
+    }
+
+    const totalLen = Math.max(res.text.length, res.rawText.length);
+    return h(
+      'li',
+      { class: `ev tool-result${res.isError ? ' is-error' : ''}` },
+      h(
+        'div',
+        { class: 'ev-head' },
+        h('span', { class: 'chip' }, 'tool-result'),
+        res.isError && h('span', { class: 'chip ev-err' }, 'error'),
+        agent,
+        time,
+        res.header && h('span', { class: 'muted small' }, `· ${res.header}`),
+        toggle && h('span', { class: 'grow' }),
+        toggle,
+      ),
+      res.rawText && holder,
+      totalLen > MAX_TEXT &&
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'link',
+            title: 'Show the full output instead of the shortened one',
+            onclick: (e: Event) => {
+              full = true;
+              renderBody();
+              (e.currentTarget as HTMLElement).remove();
+            },
+          },
+          `Show all ${totalLen.toLocaleString()} characters`,
+        ),
+      payloadView(event.payload),
+    );
+  }
+
   const text = event.text ?? '';
   const long = text.length > MAX_TEXT;
-  const body = h('pre', { class: 'ev-text' }, long ? text.slice(0, MAX_TEXT) + '…' : text);
+  const body = h('pre', { class: 'ev-text' }, shorten(text, false));
   return h(
     'li',
     { class: `ev ${event.kind}` },
-    h(
-      'div',
-      { class: 'ev-head' },
-      h('span', { class: 'chip' }, event.kind),
-      event.agentId !== 'main' && h('span', { class: 'chip' }, event.agentId),
-      h('span', { class: 'muted' }, clock(event.timestamp)),
-    ),
+    h('div', { class: 'ev-head' }, h('span', { class: 'chip' }, event.kind), agent, time),
     text && body,
     long &&
       h(
         'button',
         {
+          type: 'button',
           class: 'link',
           title: 'Show the full text instead of the shortened one',
           onclick: (e: Event) => {
@@ -981,13 +1213,28 @@ export function eventView(event: TraceEvent): HTMLElement {
         },
         `Show all ${text.length.toLocaleString()} characters`,
       ),
-    event.payload !== undefined &&
-      h(
-        'details',
-        null,
-        h('summary', null, 'Payload'),
-        h('pre', { class: 'ev-payload' }, JSON.stringify(event.payload, null, 2).slice(0, 40_000)),
-      ),
+    payloadView(event.payload),
+  );
+}
+
+/** Renders an action's ordered trace events, pairing subagent calls with their results. */
+export function eventListView(events: readonly TraceEvent[]): HTMLElement {
+  let subagentPending = false;
+  return h(
+    'ol',
+    { class: 'events' },
+    events.map((ev) => {
+      if (ev.kind === 'tool-call') {
+        subagentPending = describeToolCall(ev).isSubagent;
+        return eventView(ev, false);
+      }
+      if (ev.kind === 'tool-result') {
+        const paired = subagentPending;
+        subagentPending = false;
+        return eventView(ev, paired);
+      }
+      return eventView(ev, false);
+    }),
   );
 }
 
@@ -1000,18 +1247,34 @@ export function showAction(
   modal(body, { title: `Action #${index}`, wide: true });
   load().then(
     (detail) => {
-      body.replaceChildren(
+      const { action, events } = detail;
+      const isProse = action.kind === 'user' || action.kind === 'assistant';
+      replace(
+        body,
         h(
           'div',
           { class: 'ev-summary' },
-          h('span', { class: `chip a-kind ${detail.action.kind}` }, detail.action.kind),
-          detail.action.startedAt && h('span', { class: 'muted' }, stamp(detail.action.startedAt)),
+          h('span', { class: `chip a-kind ${action.kind}` }, action.kind),
+          action.startedAt && h('span', { class: 'muted' }, stamp(action.startedAt)),
           owner && h('span', { class: 'muted' }, `in ${owner}`),
         ),
-        h('p', { class: 'ev-desc' }, detail.action.description),
-        detail.events.length
-          ? h('ol', { class: 'events' }, detail.events.map(eventView))
-          : h('p', { class: 'muted' }, 'The events of this action are not included.'),
+        !isProse &&
+          action.description &&
+          h(
+            'div',
+            { class: 'ev-desc' },
+            action.kind === 'tool'
+              ? toolSummaryNodes(action.description)
+              : inlineMarkdown(action.description),
+          ),
+        events.length
+          ? eventListView(events)
+          : [
+              isProse &&
+                action.description &&
+                h('div', { class: 'ev-fallback-md' }, markdown(action.description)),
+              h('p', { class: 'muted' }, 'The events of this action are not included.'),
+            ],
       );
     },
     (error: unknown) => {

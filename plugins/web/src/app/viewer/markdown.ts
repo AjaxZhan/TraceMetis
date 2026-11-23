@@ -1,17 +1,27 @@
 import { h, type Child } from '../dom.js';
 
 /**
- * Renders the Markdown of a detail card: headings, paragraphs, nested lists, tables, quotes,
- * rules, code and emphasis. Everything becomes text nodes; raw HTML is shown as text.
+ * Renders Markdown in detail cards, messages and trace events: headings, paragraphs, nested
+ * lists, task lists, tables, quotes, rules, fenced code, links and emphasis. Everything becomes
+ * DOM nodes; raw HTML is shown as text.
  */
 export function markdown(text: string): HTMLElement {
   return h('div', { class: 'md' }, blocks(text.replace(/\r\n?/gu, '\n').split('\n')));
 }
 
+/**
+ * Renders inline Markdown (`code`, **bold**, *italic*, ~~strike~~, [label](target)) for compact
+ * single-line or line-clamped previews without block wrappers.
+ */
+export function inlineMarkdown(text: string): Child[] {
+  return inline(text.replace(/^\s*#{1,6}\s+/u, ''), false);
+}
+
 const LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/u;
+const TASK = /^\[([ xX])\]\s+(.*)$/su;
 const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/u;
-const HEADING = /^\s*(?:#{1,6}\s+(.*?)\s*#*|\*\*([^*]+)\*\*[:：]?)\s*$/u;
-const FENCE = /^\s*(```|~~~)/u;
+const HEADING = /^\s*(?:(#{1,6})\s+(.*?)\s*#*|\*\*([^*]+)\*\*[:：]?)\s*$/u;
+const FENCE = /^\s*(`{3,}|~{3,})(?:\s*([^\s`~]+))?.*$/u;
 const DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/u;
 const indent = (line: string) => /^\s*/u.exec(line)![0].replace(/\t/gu, '    ').length;
 const isTable = (lines: readonly string[], i: number) =>
@@ -47,16 +57,30 @@ function blocks(lines: readonly string[]): Child[] {
     }
     const fence = FENCE.exec(line);
     if (fence) {
+      const mark = fence[1]!;
+      const ch = mark[0]!;
+      const lang = fence[2];
+      const isClose = (s: string) => {
+        const t = s.trim();
+        return t.length >= mark.length && [...t].every((c) => c === ch);
+      };
       const body: string[] = [];
-      for (i++; i < lines.length && !lines[i]!.trim().startsWith(fence[1]!); i++)
-        body.push(lines[i]!);
+      for (i++; i < lines.length && !isClose(lines[i]!); i++) body.push(lines[i]!);
       i++;
-      out.push(h('pre', null, h('code', null, body.join('\n'))));
+      out.push(h('pre', lang ? { 'data-lang': lang } : null, h('code', null, body.join('\n'))));
       continue;
     }
     const heading = HEADING.exec(line);
     if (heading) {
-      out.push(h('h4', null, inline(heading[1] ?? heading[2]!)));
+      const level = heading[1]?.length ?? 3;
+      const content = inline(heading[2] ?? heading[3]!);
+      out.push(
+        level <= 2
+          ? h('h3', { class: 'md-h' }, content)
+          : level === 3
+            ? h('h4', null, content)
+            : h('h5', { class: 'md-sub' }, content),
+      );
       i++;
       continue;
     }
@@ -126,6 +150,7 @@ function list(lines: readonly string[], start: number, out: Child[]): number {
   const first = LIST.exec(lines[start]!)!;
   const base = indent(lines[start]!);
   const ordered = /\d/u.test(first[2]!);
+  const startNum = ordered ? Number.parseInt(first[2]!, 10) : 1;
   const items: string[][] = [];
   let i = start;
   for (; i < lines.length; i++) {
@@ -150,14 +175,17 @@ function list(lines: readonly string[], start: number, out: Child[]): number {
   out.push(
     h(
       ordered ? 'ol' : 'ul',
-      null,
+      ordered && startNum > 1 ? { start: String(startNum) } : null,
       items.map(([lead, ...rest]) => {
         const inner = rest.filter((l) => l.trim());
         const shift = inner.length ? Math.min(...inner.map(indent)) : 0;
+        const task = !ordered ? TASK.exec(lead!) : null;
+        const done = task ? task[1]!.toLowerCase() === 'x' : false;
         return h(
           'li',
-          null,
-          inline(lead!),
+          task ? { class: `md-task-item${done ? ' done' : ''}` } : null,
+          task && h('span', { class: 'md-task', 'aria-hidden': 'true' }, done ? '☑' : '☐'),
+          inline(task ? task[2]! : lead!),
           rest.length ? blocks(rest.map((l) => l.slice(Math.min(shift, indent(l))))) : null,
         );
       }),
@@ -167,20 +195,40 @@ function list(lines: readonly string[], start: number, out: Child[]): number {
 }
 
 const INLINE =
-  /`([^`]+)`|\*\*(.+?)\*\*|__(.+?)__|(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?!\w)|<br\s*\/?>|\n|\[([^\]]+)\]\([^)\s]+\)/gu;
+  /``(.+?)``|`([^`\n]+)`|\*\*(.+?)\*\*|(?<![\p{L}\p{N}_])__(?!\s)(.+?)(?<!\s)__(?![\p{L}\p{N}_])|~~(.+?)~~|(?<![\p{L}\p{N}_*/])\*(?![\s*/])(.+?)(?<![\s*/])\*(?![\p{L}\p{N}_*/])|<br\s*\/?>|\n|\[([^\]]+)\]\(([^)\s]+)\)/gu;
 
-function inline(text: string): Child[] {
+function inline(text: string, allowBreaks = true): Child[] {
   const out: Child[] = [];
   let last = 0;
   for (const m of text.matchAll(INLINE)) {
     if (m.index > last) out.push(text.slice(last, m.index));
     last = m.index + m[0].length;
-    if (m[1] !== undefined) out.push(h('code', null, m[1]));
-    else if (m[2] !== undefined || m[3] !== undefined)
-      out.push(h('strong', null, inline(m[2] ?? m[3]!)));
-    else if (m[4] !== undefined) out.push(h('em', null, inline(m[4])));
-    else if (m[5] !== undefined) out.push(...inline(m[5]));
-    else out.push(h('br'));
+    if (m[1] !== undefined || m[2] !== undefined) out.push(h('code', null, m[1] ?? m[2]!));
+    else if (m[3] !== undefined || m[4] !== undefined)
+      out.push(h('strong', null, inline(m[3] ?? m[4]!, allowBreaks)));
+    else if (m[5] !== undefined) out.push(h('del', null, inline(m[5], allowBreaks)));
+    else if (m[6] !== undefined) out.push(h('em', null, inline(m[6], allowBreaks)));
+    else if (m[7] !== undefined && m[8] !== undefined) {
+      const target = m[8];
+      const children = inline(m[7], allowBreaks);
+      out.push(
+        /^https?:\/\//iu.test(target)
+          ? h(
+              'a',
+              {
+                class: 'md-link',
+                href: target,
+                target: '_blank',
+                rel: 'noopener noreferrer',
+                title: target,
+              },
+              children,
+            )
+          : h('span', { class: 'md-link', title: target }, children),
+      );
+    } else {
+      out.push(allowBreaks ? h('br') : ' ');
+    }
   }
   if (last < text.length) out.push(text.slice(last));
   return out;
