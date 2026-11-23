@@ -343,10 +343,10 @@ test('a typed path completes with folders, then session logs newest first', asyn
   assert.equal(all.base, '~/.claude/projects/');
   assert.deepEqual(
     all.entries.map((e) => e.name),
-    ['api', 'app', 'App Two', 'a-new.jsonl', 'a-old.jsonl'],
-    'folders by name, then logs newest first; other files and hidden entries are left out',
+    ['.hidden', 'api', 'app', 'App Two', 'a-new.jsonl', 'a-old.jsonl'],
+    'folders by name, hidden ones included, then logs newest first; other files are left out',
   );
-  assert.equal(all.entries[3]!.modified, '2026-02-01T00:00:00.000Z');
+  assert.equal(all.entries[4]!.modified, '2026-02-01T00:00:00.000Z');
   assert.equal(all.more, false);
   assert.deepEqual(
     (await completePath('~/.claude/projects/AP', home)).entries.map((e) => e.name),

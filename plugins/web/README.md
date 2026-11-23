@@ -159,7 +159,7 @@ take one log without scanning, by its path on this computer (`~` stands for the 
 The file is converted where it is, so the list follows it as it grows. While a path is typed,
 a list under the field offers the folders and `.jsonl` logs it can continue with
 (`GET /api/sessions/complete?path=…`): folders first, then logs newest first, hidden entries
-once a `.` is typed, at most 100 at a time. Arrow keys move through the list, Tab or Enter takes
+included, at most 100 at a time. Arrow keys move through the list, Tab or Enter takes
 an entry, Escape closes the list and Ctrl+Space opens it again.
 
 Each session is converted with the same code as `tracemetis trajectory` and indexed in

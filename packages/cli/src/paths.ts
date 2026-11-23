@@ -14,8 +14,8 @@ const LIMIT = 100;
 const DATED = 5000;
 
 /**
- * The folders and `.jsonl` files a partly typed path can continue with. Hidden entries show
- * only once a dot is typed. Nothing typed lists the home folder.
+ * The folders and `.jsonl` files a partly typed path can continue with, hidden ones included.
+ * Nothing typed lists the home folder.
  */
 export async function completePath(input: string, home = homedir()): Promise<PathCompletion> {
   const typed = input === '' || input === '~' ? '~/' : input;
@@ -29,11 +29,7 @@ export async function completePath(input: string, home = homedir()): Promise<Pat
   } catch {
     return { base, entries: [], more: false };
   }
-  const matching = found.filter(
-    (d) =>
-      d.name.toLowerCase().startsWith(prefix) &&
-      (prefix.startsWith('.') || !d.name.startsWith('.')),
-  );
+  const matching = found.filter((d) => d.name.toLowerCase().startsWith(prefix));
   const kinds = await Promise.all(
     matching.map(async (d) => {
       if (d.isDirectory()) return 'directory';
