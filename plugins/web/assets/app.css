@@ -2262,6 +2262,23 @@ html:has(dialog.modal[open]) {
   background: var(--surface-2);
 }
 
+.node.dn .node.dn .node.dn .node.dn {
+  background: var(--surface);
+}
+
+/* Non-root open containers dynamically chosen to lay out children horizontally. */
+.node.is-row:not(.d0) {
+  width: max-content;
+  min-width: 276px;
+  padding: 10px 12px 12px;
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+
+.node.dn.is-row {
+  min-width: 264px;
+}
+
 .node.side {
   border-style: dashed;
 }
@@ -2482,17 +2499,24 @@ html:has(dialog.modal[open]) {
   pointer-events: auto;
 }
 
-/* Top-level boxes can be wider than the canvas, so the button sits by the title. */
-.node.d0 > .head > .title {
+/* Wide horizontal boxes can outgrow the viewport, so keep Focus beside the title. */
+.node.d0 > .head > .title,
+.node.is-row > .head > .title {
   flex: 0 1 auto;
 }
 
-.node.d0 > .head > .chips {
+.node.is-row:not(.d0) > .head > .title {
+  max-width: 520px;
+}
+
+.node.d0 > .head > .chips,
+.node.is-row > .head > .chips {
   order: 1;
   margin-left: auto;
 }
 
-.node.d0 > .head > .zoom-in {
+.node.d0 > .head > .zoom-in,
+.node.is-row > .head > .zoom-in {
   position: static;
   flex: none;
   margin-top: 1px;
@@ -2512,6 +2536,11 @@ html:has(dialog.modal[open]) {
 .node.d0 > .result {
   -webkit-line-clamp: 2;
   font-size: 13px;
+}
+
+.node.is-row:not(.d0) > .result,
+.node.is-row:not(.d0) > .node-constraints {
+  contain: inline-size;
 }
 
 .node.dn > .result {
@@ -2535,6 +2564,11 @@ html:has(dialog.modal[open]) {
   margin-top: 12px;
 }
 
+.node.is-row:not(.d0) > .kids.columns {
+  gap: 22px;
+  margin-top: 10px;
+}
+
 .side-band .kids.columns {
   flex-wrap: wrap;
   gap: 12px;
@@ -2547,8 +2581,19 @@ html:has(dialog.modal[open]) {
 .flow-chain > .node,
 .flow-chain > .stub,
 .flow-series > .node,
-.flow-series > .stub {
+.flow-series > .stub,
+.flow-branches > .node {
   flex: none;
+}
+
+.kids.columns > .node.dn:not(.is-row),
+.flow-chain > .node.dn:not(.is-row),
+.flow-series > .node.dn:not(.is-row),
+.flow-branches > .node.dn:not(.is-row) {
+  width: 264px;
+  padding: 8px 10px 9px;
+  border-radius: 9px;
+  box-shadow: var(--shadow);
 }
 
 .kids.columns > .stub,
@@ -2601,26 +2646,10 @@ html:has(dialog.modal[open]) {
 }
 
 .kids.stack {
-  --flow-line: color-mix(in srgb, var(--muted) 38%, var(--border-strong));
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   margin-top: 8px;
-}
-
-.flow-stack-unit,
-.flow-stack-series {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.flow-stack-branches {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding-left: 8px;
-  border-left: 2px solid var(--flow-line);
 }
 
 /* Level with the block titles: siblings differ in height, so a centred arrow would float. */
@@ -2643,17 +2672,6 @@ html:has(dialog.modal[open]) {
   border: 4px solid transparent;
   border-left: 5.5px solid var(--flow-line);
   border-right: 0;
-}
-
-.kids.stack > .seq,
-.flow-stack-series > .seq {
-  align-self: center;
-  width: 0;
-  height: 0;
-  margin: -3px 0;
-  border: 4px solid transparent;
-  border-top: 5px solid var(--flow-line);
-  border-bottom: 0;
 }
 
 .fold,

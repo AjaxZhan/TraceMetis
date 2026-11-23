@@ -1,10 +1,11 @@
-import { buildFlowUnits, type FlowExpr } from '../../shared/flow.js';
+import { buildFlowUnits, type FlowExpr, type FlowUnit } from '../../shared/flow.js';
+import { solveChildDirections, type OrientNodeInput } from '../../shared/orient.js';
 import type { SubagentSummary } from '../../shared/protocol.js';
 import { h, plural, reducedMotion, type Child } from '../dom.js';
 import { icon, iconic } from '../icons.js';
 import { tooltipContent } from '../tooltip.js';
 import { notable, type Change } from './diff.js';
-import { slots } from './fold.js';
+import { slots, type Slot } from './fold.js';
 import {
   anchor,
   STATUS_LABEL,
@@ -164,6 +165,13 @@ const STATUS_ICON: Readonly<Record<string, string>> = {
   violated: '✕',
 };
 
+interface PlannedChildren {
+  readonly list: readonly Slot[];
+  readonly units: readonly FlowUnit[];
+}
+
+const MAX_TROUBLE_PEEK = 2;
+
 export class TreeView {
   readonly element: HTMLElement;
   private readonly sizer: HTMLElement;
@@ -172,6 +180,8 @@ export class TreeView {
   private readonly overlay: HTMLElement;
   private elements = new Map<string, HTMLElement>();
   private parents = new Map<string, string | undefined>();
+  private rowGoals: ReadonlySet<string> = new Set();
+  private plannedChildren = new Map<string, PlannedChildren>();
   private pendingWires: PendingWireGroup[] = [];
   private wireObservers: ResizeObserver[] = [];
   private last: TreeRender | undefined;
@@ -281,6 +291,8 @@ export class TreeView {
     for (const obs of this.wireObservers) obs.disconnect();
     this.wireObservers = [];
     this.pendingWires = [];
+    this.rowGoals = new Set();
+    this.plannedChildren = new Map();
     this.elements = new Map();
     this.parents = new Map();
     this.last = render;
@@ -309,7 +321,9 @@ export class TreeView {
     const { model } = r;
     if (!model.goals.size)
       return [h('div', { class: 'tree-empty' }, 'No goals in this frame yet.')];
-    if (r.focus && model.goals.has(r.focus)) return [this.goal(r, r.focus, 0, undefined)];
+    const focused = r.focus && model.goals.has(r.focus) ? r.focus : undefined;
+    this.prepareLayout(r, focused ? [focused] : model.roots, focused ? [] : model.side);
+    if (focused) return [this.goal(r, focused, 0, undefined)];
     const out: HTMLElement[] = [];
     if (model.global.length)
       out.push(
@@ -337,6 +351,94 @@ export class TreeView {
     return out;
   }
 
+  private computePlan(r: TreeRender, node: GoalNode): PlannedChildren {
+    const middleStart = 2;
+    const middleEnd = Math.max(middleStart, node.children.length - 3);
+    const troubleKeep = new Set<string>();
+    if (!r.fullLists.has(node.key) && node.children.length > 8) {
+      let peeked = 0;
+      for (let i = middleStart; i < middleEnd && peeked < MAX_TROUBLE_PEEK; i++) {
+        const c = node.children[i]!;
+        const n = r.model.goals.get(c);
+        if (n?.trouble) {
+          troubleKeep.add(c);
+          peeked++;
+        }
+      }
+    }
+    const important = (child: string) => {
+      const n = r.model.goals.get(child)!;
+      return (
+        r.hot.has(child) ||
+        troubleKeep.has(child) ||
+        n.goal.status === 'active' ||
+        r.selected === child ||
+        !!r.matches?.has(child) ||
+        (!!r.selected && r.model.goals.get(r.selected)?.parent === child)
+      );
+    };
+    const list = slots(r.model, node.key, important, r.fullLists.has(node.key));
+    if (!list.length) return { list, units: [] };
+
+    const slotByGoalId = new Map<string, number>();
+    const slotFirst = list.map((slot, idx) => {
+      const keys = 'stub' in slot ? slot.stub : [slot.key];
+      let first = Infinity;
+      for (const k of keys) {
+        const childNode = r.model.goals.get(k);
+        if (!childNode) continue;
+        slotByGoalId.set(childNode.id, idx);
+        first = Math.min(first, childNode.orderFirst);
+      }
+      return first;
+    });
+
+    const rawSlotEdges: [number, number][] = [];
+    for (const [a, u] of slotByGoalId) {
+      for (const [b, v] of slotByGoalId) {
+        if (u !== v && r.model.ordered.has(`${a}>${b}`)) rawSlotEdges.push([u, v]);
+      }
+    }
+
+    const units = buildFlowUnits(list.length, rawSlotEdges, (idx) => slotFirst[idx] ?? Infinity);
+    return { list, units };
+  }
+
+  private prepareLayout(r: TreeRender, roots: readonly string[], side: readonly string[]) {
+    const orientNodes = new Map<string, OrientNodeInput>();
+    const visit = (key: string) => {
+      if (orientNodes.has(key)) return;
+      const node = r.model.goals.get(key);
+      if (!node) return;
+      const open = r.open.has(key) && node.children.length > 0;
+      let plan: PlannedChildren = { list: [], units: [] };
+      if (open) {
+        plan = this.computePlan(r, node);
+        this.plannedChildren.set(key, plan);
+      }
+      orientNodes.set(key, {
+        key,
+        hasChildren: node.children.length > 0,
+        open,
+        title: node.title,
+        hasResult: Boolean(node.result),
+        constraintCount: node.constraints.length,
+        slots: plan.list.map((s) =>
+          'stub' in s ? { kind: 'stub' as const } : { kind: 'goal' as const, key: s.key },
+        ),
+        units: plan.units,
+      });
+      if (open) {
+        for (const s of plan.list) {
+          if (!('stub' in s)) visit(s.key);
+        }
+      }
+    };
+    for (const key of roots) visit(key);
+    for (const key of side) visit(key);
+    this.rowGoals = solveChildDirections({ roots, side, nodes: orientNodes });
+  }
+
   /** Blocks the shown frame added or changed stay marked until the next frame. */
   private mark(r: TreeRender, key: string): string {
     const change = r.changes.get(key);
@@ -353,10 +455,12 @@ export class TreeView {
     const node = r.model.goals.get(key)!;
     const goal = node.goal;
     const open = r.open.has(key) && node.children.length > 0;
+    const isRow = open && this.rowGoals.has(key);
     const level = depth === 0 ? 'd0' : depth === 1 ? 'd1' : 'dn';
     const classes = [
       'node',
       level,
+      isRow ? 'is-row' : '',
       `st-${goal.status}`,
       `k-${goal.kind}`,
       goal.track === 'side' ? 'side' : '',
@@ -554,49 +658,18 @@ export class TreeView {
   }
 
   private children(r: TreeRender, node: GoalNode, depth: number): HTMLElement {
-    const important = (child: string) => {
-      const n = r.model.goals.get(child)!;
-      return (
-        r.hot.has(child) ||
-        n.trouble ||
-        n.goal.status === 'active' ||
-        r.selected === child ||
-        !!r.matches?.has(child) ||
-        (!!r.selected && r.model.goals.get(r.selected)?.parent === child)
-      );
-    };
-    const list = slots(r.model, node.key, important, r.fullLists.has(node.key));
-    const container = h('div', { class: depth === 0 ? 'kids columns' : 'kids stack' });
+    const { list, units } = this.plannedChildren.get(node.key) ?? this.computePlan(r, node);
+    const horizontal = this.rowGoals.has(node.key);
+    const container = h('div', { class: horizontal ? 'kids columns' : 'kids stack' });
     if (!list.length) return container;
 
-    const slotByGoalId = new Map<string, number>();
-    const slotFirst = list.map((slot, idx) => {
-      const keys = 'stub' in slot ? slot.stub : [slot.key];
-      let first = Infinity;
-      for (const k of keys) {
-        const childNode = r.model.goals.get(k);
-        if (!childNode) continue;
-        slotByGoalId.set(childNode.id, idx);
-        first = Math.min(first, childNode.orderFirst);
-      }
-      return first;
-    });
-
-    const rawSlotEdges: [number, number][] = [];
-    for (const [a, u] of slotByGoalId) {
-      for (const [b, v] of slotByGoalId) {
-        if (u !== v && r.model.ordered.has(`${a}>${b}`)) rawSlotEdges.push([u, v]);
-      }
-    }
-
-    const units = buildFlowUnits(list.length, rawSlotEdges, (idx) => slotFirst[idx] ?? Infinity);
     const slotEls = list.map((slot) =>
       'stub' in slot
         ? this.stub(r, node.key, slot.stub)
         : this.goal(r, slot.key, depth + 1, node.key),
     );
 
-    if (depth === 0) {
+    if (horizontal) {
       const buildHorizontalExpr = (expr: FlowExpr): HTMLElement => {
         if (expr.kind === 'slot') return slotEls[expr.slotIndex]!;
         if (expr.kind === 'series') {
@@ -635,23 +708,11 @@ export class TreeView {
       return container;
     }
 
-    const buildVerticalExpr = (expr: FlowExpr): HTMLElement => {
-      if (expr.kind === 'slot') return slotEls[expr.slotIndex]!;
-      if (expr.kind === 'series') {
-        const seriesEl = h('div', { class: 'flow-stack-series' });
-        expr.items.forEach((item, idx) => {
-          if (idx > 0) seriesEl.append(h('span', { class: 'seq', title: 'Explicitly ordered' }));
-          seriesEl.append(buildVerticalExpr(item));
-        });
-        return seriesEl;
-      }
-      return h('div', { class: 'flow-stack-branches' }, expr.branches.map(buildVerticalExpr));
-    };
+    // Vertical stacks rely on top-to-bottom topological order alone; arrows and fork wires
+    // belong to horizontal rows where sequential and parallel axes are orthogonal.
     for (const unit of units) {
-      if (!unit.edges.length) {
-        container.append(slotEls[unit.slots[0]!]!);
-      } else {
-        container.append(h('div', { class: 'flow-stack-unit' }, buildVerticalExpr(unit.root)));
+      for (const s of unit.slots) {
+        container.append(slotEls[s]!);
       }
     }
     return container;
