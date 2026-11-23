@@ -14,6 +14,7 @@ import {
   nameBatch,
   namingTodo,
   namingTree,
+  planReorgs,
   renderCompactTree,
   renderWorkingBrief,
   runReorg,
@@ -841,4 +842,134 @@ test('sortedIds keeps order-connected sibling chains contiguous alongside standa
     ],
   });
   assert.deepEqual(tree.sortedIds(), ['g1', 'a', 'b', 'c', 'x']);
+});
+
+test('planReorgs consolidates flat leaf roots in action mode while skipping clean inner leaf loops', () => {
+  const actions: Action[] = [
+    action(1, 'user', '批量抓取页面后再识别截图标题'),
+    ...Array.from({ length: 109 }, (_, i) => action(i + 2, 'tool', `Bash: step ${i + 2}`)),
+  ];
+  actions[50] = action(51, 'user', '现在识别截图标题并整理成文档');
+  const loopKids = Array.from({ length: 8 }, (_, i) => ({
+    id: `l${i + 1}`,
+    parent: 'g_loop',
+    name: `抓第${i + 1}页`,
+    evidence: [{ action: 2 + i * 5 }],
+  }));
+  const flatRootKids = Array.from({ length: 9 }, (_, i) => ({
+    id: `r${i + 1}`,
+    parent: 'g_flat',
+    name: `步骤${i + 1}`,
+    evidence: [{ action: 52 + i * 6 }],
+  }));
+  const labels: WorkingLabels = {
+    goals: [
+      { id: 'g1', parent: null, name: '抓取课件', evidence: [{ action: 1 }] },
+      { id: 'g_loop', parent: 'g1', name: '逐页抓取保存', evidence: [{ action: 2 }] },
+      ...loopKids,
+      { id: 'g_flat', parent: null, name: '识别截图标题', evidence: [{ action: 51 }] },
+      ...flatRootKids,
+    ],
+    order: [],
+    labels: [
+      { action: 1, goal: 'g1', why: 'u' },
+      ...Array.from({ length: 49 }, (_, i) => ({
+        action: i + 2,
+        goal: `l${Math.min(8, Math.floor(i / 6) + 1)}`,
+        why: 'loop',
+      })),
+      { action: 51, goal: 'g_flat', why: 'u' },
+      ...Array.from({ length: 59 }, (_, i) => ({
+        action: i + 52,
+        goal: `r${Math.min(9, Math.floor(i / 6) + 1)}`,
+        why: 'flat',
+      })),
+    ],
+    uncertain: [],
+  };
+
+  // Mid-run while g_flat is still active: neither g_loop (clean inner loop) nor active g_flat fires.
+  assert.deepEqual(planReorgs(labels, actionRows(actions), 110, 80, false), []);
+
+  // At session end: g_flat consolidates in action mode; g_loop remains untouched.
+  const endPlans = planReorgs(labels, actionRows(actions), 110, 80, true);
+  assert.deepEqual(
+    endPlans.map((p) => [p.goal, p.mode]),
+    [['g_flat', 'action']],
+  );
+
+  // Mid-run once a subsequent root has pushed g_flat past quietWindow (32+ actions): g_flat consolidates without waiting for session end.
+  const extendedActions: Action[] = [
+    ...actions,
+    action(111, 'user', '继续整理下一份材料'),
+    ...Array.from({ length: 34 }, (_, i) => action(112 + i, 'tool', `Bash: next ${i}`)),
+  ];
+  const extendedLabels: WorkingLabels = {
+    ...labels,
+    goals: [
+      ...labels.goals,
+      { id: 'g_next', parent: null, name: '整理下一份', evidence: [{ action: 111 }] },
+      { id: 'n1', parent: 'g_next', name: '读取材料', evidence: [{ action: 112 }] },
+    ],
+    labels: [
+      ...labels.labels,
+      { action: 111, goal: 'g_next', why: 'u' },
+      ...Array.from({ length: 34 }, (_, i) => ({ action: 112 + i, goal: 'n1', why: 'next' })),
+    ],
+  };
+  const quietPlans = planReorgs(extendedLabels, actionRows(extendedActions), 145, 110, false);
+  assert.deepEqual(
+    quietPlans.map((p) => [p.goal, p.mode]),
+    [['g_flat', 'action']],
+  );
+});
+
+test('sanitizeSubtree flattens a redundant full-wrap shell around all children of a container', () => {
+  const actions = [
+    action(1, 'user', '识别标题'),
+    action(2, 'tool', 'Read sample'),
+    action(3, 'tool', 'Run OCR'),
+    action(4, 'tool', 'Write doc'),
+  ];
+  const before: WorkingLabels = {
+    goals: [
+      { id: 'g1', parent: null, name: '识别标题', evidence: [{ action: 1 }] },
+      { id: 'g2', parent: 'g1', name: '抽样检查', evidence: [{ action: 2 }] },
+      { id: 'g3', parent: 'g1', name: '全量识别', evidence: [{ action: 3 }] },
+      { id: 'g4', parent: 'g1', name: '生成文档', evidence: [{ action: 4 }] },
+    ],
+    order: [
+      { before: 'g2', after: 'g3', why: '先抽样后全量' },
+      { before: 'g3', after: 'g4', why: '识别后写文档' },
+    ],
+    labels: [
+      { action: 1, goal: 'g1', why: 'u' },
+      { action: 2, goal: 'g2', why: 'a' },
+      { action: 3, goal: 'g3', why: 'b' },
+      { action: 4, goal: 'g4', why: 'c' },
+    ],
+    uncertain: [],
+  };
+  const candidate: WorkingLabels = {
+    ...before,
+    goals: [
+      { id: 'g1', parent: null, name: '识别标题', evidence: [{ action: 1 }] },
+      { id: 'g5', parent: 'g1', name: '全部流程套壳', evidence: [{ action: 2 }] },
+      { id: 'g2', parent: 'g5', name: '抽样检查', evidence: [{ action: 2 }] },
+      { id: 'g3', parent: 'g5', name: '全量识别', evidence: [{ action: 3 }] },
+      { id: 'g4', parent: 'g5', name: '生成文档', evidence: [{ action: 4 }] },
+    ],
+  };
+  const state = Object.fromEntries(
+    candidate.goals.map((g) => [g.id as string, { progress: 'ok' }]),
+  );
+  const res = sanitizeSubtree('g1', before, candidate, state, actions, (n) => `step ${n}`);
+  assert.deepEqual(res.violations, []);
+  assert.ok(!res.labels.goals.some((g) => g.id === 'g5'));
+  assert.deepEqual(
+    res.labels.goals.filter((g) => g.parent === 'g1').map((g) => g.id),
+    ['g2', 'g3', 'g4'],
+  );
+  const pairs = (res.labels.order ?? []).map((o) => `${String(o.before)}>${String(o.after)}`);
+  assert.deepEqual(pairs, ['g2>g3', 'g3>g4']);
 });
