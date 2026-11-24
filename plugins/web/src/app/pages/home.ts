@@ -270,7 +270,7 @@ export const homePage: Page = (container, ctx) => {
   const status = h('div', { class: 'hero-status', 'aria-live': 'polite' });
   const sourceGrid = h('div', { class: 'tiles' });
   const engineList = h('div', { class: 'engine-list' });
-  const engineCount = h('span', { class: 'count-chip' });
+  const engineReady = h('p', { class: 'home-lead' });
 
   container.append(
     h(
@@ -337,15 +337,28 @@ export const homePage: Page = (container, ctx) => {
           'TraceMetis reads the session logs on this computer and converts them; then you can pick any session to analyze.',
         ),
         sourceGrid,
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'home-link home-manual',
+            title: 'Add one session log by typing its path',
+            onclick: () => addSession(added),
+          },
+          icon('file-text'),
+          'Add a session file manually',
+        ),
       ),
       h(
-        'section',
-        { class: 'home-section' },
+        'aside',
+        {
+          class: 'home-side',
+          title: 'Analyses call an agent you are logged in to, or a model provider you add.',
+        },
         h(
           'div',
           { class: 'home-head' },
-          h('h2', null, 'Analysis engines'),
-          engineCount,
+          h('h3', null, 'Analysis setup'),
           h('span', { class: 'grow' }),
           h(
             'button',
@@ -360,11 +373,7 @@ export const homePage: Page = (container, ctx) => {
             'Check again',
           ),
         ),
-        h(
-          'p',
-          { class: 'home-lead' },
-          'Analyses call an agent you are logged in to, or a model provider you add.',
-        ),
+        engineReady,
         engineList,
       ),
     ),
@@ -383,39 +392,25 @@ export const homePage: Page = (container, ctx) => {
             title: `Where a scan looks for ${AGENT_NAMES[f]} sessions`,
             onclick: () => showScope(ctx, [f]),
           },
-          h('span', { class: 'tile-icon brand' }, logo(FORMAT_LOGOS[f])),
           h(
             'span',
-            { class: 'tile-text' },
-            h('span', { class: 'tile-name' }, AGENT_NAMES[f]),
-            h('span', { class: 'tile-sub' }, SOURCES[f].what),
-          ),
-          !!count &&
+            { class: 'tile-head' },
+            h('span', { class: 'tile-icon brand' }, logo(FORMAT_LOGOS[f])),
             h(
               'span',
-              { class: 'count-chip', title: `${plural(count, 'session')} in the list` },
-              count,
+              { class: 'tile-text' },
+              h('span', { class: 'tile-name' }, AGENT_NAMES[f]),
+              h('span', { class: 'tile-sub' }, SOURCES[f].what),
             ),
-          icon('chevron-right'),
+          ),
+          h(
+            'span',
+            { class: 'tile-count', title: `${plural(count ?? 0, 'session')} in the list` },
+            (count ?? 0).toLocaleString(),
+            h('small', null, count === 1 ? 'session' : 'sessions'),
+          ),
         );
       }),
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'tile source manual',
-          title: 'Add one session log by typing its path',
-          onclick: () => addSession(added),
-        },
-        h('span', { class: 'tile-icon manual' }, icon('file-text')),
-        h(
-          'span',
-          { class: 'tile-text' },
-          h('span', { class: 'tile-name' }, 'Add session manually'),
-          h('span', { class: 'tile-sub' }, 'Type the path of a .jsonl file'),
-        ),
-        icon('chevron-right'),
-      ),
     );
   }
 
@@ -466,7 +461,6 @@ export const homePage: Page = (container, ctx) => {
       health
         .filter((e) => e.kind === 'agent')
         .map((e) => ({ id: e.id, label: e.id, description: '' }));
-    engineCount.textContent = String(agents.length + (config?.providers.length ?? 0));
     replace(
       engineList,
       agents.map((a) =>
@@ -481,6 +475,9 @@ export const homePage: Page = (container, ctx) => {
           renderEngines();
         }),
     );
+    const engines = agents.length + (config?.providers.length ?? 0);
+    const ready = engineList.querySelectorAll('.light.ok').length;
+    engineReady.textContent = `${ready} of ${plural(engines, 'engine')} ready`;
   }
 
   async function scan() {

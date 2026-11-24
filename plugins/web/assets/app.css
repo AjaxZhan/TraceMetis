@@ -1279,8 +1279,8 @@ button.health-state:hover {
 
 .home-columns {
   display: grid;
-  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
-  gap: 32px;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 28px;
   align-items: start;
   margin-top: 30px;
 }
@@ -1296,8 +1296,157 @@ button.health-state:hover {
 }
 
 .home-section .tiles {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.tile.source {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+  padding: 16px 18px;
+}
+
+.tile-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.tile-count {
+  font-size: 28px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.tile-count small {
+  margin-left: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.home-manual {
+  margin-top: 10px;
+}
+
+/* The analysis engines beside the sources: a quiet panel, one line per engine */
+
+.home-side {
+  padding: 16px 16px 8px;
+  border-radius: 12px;
+  background: var(--surface-3);
+}
+
+.home-side h3 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.home-side .home-link {
+  font-size: 12.5px;
+}
+
+.home-side .home-lead {
+  margin: 0 0 6px;
+  font-size: 12px;
+}
+
+.home-side .engine-list {
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.home-side .engine-row {
   gap: 10px;
+  min-height: 0;
+  padding: 7px 0;
+  border-top-color: color-mix(in srgb, var(--border-strong) 50%, transparent);
+}
+
+.home-side .engine-badge {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  font-size: 9.5px;
+}
+
+.home-side .engine-badge .brand-mark,
+.home-side .engine-badge .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.home-side .engine-name {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.home-side .engine-name.mono {
+  font-size: 12.5px;
+}
+
+.home-side .engine-row:not(.add, :has(.light.ok)) {
+  color: var(--muted);
+}
+
+.home-side .engine-row:not(.add, :has(.light.ok)) .engine-badge {
+  opacity: 0.55;
+  filter: grayscale(1);
+}
+
+/* Only the light shows; the state is in its tooltip. */
+.home-side .engine-status .health-state {
+  gap: 0;
+  margin: 0;
+  padding: 5px;
+  font-size: 0;
+}
+
+.home-side .engine-row.provider {
+  position: relative;
+}
+
+.home-side .engine-row .tile-actions {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  padding-left: 8px;
+  background: var(--surface-3);
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity 0.15s;
+}
+
+.home-side .engine-row:hover .tile-actions,
+.home-side .engine-row:focus-within .tile-actions {
+  opacity: 1;
+}
+
+.home-side .engine-row.add {
+  margin: 2px -8px 0;
+  padding: 8px;
+  width: calc(100% + 16px);
+  border-top: 0;
+  border-radius: 8px;
+  color: var(--accent-text);
+}
+
+.home-side .engine-row.add .engine-badge {
+  border: 1px dashed var(--border-strong);
 }
 
 .home-head {
