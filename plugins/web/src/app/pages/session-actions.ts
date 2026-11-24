@@ -91,24 +91,36 @@ export interface AnalyzeOption {
   start(done: () => void): void;
 }
 
+/** Opens the session's analysis: the one in progress, or the latest result. */
+export interface ViewOption {
+  readonly href: string;
+  readonly title: string;
+  /** The state of the analysis in progress; unset for a finished one. */
+  readonly running?: string;
+}
+
 interface ActionsModalOptions {
   readonly base: string;
   readonly initial: SessionEntry;
   readonly subagentRole?: string;
   readonly allowReload?: (session: SessionEntry) => boolean;
   readonly analyze?: AnalyzeOption | undefined;
+  readonly view?: ViewOption | undefined;
 }
 
 /**
  * Shows the actions converted from a session's log, the units an analysis groups into goals,
  * without starting one. An action opens to the events it was made of.
  */
-export function showSessionActions(entry: SessionEntry, analyze?: AnalyzeOption) {
+export function showSessionActions(
+  entry: SessionEntry,
+  options: { analyze?: AnalyzeOption | undefined; view?: ViewOption | undefined } = {},
+) {
   openActionsModal({
     base: `/api/sessions/${encodeURIComponent(entry.id)}/actions`,
     initial: entry,
     allowReload: isActive,
-    analyze,
+    ...options,
   });
 }
 
@@ -199,6 +211,19 @@ function openActionsModal(options: ActionsModalOptions) {
       icon(analyze.again ? 'debug-restart' : 'play'),
       analyze.again ? 'Re-analyze' : 'Analyze',
     );
+  const { view } = options;
+  const viewLink =
+    view &&
+    h(
+      'a',
+      {
+        class: view.running ? 'button small running' : 'button small soft',
+        href: view.href,
+        title: view.title,
+        onclick: () => close(),
+      },
+      view.running ? [h('span', { class: 'pulse' }), view.running] : [icon('search'), 'View'],
+    );
   const list = h('div', { class: 'sa-list' }, h('p', { class: 'muted' }, 'Loading actions…'));
   const { dialog, close } = modal(
     h(
@@ -213,6 +238,7 @@ function openActionsModal(options: ActionsModalOptions) {
         failedToggle,
         h('span', { class: 'grow' }),
         reload,
+        viewLink,
         start,
       ),
       list,

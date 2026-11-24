@@ -25,7 +25,7 @@ import {
   runsBySession,
   sessionRunsHref,
 } from './common.js';
-import { showSessionActions } from './session-actions.js';
+import { showSessionActions, type ViewOption } from './session-actions.js';
 import {
   basename,
   blocked,
@@ -588,7 +588,21 @@ export const sessionsPage: Page = (container, ctx) => {
               }),
           }
         : undefined;
-    const openActions = s.conversion && (() => showSessionActions(s, analyze));
+    const view: ViewOption | undefined = running
+      ? {
+          href: `#/analysis/${encodeURIComponent(running.id)}`,
+          title: 'Open the analysis in progress',
+          running: STATE_LABEL[running.state],
+        }
+      : latestId
+        ? {
+            href: `#/analysis/${encodeURIComponent(latestId)}`,
+            title: latest
+              ? `Latest analysis · ${STATE_LABEL[latest.state]} · ${stamp(latest.createdAt)}`
+              : 'Latest analysis',
+          }
+        : undefined;
+    const openActions = s.conversion && (() => showSessionActions(s, { analyze, view }));
     return h(
       'tr',
       {
@@ -682,29 +696,19 @@ export const sessionsPage: Page = (container, ctx) => {
       h(
         'td',
         { class: 'c-actions' },
-        running
-          ? h(
-              'a',
-              {
-                class: 'button small running',
-                href: `#/analysis/${encodeURIComponent(running.id)}`,
-                title: 'Open the analysis in progress',
-              },
-              h('span', { class: 'pulse' }),
-              STATE_LABEL[running.state],
-            )
-          : latestId &&
-              h(
+        view &&
+          (view.running
+            ? h(
                 'a',
-                {
-                  class: 'button small soft iconic',
-                  href: `#/analysis/${encodeURIComponent(latestId)}`,
-                  title: latest
-                    ? `Latest analysis · ${STATE_LABEL[latest.state]} · ${stamp(latest.createdAt)}`
-                    : 'Latest analysis',
-                },
+                { class: 'button small running', href: view.href, title: view.title },
+                h('span', { class: 'pulse' }),
+                view.running,
+              )
+            : h(
+                'a',
+                { class: 'button small soft iconic', href: view.href, title: view.title },
                 iconic('search', 'View'),
-              ),
+              )),
         next,
         latestId && followButton(s, () => void load()),
         count > 1 &&
