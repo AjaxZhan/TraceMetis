@@ -1,5 +1,6 @@
 import type { Action } from '@tracemetis/contracts';
 import { actionWrites, splitLines, type GoalTree } from './goal-ops.js';
+import { t, type MessageKey, type MessageLanguage } from './locales.gen.js';
 
 /**
  * Document facts of one action, supplied by the host that understands the log format: files
@@ -228,7 +229,11 @@ export function extractDocDigest(content: string, maxChars = 380): string {
 }
 
 /** A structured excerpt for reading inline: headings, tables, schemas and each section's first lines. */
-export function extractDocExcerpt(content: string, maxChars = 1900): string {
+export function extractDocExcerpt(
+  content: string,
+  maxChars = 1900,
+  language: MessageLanguage = 'zh',
+): string {
   if (!content) return '';
   const text = content.trim();
   if (chars(text) <= maxChars) return text;
@@ -271,7 +276,7 @@ export function extractDocExcerpt(content: string, maxChars = 1900): string {
       add = head(s, 160);
     }
     if (total + chars(add) + 1 > maxChars) {
-      out.push('…（后文略）');
+      out.push(t('brief.extractDocExcerpt.1', {}, language));
       break;
     }
     out.push(add);
@@ -387,7 +392,10 @@ export function renderWorkingBrief(
   documents: readonly DocumentSnapshot[],
   curStart: number,
   curEnd: number,
+  language: MessageLanguage = tree.language,
 ): string[] {
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
   const memo = typeof tree.extra.brief === 'string' ? tree.extra.brief.trim() : '';
   const acts = rows.filter((a) => a.n <= curEnd);
   const scored = scoreDocuments(acts, documents, Math.max(1, curStart - 90), curEnd, curEnd);
@@ -411,26 +419,29 @@ export function renderWorkingBrief(
     )
     .slice(-2);
   if (!memo && !picked.length && !milestones.length) return [];
-  const out = [
-    '## 运行期全局背景卡',
-    '',
-    '仅用于理解当前动作的分组含义、术语和所处阶段；**计划中提到但尚未发生动作的步骤，严禁提前建目标**。',
-    '',
-  ];
-  if (memo) out.push('【全局脉络备忘（可由 `brief` 操作更新）】', head(memo, 650), '');
+  const out = [msg('brief.out.2'), '', msg('brief.out.1'), ''];
+  if (memo) out.push(msg('brief.renderWorkingBrief.5'), head(memo, 650), '');
   if (picked.length) {
-    out.push('【近期关键规范/方案快照摘要（自动提取自轨迹 `<= 当前批`）】');
+    out.push(msg('brief.renderWorkingBrief.4'));
     for (const s of picked)
       out.push(
-        `- \`${s.path}\`（快照于动作 #${s.snapshot.action}）：${extractDocDigest(s.snapshot.content, 260)}`,
+        msg('brief.renderWorkingBrief.3', {
+          path: s.path,
+          action: s.snapshot.action,
+          content: extractDocDigest(s.snapshot.content, 260),
+        }),
       );
     out.push('');
   }
   if (milestones.length) {
-    out.push('【前序阶段说明摘录】');
+    out.push(msg('brief.renderWorkingBrief.2'));
     for (const a of milestones)
       out.push(
-        `- 动作 ${a.n}：${head(words(a.description), 220)}${chars(a.description) > 220 ? '…' : ''}`,
+        msg('brief.renderWorkingBrief.1', {
+          n: a.n,
+          p: head(words(a.description), 220),
+          p2: chars(a.description) > 220 ? '…' : '',
+        }),
       );
     out.push('');
   }
@@ -446,7 +457,10 @@ export function buildConsolidationPack(
   upto: number,
   maxDocs = 5,
   docBudget = 8500,
+  language: MessageLanguage = 'zh',
 ): { text: string; documents: number } {
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
   const acts = rows.filter((a) => a.n <= upto);
   const users = acts.filter((a) => a.kind === 'user' && a.n <= hi);
   const plans = acts.filter((a) => a.tool === 'Plan' && a.n <= hi);
@@ -468,45 +482,63 @@ export function buildConsolidationPack(
     if (picked.length >= maxDocs) break;
   }
   const lines = [
-    `# 区间上层脉络与关键产物摘录（动作 ${lo}–${hi}，可见截止 #${upto}）`,
+    msg('brief.lines.3', { lo, hi, upto }),
     '',
-    '以下汇总了该区间相关的用户指令、计划快照、主 Agent 阶段性说明，以及自动筛出的关键文档快照内联摘录。',
-    '注意：规划与文档仅用于理解步骤之间的层次、并列分组与阶段含义；**实际建哪些目标，严格以 Agent 实际执行过的动作为准**。',
+    msg('brief.lines.2'),
+    msg('brief.lines.1'),
     '',
   ];
   if (users.length) {
-    lines.push('## 1. 相关用户指令', '');
+    lines.push(msg('brief.buildConsolidationPack.8'), '');
     for (const a of users.length <= 8 ? users : [...users.slice(0, 2), ...users.slice(-6)])
       lines.push(
-        `- 动作 ${a.n}（${a.clock}）${lo <= a.n && a.n <= hi ? '【本段】' : ''}：${head(a.description, 320)}`,
+        msg('brief.buildConsolidationPack.9', {
+          n: a.n,
+          clock: a.clock,
+          p: lo <= a.n && a.n <= hi ? msg('brief.buildConsolidationPack.7') : '',
+          description: head(a.description, 320),
+        }),
       );
     lines.push('');
   }
   if (shownPlans.length) {
-    lines.push('## 2. 显式计划（Plan / Todo）快照', '');
+    lines.push(msg('brief.buildConsolidationPack.6'), '');
     for (const p of shownPlans.slice(-6))
-      lines.push(`- 动作 ${p.n}（${p.clock}）：${head(planItems(p), 400)}`);
+      lines.push(
+        msg('brief.buildConsolidationPack.5', {
+          n: p.n,
+          clock: p.clock,
+          p: head(planItems(p), 400),
+        }),
+      );
     lines.push('');
   }
   if (milestones.length) {
-    lines.push('## 3. 主 Agent 阶段性说明与小结', '');
+    lines.push(msg('brief.buildConsolidationPack.4'), '');
     const shown =
       milestones.length <= 16 ? milestones : [...milestones.slice(0, 5), ...milestones.slice(-11)];
     for (const a of shown) {
       const body = words(a.description);
-      lines.push(`- 动作 ${a.n}（${a.clock}）：${head(body, 300)}${chars(body) > 300 ? '…' : ''}`);
+      lines.push(
+        msg('brief.buildConsolidationPack.3', {
+          n: a.n,
+          clock: a.clock,
+          body: head(body, 300),
+          p: chars(body) > 300 ? '…' : '',
+        }),
+      );
     }
     lines.push('');
   }
   if (picked.length) {
-    lines.push('## 4. 关键规范与产物历史快照（内联结构化摘录）', '');
+    lines.push(msg('brief.buildConsolidationPack.2'), '');
     const perDoc = Math.max(1100, Math.floor(docBudget / Math.max(1, picked.length)));
     for (const s of picked) {
       const touched = s.touched.slice(0, 8).join(', ') + (s.touched.length > 8 ? '…' : '');
       lines.push(
-        `### \`${s.path}\`（快照于动作 #${s.snapshot.action}，触达动作：${touched}）`,
+        msg('brief.buildConsolidationPack.1', { path: s.path, action: s.snapshot.action, touched }),
         '```text',
-        extractDocExcerpt(s.snapshot.content, perDoc),
+        extractDocExcerpt(s.snapshot.content, perDoc, language),
         '```',
         '',
       );

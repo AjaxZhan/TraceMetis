@@ -43,13 +43,14 @@ async function auditCursor(serialized, expectedHash) {
   }
   assert.equal(hashes.get(cursor.offset), cursor.hash, 'Consumed source bytes changed');
 }
+const locale = manifest.language === 'en' ? 'en' : 'zh-CN';
 const run = await GoalRun.open({
   directory,
   input: manifest.inputPath,
   format: manifest.format,
   context: {
     ...snapshot,
-    locale: 'zh-CN',
+    locale,
     signal: new globalThis.AbortController().signal,
     budget: { maxModelCalls: 0, maxInputTokens: 0, maxOutputTokens: 0, maxRepairRounds: 0 },
   },
@@ -70,7 +71,12 @@ for (const [i, batch] of batches.entries()) {
   await auditCursor(input.cursor, input.inputHash);
   const view = await readFile(join(folder, 'batch.md'), 'utf8');
   assert.equal(view, result.view);
-  assert.match(view, new RegExp(`^# 第 ${i + 1} 批：动作 ${record.from}–${record.to}\\n`, 'u'));
+  assert.match(
+    view,
+    manifest.language === 'en'
+      ? new RegExp(`^# Batch ${i + 1}: actions ${record.from}–${record.to}\\n`, 'u')
+      : new RegExp(`^# 第 ${i + 1} 批：动作 ${record.from}–${record.to}\\n`, 'u'),
+  );
   // Every new action is shown under its number with its own description.
   for (let n = record.from; n <= record.to; n++)
     assert.ok(view.includes(`\n${n}. `), `batch.md lacks action ${n}`);
@@ -92,7 +98,11 @@ for (const [i, batch] of batches.entries()) {
     }
     if (request.messages[0].content !== system) continue;
     labels++;
-    assert.ok(user.includes(`（动作 ${record.from}–${record.to}）`));
+    assert.ok(
+      manifest.language === 'en'
+        ? user.includes(`(actions ${record.from}–${record.to})`)
+        : user.includes(`（动作 ${record.from}–${record.to}）`),
+    );
     assert.ok(user.includes(`<file name="batch.md">\n${view}\n</file>`));
   }
   assert.ok(labels > 0);

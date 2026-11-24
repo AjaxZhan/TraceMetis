@@ -143,15 +143,6 @@ export async function runPresentation(
       if (Object.hasOwn(materials, name)) throw new Error('Duplicate material ' + name);
       materials[name] = await readFile(path, 'utf8');
     }
-    const inputs: Inputs = {
-      'analysis.snapshot': snapshot,
-      'trace.actions': actions,
-      'trace.events': events,
-      'presentation.materials': materials,
-      ...(events.length
-        ? { 'presentation.files': documentFacts(events, actions, v.source_dir) }
-        : {}),
-    };
     const options = displayPlugin.parseConfig({
       model,
       directory: join(directory, 'display'),
@@ -185,6 +176,15 @@ export async function runPresentation(
     const language: Language =
       (v.language as Language | undefined) ??
       (saved ? (saved.language ?? 'zh') : (config.language ?? 'en'));
+    const inputs: Inputs = {
+      'analysis.snapshot': snapshot,
+      'trace.actions': actions,
+      'trace.events': events,
+      'presentation.materials': materials,
+      ...(events.length
+        ? { 'presentation.files': documentFacts(events, actions, v.source_dir, language) }
+        : {}),
+    };
     const binding = service ? services[service]! : undefined;
     const manifest = {
       version: 1,

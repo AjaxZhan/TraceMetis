@@ -780,6 +780,8 @@ a.chip.run:hover {
   display: inline-flex;
   align-items: center;
   gap: 9px;
+  flex: none;
+  white-space: nowrap;
   font-weight: 700;
   font-size: 15px;
   color: var(--text);
@@ -864,7 +866,31 @@ a.chip.run:hover {
   color: var(--muted);
 }
 
+.top .note {
+  flex: none;
+  white-space: nowrap;
+}
+
+.top-agents {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.top-agents:empty {
+  display: none;
+}
+
+.top-agents > .agent-strip {
+  margin-top: 0;
+  flex-wrap: nowrap;
+}
+
 .page-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 14px;
   color: var(--text);
   font-weight: 600;
@@ -3211,11 +3237,20 @@ html:has(dialog.modal[open]) {
 }
 
 .tree-content {
+  --col-d1-w: 332px;
+  --col-dn-w: 316px;
+  --stack-min-w: 290px;
   position: absolute;
   left: 0;
   top: 0;
   padding: 20px 24px 40px;
   width: max-content;
+}
+
+.tree-content.is-cjk {
+  --col-d1-w: 292px;
+  --col-dn-w: 280px;
+  --stack-min-w: 248px;
 }
 
 .tree-overlay {
@@ -3655,12 +3690,16 @@ html:has(dialog.modal[open]) {
 }
 
 .node.d0 {
-  min-width: 340px;
+  min-width: 360px;
   margin-bottom: 18px;
   padding: 12px 14px 14px;
   border-radius: 14px;
   border-top: 3px solid var(--st);
   box-shadow: var(--shadow);
+}
+
+.node.d0:not(.is-row) {
+  max-width: 580px;
 }
 
 .node.d0 > .head .title {
@@ -3669,15 +3708,23 @@ html:has(dialog.modal[open]) {
 }
 
 .node.d1 {
-  width: 276px;
   padding: 9px 10px 10px;
   box-shadow: var(--shadow);
+}
+
+.node.d1:not(.is-row) {
+  min-width: var(--col-d1-w);
+  width: max-content;
 }
 
 .node.dn {
   padding: 6px 8px 7px;
   border-radius: 8px;
   background: var(--surface-2);
+}
+
+.kids.stack > .node.dn:not(.is-row) {
+  min-width: var(--stack-min-w);
 }
 
 .node.dn .node.dn {
@@ -3695,14 +3742,14 @@ html:has(dialog.modal[open]) {
 /* Non-root open containers dynamically chosen to lay out children horizontally. */
 .node.is-row:not(.d0) {
   width: max-content;
-  min-width: 276px;
+  min-width: var(--col-d1-w);
   padding: 10px 12px 12px;
   border-radius: 12px;
   box-shadow: var(--shadow);
 }
 
 .node.dn.is-row {
-  min-width: 264px;
+  min-width: var(--col-dn-w);
 }
 
 .node.side {
@@ -3760,7 +3807,12 @@ html:has(dialog.modal[open]) {
   min-width: 0;
   font-weight: 600;
   line-height: 1.32;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
+}
+
+.head .title-tail {
+  white-space: nowrap;
 }
 
 .node.dn > .head .title {
@@ -3955,10 +4007,12 @@ html:has(dialog.modal[open]) {
 }
 
 .result {
-  margin: 3px 0 0 40px;
+  margin: 3px 0 0 22px;
   font-size: 12.5px;
   line-height: 1.4;
   color: var(--muted);
+  overflow-wrap: break-word;
+  text-wrap: pretty;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -3970,13 +4024,21 @@ html:has(dialog.modal[open]) {
   font-size: 13px;
 }
 
-.node.is-row:not(.d0) > .result,
-.node.is-row:not(.d0) > .node-constraints {
+/*
+ * Column cards size to their standard column width (or deep child stack min-width) without
+ * letting long prose or badge rows stretch individual siblings to uneven widths.
+ */
+.node:not(.d0):not(.is-row) > .head,
+.node:not(.d0):not(.is-row) > .result,
+.node:not(.d0):not(.is-row) > .node-constraints,
+.node:not(.d0):not(.is-row) > .fold,
+.node.is-row > .result,
+.node.is-row > .node-constraints,
+.kids.stack > .stub {
   contain: inline-size;
 }
 
 .node.dn > .result {
-  margin-left: 40px;
   font-size: 12px;
   -webkit-line-clamp: 2;
 }
@@ -3985,7 +4047,7 @@ html:has(dialog.modal[open]) {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  margin: 6px 0 0 40px;
+  margin: 6px 0 0 22px;
 }
 
 .kids.columns {
@@ -4011,18 +4073,15 @@ html:has(dialog.modal[open]) {
 .kids.columns > .stub,
 .kids.columns > .flow-unit,
 .flow-chain > .node,
-.flow-chain > .stub,
-.flow-series > .node,
-.flow-series > .stub,
-.flow-branches > .node {
+.flow-chain > .stub {
   flex: none;
 }
 
 .kids.columns > .node.dn:not(.is-row),
 .flow-chain > .node.dn:not(.is-row),
-.flow-series > .node.dn:not(.is-row),
-.flow-branches > .node.dn:not(.is-row) {
-  width: 264px;
+.flow-branched > .node.dn:not(.is-row) {
+  min-width: var(--col-dn-w);
+  width: max-content;
   padding: 8px 10px 9px;
   border-radius: 9px;
   box-shadow: var(--shadow);
@@ -4030,9 +4089,9 @@ html:has(dialog.modal[open]) {
 
 .kids.columns > .stub,
 .flow-chain > .stub,
-.flow-series > .stub,
-.flow-branches > .stub {
-  width: auto;
+.flow-branched > .stub {
+  width: max-content;
+  max-width: var(--col-dn-w);
 }
 
 .flow-unit.flow-chain {
@@ -4055,26 +4114,12 @@ html:has(dialog.modal[open]) {
   z-index: 0;
 }
 
-.flow-branched .node,
-.flow-branched .stub {
+.flow-branched > .node,
+.flow-branched > .stub {
+  position: absolute;
+  left: 0;
+  top: 0;
   z-index: 1;
-}
-
-.flow-series {
-  display: flex;
-  align-items: flex-start;
-  gap: 28px;
-}
-
-.flow-branches {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-}
-
-.flow-branches.align-end {
-  align-items: flex-end;
 }
 
 .kids.stack {
@@ -4120,11 +4165,28 @@ html:has(dialog.modal[open]) {
   color: var(--muted);
   font-size: 12px;
   text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
   cursor: pointer;
 }
 
 .stub {
   margin-top: 0;
+}
+
+.fold-label,
+.stub-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fold-subagents {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
 }
 
 .fold::before {
@@ -4145,14 +4207,19 @@ html:has(dialog.modal[open]) {
 }
 
 .stub-dots {
+  flex: none;
   font-weight: 700;
   letter-spacing: 1px;
 }
 
 .strip {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
+  flex: none;
   gap: 2px;
+  height: 7px;
+  line-height: 0;
   margin-left: auto;
 }
 
@@ -4173,7 +4240,11 @@ html:has(dialog.modal[open]) {
 }
 
 .strip i.more {
+  display: inline-grid;
+  place-items: center;
   width: 9px;
+  height: 7px;
+  line-height: 1;
   background: none;
   box-shadow: none;
 }
@@ -4220,7 +4291,7 @@ html:has(dialog.modal[open]) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  max-width: 260px;
+  max-width: min(300px, 100%);
   padding: 1px 9px 1px 4px;
   border: 1px solid color-mix(in srgb, var(--st) 40%, var(--border));
   border-radius: 999px;
@@ -4468,7 +4539,8 @@ html:has(dialog.modal[open]) {
 .d-head h2 {
   flex-basis: 100%;
   font-size: 17px;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
 }
 
 .chip.st {
@@ -4482,7 +4554,8 @@ html:has(dialog.modal[open]) {
   border-radius: 8px;
   background: var(--surface-2);
   font-weight: 550;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
 }
 
 .d-actions {
@@ -4521,7 +4594,8 @@ html:has(dialog.modal[open]) {
 }
 
 .claim {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
 }
 
 .basis {
@@ -4601,7 +4675,7 @@ html:has(dialog.modal[open]) {
 .fields dd {
   min-width: 0;
   margin: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .blk + .blk {
@@ -4656,7 +4730,8 @@ html:has(dialog.modal[open]) {
   margin: 2px 0 0;
   font-size: 13px;
   line-height: 1.5;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
 }
 
 blockquote.blk {
@@ -4677,7 +4752,8 @@ blockquote.blk {
 }
 
 .md {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
   line-height: 1.55;
 }
 
@@ -4843,7 +4919,7 @@ blockquote.blk {
 
 .history li > span {
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .history li.added span {
@@ -4897,7 +4973,7 @@ blockquote.blk {
   min-width: 0;
   font-size: 12.5px;
   overflow: hidden;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   text-overflow: ellipsis;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -4920,7 +4996,8 @@ blockquote.blk {
   margin: 0;
   font-size: 13px;
   line-height: 1.5;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
 }
 
 .ev-fallback-md {
@@ -5453,7 +5530,7 @@ blockquote.blk {
 
 .viewer.no-timeline .tl-bar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
   height: 26px;
@@ -5487,35 +5564,6 @@ blockquote.blk {
 .tl-bar-live {
   color: var(--ok);
   font-weight: 600;
-}
-
-.tl-pull {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 18px;
-  border-radius: 999px;
-  color: var(--muted);
-  opacity: 0.32;
-  pointer-events: none;
-  transition:
-    opacity 0.14s,
-    color 0.14s,
-    background 0.14s,
-    transform 0.14s;
-}
-
-.tl-pull .icon {
-  width: 14px;
-  height: 14px;
-}
-
-.tl-bar:hover .tl-pull {
-  opacity: 1;
-  color: var(--accent);
-  background: var(--accent-soft);
-  transform: translateY(-1px);
 }
 
 .tl-bar .tl-open {
@@ -5773,8 +5821,12 @@ blockquote.blk {
   }
 }
 
+body.static .top {
+  height: 44px;
+}
+
 body.static .page.page-analysis {
-  height: calc(100vh - 52px);
+  height: calc(100vh - 44px);
 }
 
 /* Settings: agents by stage and model discovery */
@@ -6350,9 +6402,18 @@ body.static .page.page-analysis {
   font-size: 12px;
 }
 
+.analysis-head:has(+ .agent-strip),
+.analysis-head:has(+ .analysis-runs[hidden] + .analysis-agents:not([hidden])) {
+  padding-bottom: 5px;
+  border-bottom: 0;
+}
+
 .page-analysis > .agent-strip,
 .analysis-agents {
-  margin: -4px 0 10px;
+  margin: 0;
+  padding: 0 16px 8px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
 }
 
 .agent-use {
@@ -6609,6 +6670,8 @@ body.static .page.page-analysis {
   font-size: 13.5px;
   line-height: 1.35;
   color: var(--text);
+  overflow-wrap: break-word;
+  text-wrap: pretty;
 }
 
 .sub-stats {

@@ -2,8 +2,9 @@ import type { SessionStageContext } from './context.js';
 import type { ModelProvider } from './ports.js';
 import type { Row, WorkingLabels, WorkingState } from './goal-ops.js';
 import { jsonAnswer } from './incremental-goals.js';
-import { languageOf, languageRule, widthLimit } from './language.js';
+import { languageOf, languageRule, punct, widthLimit } from './language.js';
 import { modelCaller } from './model-calls.js';
+import { t, type MessageKey, type MessageLanguage } from './locales.gen.js';
 
 /** display.json: the text shown in each box, by local id. */
 export interface DisplayBox {
@@ -38,21 +39,6 @@ export interface NamingResult {
   readonly tree?: string;
 }
 
-const SYSTEM = `你给一棵正在生长的目标树写框里显示的字，要求见下面的 NAMES.md。这是无人值守运行，没有人能回答问题。
-
-<file name="NAMES.md">
-{spec}
-</file>
-`;
-const PROMPT = `<file name="tree.md">
-{tree}
-</file>
-
-按 NAMES.md 写 names.json（注意：标着【要起名】的每个目标和约束都必须写入 names，标着【要写结论】的都必须写入 results；名字尽量控制在 2–7 个字、严禁超 8 字，结论尽量控制在 6–11 个字、严禁超 12 字，约束结论不超 16 字）。不用写文件：把 names.json 的内容放在一个 \`\`\`json 代码块里输出，不要别的文字。`;
-const FIX = `程序检查发现下面这些问题，请输出改好的完整 names.json，同样放在一个 \`\`\`json 代码块里（改完不用解释）：
-
-{issues}`;
-
 const NUM = /(?<![A-Za-z0-9_.\-/])\d+(?:\.\d+)?(?![A-Za-z0-9_\-/]|\.\d)/gu;
 // Python's \b is Unicode-aware: a digit followed by a CJK character is not a word boundary.
 const THOUSANDS = /(?<=\d),(?=\d{3}(?![\p{L}\p{N}_]))/gu;
@@ -65,12 +51,12 @@ const ZOOM_ABOVE = 22;
 const width = (s: string) =>
   Array.from(s).reduce((w, c) => w + (c.codePointAt(0)! < 128 ? 0.5 : 1), 0);
 /** Width limits in 字 for Chinese; English states them as ASCII characters. */
-const overLimit = (limit: number, locale: string) =>
-  languageOf(locale) === 'zh'
-    ? `超过 ${limit} 个字`
-    : `超过 ${widthLimit(limit, locale) * 2} 个英文字符`;
-const ENGLISH_LIMITS =
-  'Write names and conclusions in English. Names: 2–4 words, at most 24 characters. Goal conclusions: at most 36 characters; constraint conclusions: at most 48 characters.';
+const overLimit = (limit: number, locale: string) => {
+  const language = languageOf(locale);
+  return language === 'zh'
+    ? t('names.overLimit.2', { limit }, language)
+    : t('names.overLimit.1', { p: widthLimit(limit, locale) * 2 }, language);
+};
 const oneLine = (s: unknown) =>
   typeof s === 'string' ? s.split(/\s+/u).filter(Boolean).join(' ') : '';
 
@@ -124,8 +110,16 @@ export function namingTodo(
   prev: WorkingLabels | undefined,
   L: WorkingLabels,
   D: Display,
-  options: { previousState?: WorkingState; state?: WorkingState; last?: boolean } = {},
+  options: {
+    previousState?: WorkingState;
+    state?: WorkingState;
+    last?: boolean;
+    language?: MessageLanguage;
+  } = {},
 ) {
+  const language = options.language ?? 'zh';
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
   const p = nodes(prev, options.previousState),
     c = nodes(L, options.state),
     shown = boxes(D);
@@ -134,19 +128,19 @@ export function namingTodo(
   for (const [gid, n] of c) {
     const o = p.get(gid),
       s = shown[gid] ?? {};
-    if (!o) names[gid] = '新建';
-    else if (n.name !== o.name) names[gid] = '工作名改了';
-    else if (n.parent !== o.parent) names[gid] = '换了父目标';
-    else if (!s.short) names[gid] = '还没有名字';
-    if (!o) results[gid] = '新建';
-    else if (s.result === undefined) results[gid] = '还没有结论';
-    else if (n.ownSummary && n.summary !== o.summary) results[gid] = '说明变了';
+    if (!o) names[gid] = msg('names.namingTodo.7');
+    else if (n.name !== o.name) names[gid] = msg('names.namingTodo.10');
+    else if (n.parent !== o.parent) names[gid] = msg('names.namingTodo.9');
+    else if (!s.short) names[gid] = msg('names.namingTodo.8');
+    if (!o) results[gid] = msg('names.namingTodo.7');
+    else if (s.result === undefined) results[gid] = msg('names.namingTodo.6');
+    else if (n.ownSummary && n.summary !== o.summary) results[gid] = msg('names.namingTodo.5');
     else if (!n.ownSummary && n.parent === null && n.summary !== o.summary && !s.result)
-      results[gid] = '根目标进展更新';
+      results[gid] = msg('names.namingTodo.4');
     else if (n.state !== o.state)
-      results[gid] = n.parent === '#c' ? '有了新的依据或意外' : '状态变了';
+      results[gid] = n.parent === '#c' ? msg('names.namingTodo.3') : msg('names.namingTodo.2');
     else if (options.last && s.result === '' && n.ownSummary && n.summary.trim().length >= 10)
-      results[gid] = '收尾补齐结论';
+      results[gid] = msg('names.namingTodo.1');
   }
   return { names, results };
 }
@@ -159,8 +153,11 @@ export function namingTree(
   L: WorkingLabels,
   D: Display,
   why: ReturnType<typeof namingTodo>,
-  options: { state?: WorkingState; zoom?: boolean } = {},
+  options: { state?: WorkingState; zoom?: boolean; language?: MessageLanguage } = {},
 ): string {
+  const language = options.language ?? 'zh';
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
   const N = nodes(L, options.state),
     shown = boxes(D);
   const count = new Map<unknown, number>();
@@ -198,7 +195,7 @@ export function namingTree(
       if (kids.get(gid)?.length) expand.add(gid);
     }
   }
-  const out = ['# 当前的目标树' + (zoom ? '（局部邻域视图：无关已完成分支已折叠）' : ''), ''];
+  const out = [msg('names.out.2') + (zoom ? msg('names.out.1') : ''), ''];
   const walk = (p: unknown, depth: number) => {
     const pad = '  '.repeat(depth);
     let omitted = 0;
@@ -210,18 +207,20 @@ export function namingTree(
       const n = N.get(gid)!,
         s = shown[gid] ?? {};
       const marks =
-        (gid in why.names ? ` 【要起名：${why.names[gid]}】` : '') +
-        (gid in why.results ? ` 【要写结论：${why.results[gid]}】` : '');
+        (gid in why.names ? msg('names.marks.2', { p: why.names[gid] }) : '') +
+        (gid in why.results ? msg('names.marks.1', { p: why.results[gid] }) : '');
       const sub = kids.get(gid) ?? [];
       const folded =
-        zoom && sub.length && !expand.has(gid) ? `（含 ${sub.length} 个子目标已折叠）` : '';
+        zoom && sub.length && !expand.has(gid) ? msg('names.folded.1', { length: sub.length }) : '';
       out.push(
-        `${pad}- **${gid}** 框里：${s.short || '—'}；结论：${s.result || '—'}${folded}${marks}`,
+        msg('names.walk.5', { pad, gid, p: s.short || '—', p2: s.result || '—', folded, marks }),
       );
-      let line = `${pad}  工作名：${n.name}；直接动作 ${count.get(gid) ?? 0} 个`;
+      let line = msg('names.line.1', { pad, name: n.name, p: count.get(gid) ?? 0 });
       const summary = oneLine(n.summary);
       if (summary)
-        line += `；说明：${gid in why.results ? summary : Array.from(summary).slice(0, 100).join('')}`;
+        line += msg('names.walk.4', {
+          p: gid in why.results ? summary : Array.from(summary).slice(0, 100).join(''),
+        });
       out.push(line);
       if (n.parent === '#c' && gid in why.results) {
         let evs = (Array.isArray(n.raw.evidence) ? (n.raw.evidence as unknown[]) : []).filter(
@@ -230,20 +229,26 @@ export function namingTree(
         if (evs.length > 8) evs = [...evs.slice(0, 2), ...evs.slice(-6)];
         for (const e of evs)
           out.push(
-            `${pad}  依据（动作 ${String(e.action ?? '?')}）：${Array.from(oneLine(e.quote)).slice(0, 180).join('')}`,
+            msg('names.walk.3', {
+              pad,
+              p: String(e.action ?? '?'),
+              p2: Array.from(oneLine(e.quote)).slice(0, 180).join(''),
+            }),
           );
         for (const i of Array.isArray(n.raw.incidents) ? (n.raw.incidents as unknown[]) : []) {
-          const t = typeof i === 'string' ? i : oneLine((i as Row).text);
-          out.push(`${pad}  意外：${Array.from(oneLine(t)).slice(0, 180).join('')}`);
+          const incident = typeof i === 'string' ? i : oneLine((i as Row).text);
+          out.push(
+            msg('names.walk.2', { pad, p: Array.from(oneLine(incident)).slice(0, 180).join('') }),
+          );
         }
       }
       if (!zoom || expand.has(gid) || n.parent === '#c') walk(gid, depth + 1);
     }
-    if (omitted) out.push(`${pad}  …（其余 ${omitted} 个本批未变动的同层分支已略）`);
+    if (omitted) out.push(msg('names.walk.1', { pad, omitted }));
   };
   if (!zoom || targets.some(isGoal)) walk(null, 0);
   if (kids.get('#c') && (!zoom || targets.some((g) => N.get(g)?.parent === '#c'))) {
-    out.push('', '## 约束', '');
+    out.push('', msg('names.namingTree.1'), '');
     walk('#c', 0);
   }
   return out.join('\n') + '\n';
@@ -258,7 +263,11 @@ export function checkNames(
   S?: WorkingState,
   locale = 'zh-CN',
 ): { issues: string[]; display: Display } {
-  if (!R) return { issues: ['names.json 不存在或不是合法 JSON'], display: D };
+  const language = languageOf(locale);
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
+  const p = punct(language);
+  if (!R) return { issues: [msg('names.issues.1')], display: D };
   const N = nodes(L, S);
   const source = [
     ...texts({ goals: L.goals, constraints: L.constraints }),
@@ -268,11 +277,11 @@ export function checkNames(
   const issues: string[] = [];
   const tooWide = (s: string, limit: number) => width(s) > widthLimit(limit, locale);
   const plain = (s: string, what: string, limit: number) => {
-    if (tooWide(s, limit)) issues.push(`${what}${overLimit(limit, locale)}：${s}`);
-    if (/[。.]$/u.test(s.trimEnd())) issues.push(`${what}不加句号：${s}`);
-    if (PATH.test(s)) issues.push(`${what}里有路径或文件名：${s}`);
+    if (tooWide(s, limit)) issues.push(`${what}${overLimit(limit, locale)}${p.colon}${s}`);
+    if (/[。.]$/u.test(s.trimEnd())) issues.push(msg('names.plain.3', { what, s }));
+    if (PATH.test(s)) issues.push(msg('names.plain.2', { what, s }));
     for (const x of numbers(s).match(NUM) ?? [])
-      if (!have.has(x)) issues.push(`${what}里的数字 ${x} 在树里找不到：${s}`);
+      if (!have.has(x)) issues.push(msg('names.plain.1', { what, x, s }));
   };
   const record = (v: unknown): Row =>
     v && typeof v === 'object' && !Array.isArray(v) ? (v as Row) : {};
@@ -283,11 +292,12 @@ export function checkNames(
     got[gid] = typeof name === 'string' ? name : '';
   }
   for (const [gid, w] of Object.entries(why.names))
-    if (!(got[gid] ?? '').trim()) issues.push(`${gid}（${w}）没有名字`);
+    if (!(got[gid] ?? '').trim()) issues.push(msg('names.checkNames.8', { gid, w }));
   for (const [gid, s] of Object.entries(got)) {
-    if (!N.has(gid)) issues.push(`树里没有 ${gid}`);
-    else if (tooWide(s, 8)) issues.push(`${gid} 的名字${overLimit(8, locale)}：${s}`);
-    else if (/[。.]$/u.test(s.trimEnd())) issues.push(`${gid} 的名字不加句号：${s}`);
+    if (!N.has(gid)) issues.push(msg('names.checkNames.7', { gid }));
+    else if (tooWide(s, 8))
+      issues.push(msg('names.checkNames.6', { gid, p: overLimit(8, locale), s }));
+    else if (/[。.]$/u.test(s.trimEnd())) issues.push(msg('names.checkNames.5', { gid, s }));
   }
   const names: Record<string, string> = {};
   for (const [g, b] of Object.entries(boxes(D))) if (b.short) names[g] = b.short;
@@ -302,15 +312,15 @@ export function checkNames(
   }
   for (const m of byParent.values())
     for (const [s, ids] of m)
-      if (ids.length > 1) issues.push(`同一层的 ${ids.join('、')} 重名：${s}`);
+      if (ids.length > 1) issues.push(msg('names.checkNames.4', { p: ids.join(p.enum), s }));
   const res: Record<string, string> = {};
   for (const [g, s] of Object.entries(record(R.results)))
     if (typeof s === 'string' || s === null) res[g] = (s ?? '').trim();
   for (const [gid, w] of Object.entries(why.results))
-    if (!(gid in res)) issues.push(`${gid}（${w}）没有写结论`);
+    if (!(gid in res)) issues.push(msg('names.checkNames.3', { gid, w }));
   for (const [gid, s] of Object.entries(res)) {
-    if (!N.has(gid)) issues.push(`results 里的 ${gid} 树里没有`);
-    else if (s) plain(s, `${gid} 的结论`, N.get(gid)!.parent === '#c' ? 16 : 12);
+    if (!N.has(gid)) issues.push(msg('names.checkNames.2', { gid }));
+    else if (s) plain(s, msg('names.checkNames.1', { gid }), N.get(gid)!.parent === '#c' ? 16 : 12);
   }
   const old = boxes(D);
   const goals: Record<string, DisplayBox> = {},
@@ -338,6 +348,7 @@ export async function nameBatch(
   context: SessionStageContext,
   batch: { previousState?: WorkingState; state?: WorkingState; last?: boolean } = {},
 ): Promise<NamingResult> {
+  const language = languageOf(context.locale);
   const N = nodes(labels, batch.state);
   const D: Display = {
     goals: Object.fromEntries(Object.entries(previousDisplay.goals).filter(([g]) => N.has(g))),
@@ -345,7 +356,7 @@ export async function nameBatch(
       Object.entries(previousDisplay.constraints).filter(([g]) => N.has(g)),
     ),
   };
-  let todo = namingTodo(previous, labels, D, batch);
+  let todo = namingTodo(previous, labels, D, { ...batch, language });
   // Routine new evidence on a constraint that already has a conclusion waits for a later change.
   const only = Object.keys(todo.results);
   if (!batch.last && !Object.keys(todo.names).length && only.length === 1) {
@@ -360,7 +371,10 @@ export async function nameBatch(
   }
   if (!Object.keys(todo.names).length && !Object.keys(todo.results).length)
     return { display: D, todo, fixRound: false, issues: [] };
-  const tree = namingTree(labels, D, todo, { ...(batch.state ? { state: batch.state } : {}) });
+  const tree = namingTree(labels, D, todo, {
+    ...(batch.state ? { state: batch.state } : {}),
+    language,
+  });
   const calls = modelCaller(
     options.provider,
     context,
@@ -376,13 +390,14 @@ export async function nameBatch(
       {
         role: 'system',
         content:
-          SYSTEM.replace('{spec}', () => options.spec.trimEnd()) + languageRule(context.locale),
+          t('names/system', {}, language).replace('{spec}', () => options.spec.trimEnd()) +
+          languageRule(context.locale),
       },
       {
         role: 'user',
         content:
-          PROMPT.replace('{tree}', () => tree.trimEnd()) +
-          (languageOf(context.locale) === 'zh' ? '' : '\n\n' + ENGLISH_LIMITS),
+          t('names/prompt', {}, language).replace('{tree}', () => tree.trimEnd()) +
+          t('names.limits', {}, language),
       },
     ],
   });
@@ -393,7 +408,9 @@ export async function nameBatch(
     if (issues.length) {
       fixRound = true;
       const next = await conversation.follow(
-        FIX.replace('{issues}', () => issues.map((x) => '- ' + x).join('\n')),
+        t('names/fix', {}, language).replace('{issues}', () =>
+          issues.map((x) => '- ' + x).join('\n'),
+        ),
         'medium',
       );
       if (next !== undefined) answer = jsonAnswer(next) ?? answer;

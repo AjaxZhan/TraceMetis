@@ -7,6 +7,7 @@ import {
   analyzeGoalBatch,
   emptyDisplay,
   goalBatches,
+  languageOf,
   nameBatch,
   type Action,
   type Display,
@@ -261,7 +262,12 @@ export class GoalRun {
     };
     let result: GoalBatchResult;
     let naming: NamingResult | undefined;
-    const { facts, documents } = documentFacts(events, actions, this.checkpoint.sourceDirectory);
+    const { facts, documents } = documentFacts(
+      events,
+      actions,
+      this.checkpoint.sourceDirectory,
+      languageOf(context.locale),
+    );
     const boxes = Object.fromEntries(
       Object.entries(previous?.display.goals ?? {}).flatMap(([id, box]) =>
         box.short ? [[id, box.short]] : [],

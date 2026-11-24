@@ -375,7 +375,7 @@ export async function runAnalysis(
     // snapshots even if the originals change during the run. The goal stage reads a copy of
     // the log that only ever grows.
     const inputPath = resolve(file),
-      standards = await readStandards(v.standards_dir);
+      standards = await readStandards(v.standards_dir, language);
     const inputs: Record<string, string | Uint8Array> = {};
     for (const [name, text] of Object.entries(standards)) inputs['inputs/standards/' + name] = text;
     const materialNames = new Set<string>();

@@ -114,7 +114,6 @@ export class Timeline {
           title: 'Pull up or click to show timeline (T)',
         },
         this.barSummary,
-        h('span', { class: 'tl-pull', 'aria-hidden': 'true' }, icon('chevron-up')),
         h(
           'button',
           {

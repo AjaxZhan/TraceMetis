@@ -1,7 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ModelProvider, ModelRequest, ModelResponse, RunContext } from '@tracemetis/core';
+import {
+  languageOf,
+  type ModelProvider,
+  type ModelRequest,
+  type ModelResponse,
+  type RunContext,
+  type SessionStageContext,
+} from '@tracemetis/core';
+import { t } from './locales.gen.js';
 
 export const digest = (value: unknown) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -101,6 +109,8 @@ export async function job<T>(options: {
     ? [{ role: 'system', content: options.system }]
     : [];
   let sequence = 0;
+  const locale = (context as Partial<SessionStageContext>).locale ?? 'zh-CN';
+  const language = languageOf(locale);
   const turn = async <T>(
     phase: string,
     prompt: string,
@@ -166,10 +176,7 @@ export async function job<T>(options: {
           throw new Error(phase + ' validation failed: ' + message, { cause: error });
         history.push({
           role: 'user',
-          content: text
-            ? message
-            : '程序检查发现以下问题。请在本对话中修正，返回完整 JSON，不改变当前阶段的任务：\n' +
-              message,
+          content: text ? message : t('journal.repair', {}, language) + message,
         });
       }
     }

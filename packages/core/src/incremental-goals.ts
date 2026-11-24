@@ -32,7 +32,7 @@ import {
 } from './goal-ops.js';
 import { planReorgs, runReorg, type ReorgRecord, type ReorganizerOptions } from './goal-reorg.js';
 import { checkRootAlignment, syncLockedRoots } from './goal-roots.js';
-import { languageRule } from './language.js';
+import { languageOf, languageRule, punct } from './language.js';
 import { modelCaller, type ModelCaller } from './model-calls.js';
 import {
   actionRows,
@@ -42,6 +42,7 @@ import {
   type ActionRow,
   type DocumentSnapshot,
 } from './working-brief.js';
+import { t, type MessageKey, type MessageLanguage } from './locales.gen.js';
 
 const isPlan = (a: Action) => a.kind === 'tool' && /^Plan(?:$|: )/u.test(a.description);
 
@@ -160,26 +161,6 @@ export interface GoalBatchResult {
   readonly reorgs: readonly ReorgRecord[];
 }
 
-const SYSTEM = `你是一次 Agent 运行的目标标注者。这次运行还在进行，动作一批一批地来，每批由一个新的标注者处理；你负责用户消息里的那一批。
-
-下面依次是 INCREMENTAL.md（边跑边标时的处境、要做的事和输出方式）、GOAL_DEFINITION.md 和 REQUIREMENTS.md{materials}。先读 INCREMENTAL.md，再读 GOAL_DEFINITION.md 和 REQUIREMENTS.md，然后读用户消息里的 batch.md。
-
-这是无人值守运行，没有人能回答问题；拿不准的地方按要求记下来继续做。`;
-
-const USER = `你是这次运行第 {k} 批动作（动作 {s}–{e}）的目标标注者。{last}
-
-<file name="batch.md">
-{view}
-</file>
-
-按 INCREMENTAL.md 处理这一批：只输出一个 \`\`\`ops 代码块。`;
-
-const FIX_OPS = `程序执行了你的操作，检查发现下面这些问题，结果这样没法交给下一批。请再输出一个 \`\`\`ops 代码块，只写改这些问题要的操作（已经执行过的不要重复，改完不用解释）：
-
-{issues}`;
-
-const LAST = '这是最后一批，运行已经结束。';
-
 function fill(template: string, values: Record<string, string | number>) {
   return template.replace(/\{(\w+)\}/gu, (m, k: string) =>
     Object.hasOwn(values, k) ? String(values[k]) : m,
@@ -220,18 +201,22 @@ export function swapSections(text: string, replacement: string): string {
 export function labelingSystem(
   documents: LabelingDocuments,
   materials: Readonly<Record<string, string>> = {},
+  language: MessageLanguage = 'zh',
 ): string {
   const docs: [string, string][] = [
     ['INCREMENTAL.md', swapSections(documents['INCREMENTAL.md'], documents['OPS.md'])],
     ['GOAL_DEFINITION.md', documents['GOAL_DEFINITION.md']],
     ['REQUIREMENTS.md', documents['REQUIREMENTS.md']],
-    ...Object.entries(materials).map(([name, t]): [string, string] => ['materials/' + name, t]),
+    ...Object.entries(materials).map(([name, text]): [string, string] => [
+      'materials/' + name,
+      text,
+    ]),
   ];
-  const note = Object.keys(materials).length
-    ? '，最后是运行时用到的任务说明和流程文档（materials/ 下面的文件）'
-    : '';
-  const body = docs.map(([n, t]) => `<file name="${n}">\n${t.trimEnd()}\n</file>`).join('\n\n');
-  return fill(SYSTEM, { materials: note }) + '\n\n' + body + '\n';
+  const note = Object.keys(materials).length ? t('incremental.note.1', {}, language) : '';
+  const body = docs
+    .map(([n, text]) => `<file name="${n}">\n${text.trimEnd()}\n</file>`)
+    .join('\n\n');
+  return fill(t('incremental/system', {}, language), { materials: note }) + '\n\n' + body + '\n';
 }
 
 /** One line per action, as in actions_view.md: number, time, kind and content. */
@@ -239,19 +224,21 @@ export function actionLine(
   a: Action,
   n: number,
   writes: readonly string[] = actionWrites(a.description),
+  language: MessageLanguage = 'zh',
 ): string {
   const clock = a.startedAt ? /T(\d\d:\d\d:\d\d)/u.exec(a.startedAt)?.[1] : undefined;
   let tag: string, body: string;
-  if (a.kind === 'user') [tag, body] = ['用户', a.description];
-  else if (a.kind === 'assistant') [tag, body] = ['说明', a.description];
+  if (a.kind === 'user') [tag, body] = [t('incremental.actionLine.3', {}, language), a.description];
+  else if (a.kind === 'assistant')
+    [tag, body] = [t('incremental.actionLine.2', {}, language), a.description];
   else {
     const i = a.description.indexOf(': ');
     [tag, body] =
       i > 0 ? [a.description.slice(0, i), a.description.slice(i + 2)] : [a.kind, a.description];
   }
   return (
-    `${n}. ${clock ? `\`${clock}\` ` : ''}**${tag}**：${Array.from(body).slice(0, 600).join('')}` +
-    (writes.length ? `（写出 ${writes.join(', ')}）` : '')
+    `${n}. ${clock ? `\`${clock}\` ` : ''}**${tag}**${punct(language).colon}${Array.from(body).slice(0, 600).join('')}` +
+    (writes.length ? t('incremental.actionLine.1', { p: writes.join(', ') }, language) : '')
   );
 }
 
@@ -276,15 +263,19 @@ interface ViewInput {
  * precedence between hidden goals, so its size does not grow with the run.
  */
 export function batchView(input: ViewInput, tree: GoalTree, userNotes: readonly string[] = []) {
+  const language = tree.language;
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
+  const p = punct(language);
   const { k, from: s, to: e, last, actions, rows, context, compactWindow, whyWindow } = input;
-  const line = (n: number) => actionLine(actions[n - 1]!, n, rows[n - 1]?.writes);
+  const line = (n: number) => actionLine(actions[n - 1]!, n, rows[n - 1]?.writes, language);
   const names = new Map(tree.nodes().map(([id, n]) => [id, oneLine(n.name)]));
   const shown = actions.slice(0, e).map((a, i) => ({ a, n: i + 1 }));
   const writes = new Map(rows.slice(0, e).map((r) => [r.n, r.writes]));
   let rendered: string, intro: string, rest: string[];
   const archived = new Set<string>();
   if (compactWindow > 0) {
-    const compact = renderCompactTree(tree, writes, s, compactWindow);
+    const compact = renderCompactTree(tree, writes, s, compactWindow, language);
     const kids = tree.kids();
     const collect = (id: string) => {
       archived.add(id);
@@ -292,22 +283,21 @@ export function batchView(input: ViewInput, tree: GoalTree, userNotes: readonly 
     };
     for (const r of compact.coldRoots) collect(r);
     rendered = compact.text;
-    intro =
-      '近期活跃分支完整展开（列表编号供 drop、move 用）；标有 `[已折叠 …]` 或 `[已归档 …]` 的子树已收起内部细节，平时不动其内部，若新动作回到该块可标给它并用 reopen 展开。';
+    intro = msg('incremental.batchView.17');
     rest = renderRest(tree, s - context, Math.max(1, s - context - (whyWindow || 18)), {
       visible: compact.visible,
       uncertain: false,
+      language,
     });
   } else {
-    rendered = renderTree(tree, writes);
-    intro =
-      '上一批留下的 labels.json 和 state.json：每个目标的说明、进展、要求、意外、依据，和程序算的直接动作。列表里的编号供 drop、move 用。';
-    rest = renderRest(tree, s - context, whyWindow ? s - context - whyWindow : 0);
+    rendered = renderTree(tree, writes, language);
+    intro = msg('incremental.batchView.16');
+    rest = renderRest(tree, s - context, whyWindow ? s - context - whyWindow : 0, { language });
   }
   const head = [
-    `# 第 ${k} 批：动作 ${s}–${e}`,
+    msg('incremental.head.2', { k, s, e }),
     '',
-    last ? LAST : '运行还在进行，后面还会有动作。',
+    last ? msg('incremental.last') : msg('incremental.head.1'),
     '',
   ];
   // Early user messages of archived roots are counted, not repeated.
@@ -322,16 +312,16 @@ export function batchView(input: ViewInput, tree: GoalTree, userNotes: readonly 
     return true;
   });
   head.push(
-    '## 用户的话',
+    msg('incremental.batchView.15'),
     '',
-    ...(hidden ? [`（更早归档根目标的 ${hidden} 条早期用户输入已略去）`] : []),
-    ...users.map(({ a, n }) => `动作 ${n}：${a.description}`),
+    ...(hidden ? [msg('incremental.batchView.14', { hidden })] : []),
+    ...users.map(({ a, n }) => msg('incremental.batchView.13', { n, description: a.description })),
     '',
   );
   const plan = shown.findLast(({ a }) => isPlan(a));
   if (plan)
     head.push(
-      `## 最新的计划（动作 ${plan.n}）`,
+      msg('incremental.batchView.12', { n: plan.n }),
       '',
       ...plan.a.description
         .replace(/^Plan: ?/u, '')
@@ -339,107 +329,75 @@ export function batchView(input: ViewInput, tree: GoalTree, userNotes: readonly 
         .map((x) => `- ${x}`),
       '',
     );
-  if (compactWindow > 0) head.push(...renderWorkingBrief(tree, rows, input.documents, s, e));
-  if (userNotes.length) head.push('## 这一批用户输入的处理说明', '', ...userNotes, '');
-  const mid = ['## 当前的目标树', '', intro, '', rendered, '', ...rest];
+  if (compactWindow > 0)
+    head.push(...renderWorkingBrief(tree, rows, input.documents, s, e, language));
+  if (userNotes.length) head.push(msg('incremental.batchView.11'), '', ...userNotes, '');
+  const mid = [msg('incremental.mid.1'), '', intro, '', rendered, '', ...rest];
   const tail: string[] = [];
   const pending = [...tree.labels.keys()]
     .sort((a, b) => a - b)
     .map((i) => tree.labels.get(i)!)
     .filter((l) => l.pending);
   if (pending.length) {
-    tail.push('## 还没定下来的动作', '');
+    tail.push(msg('incremental.batchView.10'), '');
     for (const l of pending) {
       const n = l.action as number;
-      const expired =
-        s - n > 24 ? '【已到期，本批次必须定下归属（重发一条不带 pending 的 label）】' : '';
+      const expired = s - n > 24 ? msg('incremental.expired.1') : '';
       tail.push(
-        `- 动作 ${n} 暂标 ${String(l.goal ?? 'None')}，在等：${oneLine(l.pending)}${expired}\n  ${actions[n - 1] ? line(n) : ''}`,
+        msg('incremental.batchView.9', {
+          n,
+          p: String(l.goal ?? 'None'),
+          pending: oneLine(l.pending),
+          expired,
+          p2: actions[n - 1] ? line(n) : '',
+        }),
       );
     }
     tail.push('');
   }
   const before = shown.filter(({ n }) => n >= s - context && n < s);
   if (before.length) {
-    tail.push(`## 这一批之前的 ${before.length} 个动作（已经标过）`, '');
+    tail.push(msg('incremental.batchView.8', { length: before.length }), '');
     for (const { n } of before) {
       const l = tree.labels.get(n);
       const goal = l ? String(l.goal ?? 'None') : '';
       tail.push(
-        line(n) + (l ? `\n   → ${goal}（${names.get(goal) ?? ''}）：${oneLine(l.why)}` : ''),
+        line(n) +
+          (l ? `\n   → ${goal}${p.parens(names.get(goal) ?? '')}${p.colon}${oneLine(l.why)}` : ''),
       );
     }
     tail.push('');
   }
   if (input.updated.length) {
-    tail.push(
-      '## 证据有更新的已标动作',
-      '',
-      '这些动作的内容在上一批之后有了新的记录（比如迟到的工具结果）；按新的内容重新看它们和相关目标。',
-      '',
-    );
+    tail.push(msg('incremental.batchView.7'), '', msg('incremental.batchView.6'), '');
     for (const n of input.updated) tail.push(line(n));
     tail.push('');
   }
-  tail.push(`## 这一批的新动作（${s}–${e}）`, '');
-  if (s > e) tail.push('（这一批没有新动作）');
+  tail.push(msg('incremental.batchView.5', { s, e }), '');
+  if (s > e) tail.push(msg('incremental.batchView.4'));
   for (let n = s; n <= e; n++) {
     tail.push(line(n));
-    for (const outline of rows[n - 1]?.outlines ?? []) tail.push(`   摘要：${outline}`);
+    for (const outline of rows[n - 1]?.outlines ?? [])
+      tail.push(msg('incremental.batchView.3', { outline }));
     const intent = input.intents.get(n);
-    if (intent?.length) tail.push('   意图：' + intent.join(' | '));
+    if (intent?.length) tail.push(msg('incremental.batchView.2') + intent.join(' | '));
   }
-  return [...head, ...mid, ...tail, '', '## 新建时的 id', '', nextIds(tree)].join('\n') + '\n';
+  return (
+    [
+      ...head,
+      ...mid,
+      ...tail,
+      '',
+      msg('incremental.batchView.1'),
+      '',
+      nextIds(tree, language),
+    ].join('\n') + '\n'
+  );
 }
 
 // ---------- user turns (user_turn.py) ----------
 
-const TURN_SYSTEM = `你判断一次 Agent 运行中新出现的一条用户输入，在目标树上应该归入已有根目标还是另起新的顶层根目标。
-
-请按下面三步判断：
-1. **先定 \`closest\`（最相关的已有根目标）**：
-   - 在「当前已有的根目标」中选出与这句话关系最直接的一个根目标 id：若用户点名承接或回到某个根目标，选那个根目标；否则**先看这句话是不是服务于紧邻对话正在推进、尚未收尾的那个根目标**——若是，即使字面上提到了更早某个已完成根目标涉及的概念，\`closest\` 也必须选当前正在推进的根目标；只有确认与当前根目标无关时，再去比对更早的根目标。
-2. **用「手段-目的完备性」判断 \`relation\`（三选一）**：
-   - \`"confirm_or_inquire"\`（对应 \`"existing"\`）：单纯放行确认或催促（如“继续”“好”“按计划做”）、叫停或撤回当前尝试，或者围绕已有工作追问解释、了解现状、盘点进度、商议方案或列计划，尚未开启另一项独立结果的交付执行。
-   - \`"advance_closest"\`（对应 \`"existing"\`）：做这件事是为了让 \`closest\` 追求的结果得以达成、改换做法、补充要求或约束、补齐 \`closest\` 推进或验证所需的前置条件、验证 \`closest\` 的效果、处理 \`closest\` 暴露出的问题，或把 \`closest\` 已做出的成果收尾交付（缺少它，\`closest\` 这件事本身还没做完、没修好或没收尾）。
-   - \`"independent_goal"\`（对应 \`"new_root"\`）：\`closest\` 自身不需要靠这件事就已经成立（通常 \`closest\` 已经达成，或这件事与 \`closest\` 无关），用户是在开启另一件有独立完成标准的新目标——**包括在 \`closest\` 完成后，拿 \`closest\` 的产出物当输入或基础去追求下一项独立结果（「A 已成立，再用 A 的产出做 B」，A 与 B 是先后平级，不是父子手段）**。即便这句话顺带提了一句上一件事的收尾，只要主体是在开启独立新目标，仍判 \`"new_root"\`。
-3. **硬性防偏准则**：
-   - **不看工作量大小**：哪怕要花很多步，只要是达成、验证、修复或收尾 \`closest\` 的手段，就是 \`"existing"\`；哪怕只有几步，只要追求独立于 \`closest\` 的另一项结果，就是 \`"new_root"\`。
-   - **不模仿已有根的粗细**：只看当前这句话与 \`closest\` 的手段-目的关系，不要参照树上其他根目标画得粗或细。
-   - **共享背景不等于同一目标**：前后两件事围绕同一个大项目或同一份对象，不代表后者从属于前者；关键看「没有后者，\`closest\` 本身算不算达成」。
-   - 判为 \`"existing"\` 时，仅当这句话只是单纯放行确认、没有任何新要求、新问题或方向调整时设 \`"continue": true\`，否则设 \`"continue": false\`。
-   - 判为 \`"new_root"\` 时，按「动词 + 对象」给新根目标起一个不超过 20 字的工作名（\`"name"\`），不写路径和客套话。
-
-只输出一个 JSON 对象，不要别的文字：
-{"closest": "g1", "relation": "advance_closest | confirm_or_inquire | independent_goal", "decision": "existing | new_root", "name": "new_root 时的工作名", "continue": false, "why": "不超过60字，点明与 closest 的手段-目的或先后独立关系"}`;
-
-const TURN_PROMPT = `## 当前已有的根目标
-{roots}
-
-## 近期对话脉络
-{dialogue}
-
-## 紧邻的前置动作
-{recent}
-
-## 新出现的用户输入（动作 {action}）
-{text}
-
-请输出判断 JSON。`;
-
-const NAME_SYSTEM = `你给一次 Agent 运行的根目标起一个工作名。根目标代表用户这条消息交代的整件任务。
-
-按动词加对象起名，写 Agent 要做成的事，不超过 20 个字；不写路径、文件名和用户的客套话。
-
-只输出一个 JSON 对象，不要别的文字：
-{"name": "工作名"}`;
-
-const NAME_PROMPT = `## 用户的第一条消息（动作 {action}）
-{text}
-
-请输出 JSON。`;
-
-const PLACEHOLDER_NAME = '完成用户交代的任务';
+const TURN_SYSTEM = t('incremental/turn-system');
 
 /** The last JSON object in an answer that satisfies `ok`: fenced blocks first, then the outermost braces. */
 export function jsonAnswer(answer: string, ok: (o: Row) => boolean = () => true): Row | undefined {
@@ -499,13 +457,17 @@ function renderExistingRoots(
   turns: readonly UserTurn[],
   actions: readonly Action[],
   n: number,
+  language: MessageLanguage = tree.language,
 ): string {
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
+  const p = punct(language);
   const ordered = tree.sortedIds();
   const kidsMap = new Map<string, string[]>();
   for (const gid of ordered) {
-    const p = tree.goals.get(gid)!.parent;
-    if (typeof p === 'string' && tree.goals.has(p))
-      kidsMap.set(p, [...(kidsMap.get(p) ?? []), gid]);
+    const par = tree.goals.get(gid)!.parent;
+    if (typeof par === 'string' && tree.goals.has(par))
+      kidsMap.set(par, [...(kidsMap.get(par) ?? []), gid]);
   }
   return roots
     .map(([id, g]) => {
@@ -534,49 +496,71 @@ function renderExistingRoots(
       const kids = kidsMap.get(id) ?? [];
       const kidLabel = (kid: string) => {
         const kg = tree.goals.get(kid)!;
-        return `${oneLine(kg.name)}${oneLine(kg.summary) ? '（已完成）' : ''}`;
+        return `${oneLine(kg.name)}${oneLine(kg.summary) ? msg('incremental.kidLabel.1') : ''}`;
       };
       const kidSummary =
         kids.length <= 8
-          ? kids.map(kidLabel).join('、')
+          ? kids.map(kidLabel).join(p.enum)
           : [
               ...kids.slice(0, 2).map(kidLabel),
-              `…（共 ${kids.length} 个）`,
+              msg('incremental.kidSummary.1', { length: kids.length }),
               ...kids.slice(-6).map(kidLabel),
-            ].join('、');
+            ].join(p.enum);
       const prog = oneLine(g.summary) || oneLine(tree.state.get(id)?.progress);
       const lines = [
-        `- **${id}**：${oneLine(g.name)}${acts.length ? `（已推进动作 ${ranges(acts)}）` : ''}`,
+        `- **${id}**${p.colon}${oneLine(g.name)}${acts.length ? msg('incremental.lines.1', { acts: ranges(acts) }) : ''}`,
       ];
-      if (prog) lines.push(`  - 进展：${trimMiddle(prog, 180)}`);
+      if (prog)
+        lines.push(msg('incremental.renderExistingRoots.4', { prog: trimMiddle(prog, 180) }));
       if (originAct?.kind === 'user')
         lines.push(
-          `  - 起始请求（动作 ${origin}）：${trimMiddle(oneLine(originAct.description), 240)}`,
+          msg('incremental.renderExistingRoots.3', {
+            origin,
+            p: trimMiddle(oneLine(originAct.description), 240),
+          }),
         );
       if (followUps.length)
         lines.push(
-          `  - 后续并入的用户要求：${followUps
-            .slice(-3)
-            .map((u) => `动作 ${u}「${trimMiddle(oneLine(actions[u - 1]!.description), 130)}」`)
-            .join('；')}`,
+          msg('incremental.renderExistingRoots.5', {
+            p: followUps
+              .slice(-3)
+              .map((u) =>
+                msg('incremental.renderExistingRoots.2', {
+                  u,
+                  p: trimMiddle(oneLine(actions[u - 1]!.description), 130),
+                }),
+              )
+              .join(p.semi),
+          }),
         );
-      if (kids.length) lines.push(`  - 已有的直接子目标：${kidSummary}`);
+      if (kids.length) lines.push(msg('incremental.renderExistingRoots.1', { kidSummary }));
       return lines.join('\n');
     })
     .join('\n');
 }
 
-function renderRecentDialogue(actions: readonly Action[], n: number): string {
+function renderRecentDialogue(
+  actions: readonly Action[],
+  n: number,
+  language: MessageLanguage = 'zh',
+): string {
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
   const users: number[] = [];
   for (let i = 1; i < n; i++) if (actions[i - 1]!.kind === 'user') users.push(i);
   const picked = users.slice(-3);
-  if (!picked.length) return '（无）';
+  if (!picked.length) return msg('incremental.renderRecentDialogue.4');
   const lines: string[] = [];
   for (let idx = 0; idx < picked.length; idx++) {
     const u = picked[idx]!;
     const nextPos = users.indexOf(u) + 1;
     const end = nextPos < users.length ? users[nextPos]! : n;
-    lines.push(`- 动作 ${u}［用户］：${trimMiddle(oneLine(actions[u - 1]!.description), 220)}`);
+    lines.push(
+      msg('incremental.renderRecentDialogue.3', {
+        u,
+        p: trimMiddle(oneLine(actions[u - 1]!.description), 220),
+      }),
+    );
     let reply: number | undefined;
     for (let j = end - 1; j > u; j--) {
       if (actions[j - 1]!.kind === 'assistant') {
@@ -586,14 +570,21 @@ function renderRecentDialogue(actions: readonly Action[], n: number): string {
     }
     if (reply !== undefined)
       lines.push(
-        `  → 动作 ${reply}［Agent 回复］：${trimMiddle(oneLine(actions[reply - 1]!.description), 260)}`,
+        msg('incremental.renderRecentDialogue.2', {
+          reply,
+          p: trimMiddle(oneLine(actions[reply - 1]!.description), 260),
+        }),
       );
-    else lines.push(`  → （尚未回复，期间执行了 ${Math.max(0, end - u - 1)} 个动作）`);
+    else lines.push(msg('incremental.renderRecentDialogue.1', { p: Math.max(0, end - u - 1) }));
   }
   return lines.join('\n');
 }
 
-function renderRecentNonQuiet(input: ViewInput, n: number): string {
+function renderRecentNonQuiet(
+  input: ViewInput,
+  n: number,
+  language: MessageLanguage = 'zh',
+): string {
   let lastUser = 0;
   for (let i = n - 1; i >= 1; i--) {
     if (input.actions[i - 1]!.kind === 'user') {
@@ -611,9 +602,9 @@ function renderRecentNonQuiet(input: ViewInput, n: number): string {
   const indices = candidates.length
     ? candidates.slice(-4)
     : Array.from({ length: Math.min(2, Math.max(0, n - start)) }, (_, k) => n - 1 - k).reverse();
-  if (!indices.length) return '（无紧邻非用户动作）';
+  if (!indices.length) return t('incremental.renderRecentNonQuiet.1', {}, language);
   return indices
-    .map((i) => actionLine(input.actions[i - 1]!, i, input.rows[i - 1]?.writes))
+    .map((i) => actionLine(input.actions[i - 1]!, i, input.rows[i - 1]?.writes, language))
     .join('\n');
 }
 
@@ -641,12 +632,13 @@ export function buildUserTurnPrompt(
   tree: GoalTree,
   turns: readonly UserTurn[],
   n: number,
+  language: MessageLanguage = tree.language,
 ): string {
   const roots = [...tree.goals].filter(([, g]) => g.parent == null && !g.side);
-  return fill(TURN_PROMPT, {
-    roots: renderExistingRoots(tree, roots, turns, input.actions, n),
-    dialogue: renderRecentDialogue(input.actions, n),
-    recent: renderRecentNonQuiet(input, n),
+  return fill(t('incremental/turn-prompt', {}, language), {
+    roots: renderExistingRoots(tree, roots, turns, input.actions, n, language),
+    dialogue: renderRecentDialogue(input.actions, n, language),
+    recent: renderRecentNonQuiet(input, n, language),
     action: n,
     text: input.actions[n - 1]!.description,
   });
@@ -664,6 +656,10 @@ async function decideUserTurns(
     check?: { ok: (o: Row) => boolean; retryHint: string },
   ) => Promise<string>,
 ): Promise<{ notes: string[]; records: UserTurn[] }> {
+  const language = tree.language;
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
+  const p = punct(language);
   const { from: s, to: e, actions } = input;
   const turns = Array.isArray(tree.extra.user_turns)
     ? [...(tree.extra.user_turns as UserTurn[])]
@@ -680,13 +676,14 @@ async function decideUserTurns(
       const gid = nextGoalId(tree.used);
       const okName = (o: Row) => typeof o.name === 'string' && !!o.name.trim();
       const answer = await ask(
-        NAME_SYSTEM,
-        fill(NAME_PROMPT, { action: n, text: a.description }),
+        msg('incremental/name-system'),
+        fill(msg('incremental/name-prompt'), { action: n, text: a.description }),
         'user-turn-' + n,
-        { ok: okName, retryHint: '请只输出一个 JSON 对象：{"name": "不超过20字的工作名"}' },
+        { ok: okName, retryHint: msg('incremental.retryHint.2') },
       );
       const got = jsonAnswer(answer, okName);
-      const name = typeof got?.name === 'string' ? got.name.trim() : PLACEHOLDER_NAME;
+      const name =
+        typeof got?.name === 'string' ? got.name.trim() : msg('incremental.placeholderName');
       tree.apply(
         [
           {
@@ -695,10 +692,10 @@ async function decideUserTurns(
             parent: null,
             name,
             summary: '',
-            progress: '刚开始',
+            progress: msg('incremental.progress.1'),
             evidence: [{ action: n }],
           },
-          { op: 'label', action: n, goal: gid, why: '用户布置任务的原话' },
+          { op: 'label', action: n, goal: gid, why: msg('incremental.why.4') },
         ],
         valid,
       );
@@ -706,30 +703,28 @@ async function decideUserTurns(
         action: n,
         decision: 'new_root',
         root: gid,
-        why: '首条用户指令，建立初始根目标',
+        why: msg('incremental.why.3'),
       };
       turns.push(record);
       records.push(record);
-      notes.push(
-        `- 动作 ${n}（用户输入）已建立根目标 **${gid}**（工作名暂定「${name}」，可根据完整理解用 \`set\` 改名）；弄清整个任务的动作请单独建 \`${gid}\` 下的子目标归属，不要直接挂在 \`${gid}\` 上。`,
-      );
+      notes.push(msg('incremental.decideUserTurns.4', { n, gid, name }));
       continue;
     }
     const rootIds = new Set(roots.map(([id]) => id));
     const okTurn = (o: Row) => validTurnDecision(o, rootIds);
     const answer = await ask(
-      TURN_SYSTEM,
-      buildUserTurnPrompt(input, tree, turns, n),
+      msg('incremental/turn-system'),
+      buildUserTurnPrompt(input, tree, turns, n, language),
       'user-turn-' + n,
       {
         ok: okTurn,
-        retryHint: `请修正 JSON：closest 必须是当前已有的根目标 id 之一（${[...rootIds].join('、')}），relation 只能是 advance_closest、confirm_or_inquire 或 independent_goal，且 independent_goal 对应 decision="new_root"，其余对应 decision="existing"。只输出一个 JSON 对象。`,
+        retryHint: msg('incremental.retryHint.1', { p: [...rootIds].join(p.enum) }),
       },
     );
     const got = jsonAnswer(answer, okTurn) ?? {
       decision: 'existing',
       continue: false,
-      why: '未能解析判断，按已有目标内处理',
+      why: msg('incremental.why.2'),
     };
     const why = typeof got.why === 'string' ? got.why : '';
     const closest =
@@ -746,7 +741,8 @@ async function decideUserTurns(
         : undefined;
     if (got.decision === 'new_root') {
       const gid = nextGoalId(tree.used);
-      const name = (typeof got.name === 'string' && got.name.trim()) || PLACEHOLDER_NAME;
+      const name =
+        (typeof got.name === 'string' && got.name.trim()) || msg('incremental.placeholderName');
       tree.apply(
         [
           {
@@ -755,10 +751,10 @@ async function decideUserTurns(
             parent: null,
             name,
             summary: '',
-            progress: '刚开始',
+            progress: msg('incremental.progress.1'),
             evidence: [{ action: n }],
           },
-          { op: 'label', action: n, goal: gid, why: why || '用户提出新的顶层目标' },
+          { op: 'label', action: n, goal: gid, why: why || msg('incremental.why.1') },
         ],
         valid,
       );
@@ -773,9 +769,7 @@ async function decideUserTurns(
       };
       turns.push(record);
       records.push(record);
-      notes.push(
-        `- 动作 ${n}（用户输入）提出了新的顶层目标，已建根目标 **${gid}**（${name}）。之前的根目标仍保留在树上：若后续动作还在收尾旧目标或用户顺带指导了旧目标，照常归到旧目标下的节点；推进新目标的动作和子目标归到 **${gid}** 下面。`,
-      );
+      notes.push(msg('incremental.decideUserTurns.3', { n, gid, name }));
     } else {
       const record: UserTurn = {
         action: n,
@@ -787,9 +781,16 @@ async function decideUserTurns(
       };
       turns.push(record);
       records.push(record);
-      const targetHint = closest ? `已有根目标 **${closest}** ` : '已有根目标';
+      const targetHint = closest
+        ? msg('incremental.targetHint.2', { closest })
+        : msg('incremental.targetHint.1');
       notes.push(
-        `- 动作 ${n}（用户输入）属于${targetHint}内的指令（${why || '指导具体目标'}），不新建根目标；请用 \`label\` 把动作 ${n} 标到${closest ? ` **${closest}** 下` : ''}它所指导或推进的那个具体目标上，有新要求时 \`push\` 到该目标的 \`requires\`。`,
+        msg('incremental.decideUserTurns.5', {
+          n,
+          targetHint,
+          p: why || msg('incremental.decideUserTurns.2'),
+          p2: closest ? msg('incremental.decideUserTurns.1', { closest }) : '',
+        }),
       );
     }
   }
@@ -850,6 +851,10 @@ export async function analyzeGoalBatch(
     labeler.retryDelayMs ?? 10_000,
     labeler.timeoutMs,
   );
+  const language = languageOf(context.locale);
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
+  const p = punct(language);
   const compactWindow = labeler.compactWindow ?? 36;
   const rows = actionRows(actions, options.facts);
   const documents = options.documents ?? [];
@@ -857,6 +862,7 @@ export async function analyzeGoalBatch(
     structuredClone(prevLabels),
     structuredClone(previous?.state.progress ?? {}),
     previous?.state.used ?? [],
+    language,
   );
   const previousIds = new Set(
     [...prevLabels.goals, ...(prevLabels.constraints ?? [])].map((g) => g.id as string),
@@ -932,20 +938,22 @@ export async function analyzeGoalBatch(
     Omit<GoalBatchResult, 'rounds' | 'view' | 'userTurns' | 'settled' | 'reorgs'> | undefined;
   /** Hard label issues, and the soft warnings of a candidate tree, snapshot checks included. */
   const evaluate = (L: WorkingLabels, S: WorkingState, changes: readonly Row[]) => {
-    const { hard, soft } = validateLabels(actions, L, S, changes, last, previousIds);
+    const { hard, soft } = validateLabels(actions, L, S, changes, last, previousIds, language);
     if (last)
       for (const g of L.goals)
-        if (!oneLine(g.summary)) soft.push(`最后一批 ${String(g.id)} 没有写结果（summary）`);
-    const { snapshot, warnings } = labelsToSnapshot(L, actions, scope);
+        if (!oneLine(g.summary)) soft.push(msg('incremental.evaluate.1', { id: String(g.id) }));
+    const { snapshot, warnings } = labelsToSnapshot(L, actions, scope, language);
     const snapshotIssues = [...checkGoals(snapshot, actions, context)];
-    const checks = snapshotIssues.map(
-      (i) =>
-        `快照检查：${i.message}${i.subject ? `（${i.subject.id.replace(context.sessionId + '/', '')}）` : ''}`,
+    const checks = snapshotIssues.map((i) =>
+      msg('incremental.checks.1', {
+        message: i.message,
+        p: i.subject ? p.parens(i.subject.id.replace(context.sessionId + '/', '')) : '',
+      }),
     );
     return { snapshot, snapshotIssues, issues: hard, warnings: [...soft, ...warnings, ...checks] };
   };
   const step = async (answer: string, round: number) => {
-    const { ops, errors } = parseOps(answer);
+    const { ops, errors } = parseOps(answer, language);
     const opErrors = [...errors, ...tree.apply(ops, valid)];
     const dump = tree.dump();
     const checked = evaluate(dump.labels, dump.state, dump.changes);
@@ -971,7 +979,13 @@ export async function analyzeGoalBatch(
     };
     return issues;
   };
-  const prompt = fill(USER, { k: options.k, s: from, e: end, last: last ? LAST : '', view });
+  const prompt = fill(msg('incremental/user'), {
+    k: options.k,
+    s: from,
+    e: end,
+    last: last ? msg('incremental.last') : '',
+    view,
+  });
   const conversation = await calls.conversation(
     request(labeler.system, [{ role: 'user', content: prompt }]),
   );
@@ -979,7 +993,7 @@ export async function analyzeGoalBatch(
     let issues = await step(conversation.answer, 0);
     for (let round = 1; issues.length && round <= (labeler.fixRounds ?? 2); round++) {
       const answer = await conversation.follow(
-        fill(FIX_OPS, { issues: issues.map((x) => '- ' + x).join('\n') }),
+        fill(msg('incremental/fix-ops'), { issues: issues.map((x) => '- ' + x).join('\n') }),
       );
       if (answer === undefined) break;
       issues = await step(answer, round);
@@ -1015,7 +1029,7 @@ export async function analyzeGoalBatch(
 
   const reorgs: ReorgRecord[] = [];
   if (options.reorganizer) {
-    for (const plan of planReorgs(labels, rows, end, from - 1, last)) {
+    for (const plan of planReorgs(labels, rows, end, from - 1, last, 32, language)) {
       if (!labels.goals.some((g) => g.id === plan.goal)) continue;
       const outcome = await runReorg(
         plan,
@@ -1026,7 +1040,7 @@ export async function analyzeGoalBatch(
           boxes: options.boxes ?? {},
           actions,
           rows,
-          line: (n) => actionLine(actions[n - 1]!, n, rows[n - 1]?.writes),
+          line: (n) => actionLine(actions[n - 1]!, n, rows[n - 1]?.writes, language),
           intents,
           documents,
           last,
@@ -1046,7 +1060,12 @@ export async function analyzeGoalBatch(
       used = outcome.used;
       changes.push(...outcome.changes);
     }
-    const rootTree = new GoalTree(structuredClone(labels), structuredClone(progress), used);
+    const rootTree = new GoalTree(
+      structuredClone(labels),
+      structuredClone(progress),
+      used,
+      language,
+    );
     const reorgState: Record<string, unknown> = isRow(labels.reorg_state)
       ? structuredClone(labels.reorg_state as Record<string, unknown>)
       : {};

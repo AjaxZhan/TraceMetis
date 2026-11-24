@@ -21,24 +21,26 @@ export function mountStatic(root: HTMLElement, page: EmbeddedPage) {
     .filter(({ a }) => !a.summary.parentAnalysis);
   const choices = topLevel.length ? topLevel : page.analyses.map((a, index) => ({ a, index }));
   const byId = new Map(page.analyses.map((a) => [a.summary.id, a]));
-  const picker =
-    choices.length > 1
-      ? h(
-          'select',
-          { class: 'picker', 'aria-label': 'Session' },
-          choices.map(({ a, index }) =>
-            h('option', { value: String(index) }, a.summary.title ?? a.summary.id),
-          ),
-        )
-      : null;
+  const multi = choices.length > 1;
+  const picker = multi
+    ? h(
+        'select',
+        { class: 'picker', 'aria-label': 'Session' },
+        choices.map(({ a, index }) =>
+          h('option', { value: String(index) }, a.summary.title ?? a.summary.id),
+        ),
+      )
+    : null;
+  const topAgents = h('span', { class: 'top-agents' });
   root.replaceChildren(
     h(
       'header',
       { class: 'top' },
       h('span', { class: 'brand' }, h('span', { class: 'logo' }), 'TraceMetis'),
-      h('span', { class: 'page-title' }, page.title),
+      multi && h('span', { class: 'page-title' }, page.title),
       picker,
       h('span', { class: 'grow' }),
+      topAgents,
       h(
         'span',
         { class: 'note', title: stamp(page.generatedAt) },
@@ -97,6 +99,9 @@ export function mountStatic(root: HTMLElement, page: EmbeddedPage) {
     }
     const s = data.summary;
     const displayTitle = top?.subagentLabel ?? s.title ?? s.id;
+    const strip = agentStrip(s);
+    const compactAgentsInTop = !multi && strip && strip.childElementCount <= 2;
+    topAgents.replaceChildren(compactAgentsInTop ? strip : '');
     main.replaceChildren(
       h(
         'div',
@@ -104,13 +109,14 @@ export function mountStatic(root: HTMLElement, page: EmbeddedPage) {
         top && h('span', { class: 'chip sub-role' }, icon('robot'), 'subagent'),
         h('h1', null, displayTitle),
         s.format && h('span', { class: `chip agent ${s.format}` }, AGENT_NAMES[s.format]),
+        h('span', { class: 'grow' }),
         h(
           'span',
           { class: 'muted' },
           `${s.batches} batches · ${s.goals} goals · ${s.analyzedActions} actions`,
         ),
       ),
-      agentStrip(s) ?? '',
+      !compactAgentsInTop && strip ? strip : '',
       viewer.element,
     );
     viewer.load({

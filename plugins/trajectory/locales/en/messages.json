@@ -1,0 +1,22 @@
+{
+  "codex.label.1": "Subagent {who} reported: {report}",
+  "codex.agentCall.1": "Use browser",
+  "codex.agentCall.2": "List subagents",
+  "codex.agentCall.3": "Wait {p}s",
+  "codex.agentCall.4": "Wait for subagent ({timeout_ms}s)",
+  "codex.agentCall.5": "Interrupt subagent {who}",
+  "codex.agentCall.6": "Message subagent {who}",
+  "codex.agentCall.7": "Spawn subagent {who}",
+  "documents.label.1": "Edit files",
+  "documents.label.2": "Check time",
+  "documents.label.3": "Check quota",
+  "documents.read.1": "Read `{name}`: {outline}",
+  "documents.read.2": "Read `{p}`: {outline}",
+  "documents.write.1": "Write `{p}`: {outline}",
+  "documents.outlineOf.1": "symbols: ",
+  "documents.outlineOf.2": "config: ",
+  "documents.outlineOf.3": "fields: ",
+  "documents.outlineOf.4": "defines ",
+  "claudeCode.label.1": "Subagent {who} reported: {p}",
+  "claudeCode.callText.1": "Read terminal output"
+}

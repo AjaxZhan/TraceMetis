@@ -684,9 +684,16 @@ function overview(ctx: DetailContext): HTMLElement {
         h(
           'dd',
           null,
-          `${goals.length} · ${count('achieved')} achieved · ${count('active')} in progress${
-            count('failed') ? ` · ${count('failed')} failed` : ''
-          }`,
+          [
+            String(goals.length),
+            count('achieved') > 0 && `${count('achieved')} achieved`,
+            count('partially-achieved') > 0 && `${count('partially-achieved')} partial`,
+            count('active') > 0 && `${count('active')} in progress`,
+            count('failed') > 0 && `${count('failed')} failed`,
+            count('abandoned') > 0 && `${count('abandoned')} abandoned`,
+          ]
+            .filter(Boolean)
+            .join(' · '),
         ),
         model.constraints.size > 0 && [
           h('dt', null, 'Constraints'),
@@ -734,7 +741,14 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
   const pending =
     card &&
     ctx.pending?.has(card.target.id) &&
-    h('span', { class: 'chip pending' }, ctx.pendingLabel ?? '详情生成中');
+    h(
+      'span',
+      { class: 'chip pending' },
+      ctx.pendingLabel ??
+        ((ctx.presentation?.locale ?? '').toLowerCase().startsWith('zh')
+          ? '详情生成中'
+          : 'Writing details'),
+    );
   /** Until its card is written, a block shows the facts the tree records for it. */
   const written = !!card?.sections.length;
   const write = writeButton(card, ctx);

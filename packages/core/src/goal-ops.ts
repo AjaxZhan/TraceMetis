@@ -6,6 +6,8 @@ import type {
   SourceRef,
   SubjectRef,
 } from '@tracemetis/contracts';
+import { punct } from './language.js';
+import { t, type MessageKey, type MessageLanguage } from './locales.gen.js';
 
 /**
  * The goal tree edited by operations (OPS.md). The working format is the labels.json/state.json
@@ -79,18 +81,19 @@ function canon(v: unknown): string {
     isRow(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x,
   );
 }
-function checkText(o: Row) {
+function checkText(o: Row, language: MessageLanguage = 'zh') {
   const bad = ['name', 'summary', 'why', 'progress'].filter(
     (k) => o[k] != null && typeof o[k] !== 'string',
   );
-  if (bad.length) throw new OpError(`${bad.join('、')} 要写成一段文字`);
+  if (bad.length)
+    throw new OpError(t('ops.checkText.1', { p: bad.join(punct(language).enum) }, language));
 }
 
 /** 116 / [116, 117] / "88-91,96" → [88, 89, 90, 91, 96] */
-export function parseActions(spec: unknown): number[] {
+export function parseActions(spec: unknown, language: MessageLanguage = 'zh'): number[] {
   if (typeof spec === 'boolean' || spec == null) return [];
   if (typeof spec === 'number') return [spec];
-  if (Array.isArray(spec)) return spec.flatMap(parseActions);
+  if (Array.isArray(spec)) return spec.flatMap((item) => parseActions(item, language));
   const out: number[] = [];
   for (const part of text(spec)
     .trim()
@@ -101,7 +104,7 @@ export function parseActions(spec: unknown): number[] {
         b = Number(m[2]);
       for (let i = Math.min(a, b); i <= Math.max(a, b); i++) out.push(i);
     } else if (/^\d+$/u.test(part)) out.push(Number(part));
-    else if (part) throw new OpError(`看不懂的动作编号：${part}`);
+    else if (part) throw new OpError(t('ops.parseActions.1', { part }, language));
   }
   return out;
 }
@@ -119,7 +122,10 @@ export function ranges(nums: Iterable<number>): string {
 }
 
 /** Operations from the answer: ```ops / ```jsonl / ```json blocks, else lines starting with {"op". */
-export function parseOps(answer: string): { ops: unknown[]; errors: string[] } {
+export function parseOps(
+  answer: string,
+  language: MessageLanguage = 'zh',
+): { ops: unknown[]; errors: string[] } {
   let blocks = [...answer.matchAll(/```[ \t]*(?:ops|jsonl|json)?[ \t]*\n([\s\S]*?)```/gu)].map(
     (m) => m[1]!,
   );
@@ -153,12 +159,19 @@ export function parseOps(answer: string): { ops: unknown[]; errors: string[] } {
         o = JSON.parse(line);
       } catch (x) {
         errors.push(
-          `这一行不是合法 JSON，没有执行（${x instanceof Error ? x.message : String(x)}）：${line.slice(0, 160)}`,
+          t(
+            'ops.parseOps.2',
+            {
+              p: x instanceof Error ? x.message : String(x),
+              p2: line.slice(0, 160),
+            },
+            language,
+          ),
         );
         continue;
       }
       if (isRow(o)) ops.push(o);
-      else errors.push(`这一行不是一个操作对象，没有执行：${line.slice(0, 160)}`);
+      else errors.push(t('ops.parseOps.1', { p: line.slice(0, 160) }, language));
     }
   }
   return { ops, errors };
@@ -169,8 +182,8 @@ function short(o: unknown) {
   return s.length <= 160 ? s : s.slice(0, 157) + '…';
 }
 
-const ROOT_LOCKED = (id: string) =>
-  `${id} 是用户交代的根目标，不能挂到别的目标下面、合并掉或删除；根目标之间是否属于同一件任务由程序另行复查`;
+const ROOT_LOCKED = (id: string, language: MessageLanguage = 'zh') =>
+  t('ops.rootLocked.1', { id }, language);
 
 export class GoalTree {
   readonly goals = new Map<string, Row>();
@@ -183,13 +196,20 @@ export class GoalTree {
   readonly state = new Map<string, Row>();
   readonly changes: Row[] = [];
   readonly used: Set<string>;
+  readonly language: MessageLanguage;
   /** Roots the operations may not put under another goal, merge away or delete. */
   readonly lockedRoots = new Set<string>();
   // Operation numbers refer to the lists shown at batch start; earlier operations do not shift them.
   private readonly numbered = new Map<string, Item[]>();
   private readonly numberedU: Item[];
 
-  constructor(L: Partial<WorkingLabels> = {}, S: WorkingState = {}, used: Iterable<string> = []) {
+  constructor(
+    L: Partial<WorkingLabels> = {},
+    S: WorkingState = {},
+    used: Iterable<string> = [],
+    language: MessageLanguage = 'zh',
+  ) {
+    this.language = language;
     for (const g of L.goals ?? []) this.load(g, this.goals);
     for (const c of L.constraints ?? []) this.load(c, this.cons);
     for (const l of L.labels ?? []) {
@@ -235,12 +255,20 @@ export class GoalTree {
     return [...this.goals, ...this.cons];
   }
 
+  private msg(key: MessageKey, params?: Readonly<Record<string, unknown>>) {
+    return t(key, params, this.language);
+  }
+
+  private get p() {
+    return punct(this.language);
+  }
+
   node(nid: unknown): [Row, boolean] {
     if (typeof nid === 'string') {
       if (this.goals.has(nid)) return [this.goals.get(nid)!, false];
       if (this.cons.has(nid)) return [this.cons.get(nid)!, true];
     }
-    throw new OpError(`${text(nid)} 不存在`);
+    throw new OpError(this.msg('ops.node.1', { nid: text(nid) }));
   }
 
   ancestors(gid: string): string[] {
@@ -356,10 +384,9 @@ export class GoalTree {
 
   private item(nid: string, field: string, num: unknown): Item {
     const got = this.numbered.get(nid + '\0' + field);
-    if (!got)
-      throw new OpError(`${nid} 是这一批新建的，${field} 没有编号；要改就用 set 重写整个 ${field}`);
+    if (!got) throw new OpError(this.msg('ops.item.2', { nid, field }));
     if (typeof num !== 'number' || !Number.isInteger(num) || num < 1 || num > got.length)
-      throw new OpError(`${nid} 的 ${field} 没有第 ${text(num)} 条`);
+      throw new OpError(this.msg('ops.item.1', { nid, field, num: text(num) }));
     return got[num - 1]!;
   }
 
@@ -379,7 +406,7 @@ export class GoalTree {
   }
 
   private applyOne(n: number, o: unknown, valid: ReadonlySet<number>): string | undefined {
-    if (!isRow(o)) return `第 ${n} 个操作不是 JSON 对象：${short(o)}`.slice(0, 200);
+    if (!isRow(o)) return this.msg('ops.applyOne.4', { n, o: short(o) }).slice(0, 200);
     const handlers: Record<string, (o: Row, valid: ReadonlySet<number>) => void> = {
       label: (o, v) => this.opLabel(o, v),
       add: (o) => this.opAdd(o),
@@ -399,15 +426,20 @@ export class GoalTree {
     };
     const fn =
       typeof o.op === 'string' && Object.hasOwn(handlers, o.op) ? handlers[o.op] : undefined;
-    if (!fn) return `第 ${n} 个操作 ${short(o)}：没有 ${JSON.stringify(o.op ?? null)} 这种操作`;
+    if (!fn) return this.msg('ops.applyOne.3', { n, o: short(o), p: JSON.stringify(o.op ?? null) });
     // An operation either applies completely or not at all.
     const before = this.snapshot();
     try {
       fn(o, valid);
     } catch (x) {
       this.restore(before);
-      if (x instanceof OpError) return `第 ${n} 个操作 ${short(o)}：${x.message}，没有执行`;
-      return `第 ${n} 个操作 ${short(o)}：字段的写法不对（${x instanceof Error ? x.message : String(x)}），没有执行`;
+      if (x instanceof OpError)
+        return this.msg('ops.applyOne.2', { n, o: short(o), message: x.message });
+      return this.msg('ops.applyOne.1', {
+        n,
+        o: short(o),
+        p: x instanceof Error ? x.message : String(x),
+      });
     }
     return undefined;
   }
@@ -464,22 +496,22 @@ export class GoalTree {
   }
 
   private opLabel(o: Row, valid: ReadonlySet<number>) {
-    checkText(o);
-    const acts = parseActions('action' in o ? o.action : o.actions);
-    if (!acts.length) throw new OpError('没有写 action');
-    if (!('goal' in o)) throw new OpError('没有写 goal（无法判断时写 null）');
+    checkText(o, this.language);
+    const acts = parseActions('action' in o ? o.action : o.actions, this.language);
+    if (!acts.length) throw new OpError(this.msg('ops.opLabel.5'));
+    if (!('goal' in o)) throw new OpError(this.msg('ops.opLabel.4'));
     const goal = o.goal ?? null;
     if (
       goal !== null &&
       (typeof goal !== 'string' || (!this.goals.has(goal) && !this.cons.has(goal)))
     )
-      throw new OpError(`目标 ${text(goal)} 不存在`);
+      throw new OpError(this.msg('ops.opLabel.3', { goal: text(goal) }));
     const bad = acts.filter((i) => !valid.has(i));
-    if (bad.length) throw new OpError(`没有动作 ${ranges(bad)}（只能标到这一批最后一个动作为止）`);
+    if (bad.length) throw new OpError(this.msg('ops.opLabel.2', { bad: ranges(bad) }));
     const why = text(o.why).trim();
     if (!why) {
       const miss = acts.filter((i) => !this.labels.get(i)?.why);
-      if (miss.length) throw new OpError(`动作 ${ranges(miss)} 还没有理由，要写 why`);
+      if (miss.length) throw new OpError(this.msg('ops.opLabel.1', { miss: ranges(miss) }));
     }
     for (const i of acts) {
       const next: Row = { action: i, goal, why: why || this.labels.get(i)!.why };
@@ -489,19 +521,20 @@ export class GoalTree {
   }
 
   private opAdd(o: Row) {
-    checkText(o);
+    checkText(o, this.language);
     const nid = o.id;
-    if (typeof nid !== 'string' || !nid.trim()) throw new OpError('没有写 id');
-    if (this.goals.has(nid) || this.cons.has(nid)) throw new OpError(`${nid} 已经存在；改它用 set`);
-    if (this.used.has(nid)) throw new OpError(`${nid} 以前用过、已经删掉，新目标要用新 id`);
-    if (!text(o.name).trim()) throw new OpError('没有写 name');
+    if (typeof nid !== 'string' || !nid.trim()) throw new OpError(this.msg('ops.opAdd.4'));
+    if (this.goals.has(nid) || this.cons.has(nid))
+      throw new OpError(this.msg('ops.opAdd.3', { nid }));
+    if (this.used.has(nid)) throw new OpError(this.msg('ops.opAdd.2', { nid }));
+    if (!text(o.name).trim()) throw new OpError(this.msg('ops.opAdd.1'));
     const isC = !!o.constraint;
     const p = o.parent ?? null;
     if (p !== null) {
       if (typeof p !== 'string' || !this.goals.has(p))
-        throw new OpError(`父目标 ${text(p)} 不存在`);
+        throw new OpError(this.msg('ops.opSet.3', { p: text(p) }));
       if (isC && this.goals.get(p)!.parent != null)
-        throw new OpError(`约束的 parent 只能是根目标，${p} 不是根目标`);
+        throw new OpError(this.msg('ops.opSet.2', { p }));
     }
     const n: Row = { id: nid };
     for (const [k, v] of Object.entries(o)) {
@@ -517,22 +550,21 @@ export class GoalTree {
   }
 
   private opSet(o: Row) {
-    checkText(o);
+    checkText(o, this.language);
     const nid = o.id as string;
     const [n, isC] = this.node(nid);
     const fields = Object.entries(o).filter(([k]) => k !== 'op' && k !== 'id');
-    if (!fields.length) throw new OpError('没有写要改的字段');
-    if ('name' in o && !text(o.name).trim()) throw new OpError('name 不能为空');
+    if (!fields.length) throw new OpError(this.msg('ops.opSet.5'));
+    if ('name' in o && !text(o.name).trim()) throw new OpError(this.msg('ops.opSet.4'));
     if ('parent' in o && o.parent != null) {
       const p = o.parent;
       if (typeof p !== 'string' || !this.goals.has(p))
-        throw new OpError(`父目标 ${text(p)} 不存在`);
-      if (this.lockedRoots.has(nid)) throw new OpError(ROOT_LOCKED(nid));
+        throw new OpError(this.msg('ops.opSet.3', { p: text(p) }));
+      if (this.lockedRoots.has(nid)) throw new OpError(ROOT_LOCKED(nid, this.language));
       if (isC) {
-        if (this.goals.get(p)!.parent != null)
-          throw new OpError(`约束的 parent 只能是根目标，${p} 不是根目标`);
+        if (this.goals.get(p)!.parent != null) throw new OpError(this.msg('ops.opSet.2', { p }));
       } else if (p === nid || this.ancestors(p).includes(nid))
-        throw new OpError(`把 ${nid} 放到 ${p} 下面会让父子关系成环`);
+        throw new OpError(this.msg('ops.opSet.1', { nid, p }));
     }
     for (const [k, v] of fields) {
       if (k === 'versions' || k === 'clarifies') continue;
@@ -554,8 +586,8 @@ export class GoalTree {
     const bad = fields.map(([k]) => k).filter((k) => !isList(k));
     if (!fields.length || bad.length)
       throw new OpError(
-        `push 只能往 ${LIST_FIELDS.join('、')} 里加` +
-          (bad.length ? `，不认 ${bad.join('、')}` : ''),
+        this.msg('ops.opPush.2', { p: LIST_FIELDS.join(this.p.enum) }) +
+          (bad.length ? this.msg('ops.opPush.1', { p: bad.join(this.p.enum) }) : ''),
       );
     for (const [k, v] of fields) {
       const list = GoalTree.list(n, k);
@@ -572,13 +604,15 @@ export class GoalTree {
   private picked(nid: string, fields: [string, unknown][], where: Row): [string, Item][] {
     const bad = fields.map(([k]) => k).filter((k) => !isList(k));
     if (!fields.length || bad.length)
-      throw new OpError(`只能指 ${LIST_FIELDS.join('、')} 里的条目`);
+      throw new OpError(this.msg('ops.picked.2', { p: LIST_FIELDS.join(this.p.enum) }));
     const out: [string, Item][] = [];
     for (const [k, nums] of fields)
       for (const num of Array.isArray(nums) ? nums : [nums]) {
         const it = this.item(nid, k, num);
         if (!((where[k] as Item[] | undefined) ?? []).includes(it))
-          throw new OpError(`${nid} 的 ${k} 第 ${text(num)} 条已经不在 ${text(where.id)} 上`);
+          throw new OpError(
+            this.msg('ops.picked.1', { nid, k, num: text(num), id: text(where.id) }),
+          );
         out.push([k, it]);
       }
     return out;
@@ -601,7 +635,7 @@ export class GoalTree {
       b = o.to as string;
     const [na] = this.node(a),
       [nb] = this.node(b);
-    if (a === b) throw new OpError('from 和 to 是同一个');
+    if (a === b) throw new OpError(this.msg('ops.opMove.1'));
     const fields = Object.entries(o).filter(([k]) => !['op', 'from', 'to'].includes(k));
     for (const [k, it] of this.picked(a, fields, na)) {
       GoalTree.remove(na, k, it);
@@ -614,9 +648,9 @@ export class GoalTree {
       b = o.into as string;
     const [na, ca] = this.node(a),
       [nb, cb] = this.node(b);
-    if (a === b) throw new OpError('from 和 into 是同一个');
-    if (ca !== cb) throw new OpError('目标和约束不能合并');
-    if (this.lockedRoots.has(a)) throw new OpError(ROOT_LOCKED(a));
+    if (a === b) throw new OpError(this.msg('ops.opMerge.2'));
+    if (ca !== cb) throw new OpError(this.msg('ops.opMerge.1'));
+    if (this.lockedRoots.has(a)) throw new OpError(ROOT_LOCKED(a, this.language));
     if (!ca && this.ancestors(b).includes(a)) nb.parent = na.parent ?? null;
     for (const g of this.goals.values()) if (g.parent === a) g.parent = b;
     for (const l of this.labels.values()) if (l.goal === a) l.goal = b;
@@ -659,17 +693,17 @@ export class GoalTree {
   private opDelete(o: Row) {
     const nid = o.id as string;
     const [, isC] = this.node(nid);
-    if (this.lockedRoots.has(nid)) throw new OpError(ROOT_LOCKED(nid));
+    if (this.lockedRoots.has(nid)) throw new OpError(ROOT_LOCKED(nid, this.language));
     const acts = [...this.labels].filter(([, l]) => l.goal === nid).map(([i]) => i);
     const kids = [...this.goals].filter(([, x]) => x.parent === nid).map(([g]) => g);
     if (acts.length || kids.length)
       throw new OpError(
-        `${nid} 上还有` +
+        this.msg('ops.opDelete.4', { nid }) +
           [
-            ...(acts.length ? [`动作 ${ranges(acts)}`] : []),
-            ...(kids.length ? [`子目标 ${kids.join(' ')}`] : []),
-          ].join('、') +
-          '；先用 label、set 挪走，或者用 merge',
+            ...(acts.length ? [this.msg('ops.opDelete.3', { acts: ranges(acts) })] : []),
+            ...(kids.length ? [this.msg('ops.opDelete.2', { p: kids.join(' ') })] : []),
+          ].join(this.p.enum) +
+          this.msg('ops.opDelete.1'),
       );
     this.order = this.order.filter((x) => x.before !== nid && x.after !== nid);
     this.uncertain = this.uncertain.filter((u) => {
@@ -685,8 +719,9 @@ export class GoalTree {
     const a = o.before,
       b = o.after;
     for (const x of [a, b])
-      if (typeof x !== 'string' || !this.goals.has(x)) throw new OpError(`目标 ${text(x)} 不存在`);
-    if (a === b) throw new OpError('before 和 after 是同一个');
+      if (typeof x !== 'string' || !this.goals.has(x))
+        throw new OpError(this.msg('ops.opOrder.2', { x: text(x) }));
+    if (a === b) throw new OpError(this.msg('ops.opOrder.1'));
     const existing = this.order.find((x) => x.before === a && x.after === b);
     if (existing) {
       if (o.why) existing.why = o.why;
@@ -698,13 +733,15 @@ export class GoalTree {
   private opUnorder(o: Row) {
     const keep = this.order.filter((x) => !(x.before === o.before && x.after === o.after));
     if (keep.length === this.order.length)
-      throw new OpError(`没有 ${text(o.before)} → ${text(o.after)} 这条先后关系`);
+      throw new OpError(
+        this.msg('ops.opUnorder.1', { before: text(o.before), after: text(o.after) }),
+      );
     this.order = keep;
   }
 
   private opUncertain(o: Row) {
     const u = Object.fromEntries(Object.entries(o).filter(([k]) => k !== 'op'));
-    if (!u.chosen && !u.why) throw new OpError('要写 chosen、alternative 和 why');
+    if (!u.chosen && !u.why) throw new OpError(this.msg('ops.opUncertain.1'));
     this.uncertain.push(new Item(u));
   }
 
@@ -722,9 +759,9 @@ export class GoalTree {
         num < 1 ||
         num > this.numberedU.length
       )
-        throw new OpError(`没有 u${text(num)} 这一条`);
+        throw new OpError(this.msg('ops.opResolve.2', { num: text(num) }));
       const it = this.numberedU[num - 1]!;
-      if (!this.uncertain.includes(it)) throw new OpError(`u${num} 已经去掉了`);
+      if (!this.uncertain.includes(it)) throw new OpError(this.msg('ops.opResolve.1', { num }));
       picked.push(it);
     }
     this.uncertain = this.uncertain.filter((x) => !picked.includes(x));
@@ -732,7 +769,7 @@ export class GoalTree {
 
   private opChange(o: Row) {
     const c = Object.fromEntries(Object.entries(o).filter(([k]) => k !== 'op'));
-    if (!c.change) throw new OpError('没有写 change');
+    if (!c.change) throw new OpError(this.msg('ops.opChange.1'));
     this.changes.push(c);
   }
 
@@ -746,14 +783,14 @@ export class GoalTree {
 
   /** Overwrite the run-wide memo that later batches see in the working brief. */
   private opBrief(o: Row) {
-    const t = o.text;
-    if (t == null) {
+    const memo = o.text;
+    if (memo == null) {
       delete this.extra.brief;
       return;
     }
-    if (typeof t !== 'string') throw new OpError('brief 的 text 要写成一段文字');
+    if (typeof memo !== 'string') throw new OpError(this.msg('ops.opBrief.1'));
     const clean = Array.from(
-      splitLines(t.trim())
+      splitLines(memo.trim())
         .filter((l) => l.trim())
         .map((l) => l.trimEnd())
         .join('\n'),
@@ -797,13 +834,16 @@ export class GoalTree {
 
 // ---------- compact view for the labeler ----------
 
-function evOne(e: unknown): string {
+function evOne(e: unknown, language: MessageLanguage = 'zh'): string {
   if (!isRow(e)) return oneLine(e);
-  const src = e.material ? `材料 ${text(e.material)}` : `动作 ${text(e.action)}`;
+  const src = e.material
+    ? t('ops.src.2', { material: text(e.material) }, language)
+    : t('ops.src.1', { action: text(e.action) }, language);
   const q = oneLine(e.quote);
-  return q ? `${src}「${q}」` : src;
+  return q ? `${src}${punct(language).quote(q)}` : src;
 }
-const evText = (ev: unknown) => (Array.isArray(ev) ? ev.map(evOne).join('；') : '');
+const evText = (ev: unknown, language: MessageLanguage = 'zh') =>
+  Array.isArray(ev) ? ev.map((e) => evOne(e, language)).join(punct(language).semi) : '';
 
 /** Files written by a grouped Write/Edit action, from its description. */
 export function actionWrites(description: string): string[] {
@@ -812,8 +852,15 @@ export function actionWrites(description: string): string[] {
 }
 
 /** The tree from labels.json and progress from state.json, as an indented list. */
-export function renderTree(tree: GoalTree, writes: ReadonlyMap<number, readonly string[]>): string {
-  if (!tree.goals.size && !tree.cons.size) return '（还没有目标）';
+export function renderTree(
+  tree: GoalTree,
+  writes: ReadonlyMap<number, readonly string[]>,
+  language: MessageLanguage = tree.language,
+): string {
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
+  const p = punct(language);
+  if (!tree.goals.size && !tree.cons.size) return msg('ops.text.1');
   const direct = tree.direct(),
     out: string[] = [];
   const files = (nid: string) => [
@@ -822,24 +869,24 @@ export function renderTree(tree: GoalTree, writes: ReadonlyMap<number, readonly 
   const body = (n: Row, pad: string) => {
     const nid = n.id as string,
       rows: string[] = [];
-    if (n.summary) rows.push(`说明：${oneLine(n.summary)}`);
+    if (n.summary) rows.push(msg('ops.hotBody.8', { summary: oneLine(n.summary) }));
     const prog = tree.state.get(nid)?.progress;
-    if (prog) rows.push(`进展：${oneLine(prog)}`);
+    if (prog) rows.push(msg('ops.hotBody.7', { prog: oneLine(prog) }));
     for (const [f, title] of [
-      ['requires', '要求'],
-      ['incidents', '意外'],
-      ['skipped', '跳过的阶段'],
+      ['requires', msg('ops.hotBody.6')],
+      ['incidents', msg('ops.hotBody.5')],
+      ['skipped', msg('ops.hotBody.4')],
     ] as const) {
       const items = (n[f] as Item[] | undefined) ?? [];
       if (!items.length) continue;
-      rows.push(`${title}：`);
+      rows.push(`${title}${p.colon}`);
       items.forEach((it, j) => {
         const x = it.v;
         if (isRow(x)) {
           const tail = x.evidence
-            ? `〔${evText(x.evidence)}〕`
+            ? p.brackets(evText(x.evidence, language))
             : x.action != null
-              ? `（动作 ${text(x.action)}）`
+              ? msg('ops.tail.1', { action: text(x.action) })
               : '';
           rows.push(`  ${j + 1}. ${oneLine(x.text)}${tail}`);
         } else rows.push(`  ${j + 1}. ${oneLine(x)}`);
@@ -847,15 +894,15 @@ export function renderTree(tree: GoalTree, writes: ReadonlyMap<number, readonly 
     }
     const evs = ((n.evidence as Item[] | undefined) ?? []).map((it) => it.v);
     if (evs.length) {
-      rows.push('依据：');
-      evs.forEach((e, j) => rows.push(`  ${j + 1}. ${evOne(e)}`));
+      rows.push(msg('ops.hotBody.3'));
+      evs.forEach((e, j) => rows.push(`  ${j + 1}. ${evOne(e, language)}`));
     }
     const acts = [...(direct.get(nid) ?? [])].sort((a, b) => a - b);
     if (acts.length) {
       const w = files(nid);
       rows.push(
-        `直接动作 ${acts.length} 个：${ranges(acts)}` +
-          (w.length ? `；写出：${w.slice(0, 6).join(', ')}` : ''),
+        msg('ops.hotBody.2', { length: acts.length, acts: ranges(acts) }) +
+          (w.length ? msg('ops.hotBody.1', { p: w.slice(0, 6).join(', ') }) : ''),
       );
     }
     out.push(...rows.map((r) => `${pad}  ${r}`));
@@ -863,26 +910,32 @@ export function renderTree(tree: GoalTree, writes: ReadonlyMap<number, readonly 
   const order = tree.sortedIds(),
     depth = new Map<string, number>();
   for (const gid of order) {
-    const p = tree.goals.get(gid)!.parent;
-    depth.set(gid, typeof p === 'string' && tree.goals.has(p) ? (depth.get(p) ?? -1) + 1 : 0);
+    const par = tree.goals.get(gid)!.parent;
+    depth.set(gid, typeof par === 'string' && tree.goals.has(par) ? (depth.get(par) ?? -1) + 1 : 0);
   }
   for (const gid of order) {
     const g = tree.goals.get(gid)!;
     const tags = [
-      ['失败', g.status === 'failed'],
-      ['主线之外', !!g.side],
-      ['未实现', !!g.unrealized],
+      [msg('ops.tags.3'), g.status === 'failed'],
+      [msg('ops.tags.2'), !!g.side],
+      [msg('ops.tags.1'), !!g.unrealized],
     ]
       .filter(([, on]) => on)
-      .map(([t]) => t);
+      .map(([label]) => label);
     const pad = '  '.repeat(depth.get(gid)!);
     out.push(
-      `${pad}- **${gid}** ${oneLine(g.name)}` + (tags.length ? `（${tags.join('，')}）` : ''),
+      `${pad}- **${gid}** ${oneLine(g.name)}` + (tags.length ? p.parens(tags.join(p.comma)) : ''),
     );
     body(g, pad);
   }
   for (const [cid, c] of tree.cons) {
-    out.push(`- 约束 **${cid}** ${oneLine(c.name)}${c.parent ? `（属于 ${text(c.parent)}）` : ''}`);
+    out.push(
+      msg('ops.renderCompactTree.2', {
+        cid,
+        name: oneLine(c.name),
+        p: c.parent ? msg('ops.renderCompactTree.1', { parent: text(c.parent) }) : '',
+      }),
+    );
     body(c, '');
   }
   return out.join('\n');
@@ -891,13 +944,18 @@ export function renderTree(tree: GoalTree, writes: ReadonlyMap<number, readonly 
 const head = (s: string, n: number) => Array.from(s).slice(0, n).join('');
 
 /** Long evidence lists show the first and last entries with their original numbers for drop/move. */
-function evidenceCapped(evs: unknown[], capHead = 1, capTail = 4): string[] {
+function evidenceCapped(
+  evs: unknown[],
+  capHead = 1,
+  capTail = 4,
+  language: MessageLanguage = 'zh',
+): string[] {
   const n = evs.length;
-  if (n <= capHead + capTail + 1) return evs.map((e, j) => `  ${j + 1}. ${evOne(e)}`);
+  if (n <= capHead + capTail + 1) return evs.map((e, j) => `  ${j + 1}. ${evOne(e, language)}`);
   const rows: string[] = [];
-  for (let j = 1; j <= capHead; j++) rows.push(`  ${j}. ${evOne(evs[j - 1])}`);
-  rows.push(`  …（中间略去 ${n - capHead - capTail} 条依据）`);
-  for (let j = n - capTail + 1; j <= n; j++) rows.push(`  ${j}. ${evOne(evs[j - 1])}`);
+  for (let j = 1; j <= capHead; j++) rows.push(`  ${j}. ${evOne(evs[j - 1], language)}`);
+  rows.push(t('ops.evidenceCapped.1', { p: n - capHead - capTail }, language));
+  for (let j = n - capTail + 1; j <= n; j++) rows.push(`  ${j}. ${evOne(evs[j - 1], language)}`);
   return rows;
 }
 
@@ -920,9 +978,13 @@ export function renderCompactTree(
   writes: ReadonlyMap<number, readonly string[]>,
   curStart: number,
   hotWindow = 48,
+  language: MessageLanguage = tree.language,
 ): CompactTree {
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
+  const p = punct(language);
   if (!tree.goals.size && !tree.cons.size)
-    return { text: '（还没有目标）', visible: new Set(), coldRoots: new Set() };
+    return { text: msg('ops.text.1'), visible: new Set(), coldRoots: new Set() };
   const direct = tree.direct();
   const order = tree.sortedIds();
   const kids = new Map<string | null, string[]>();
@@ -985,17 +1047,18 @@ export function renderCompactTree(
   const hotBody = (n: Row, pad: string) => {
     const nid = n.id as string,
       rows: string[] = [];
-    if (n.summary) rows.push(`说明：${oneLine(n.summary)}`);
+    if (n.summary) rows.push(msg('ops.hotBody.8', { summary: oneLine(n.summary) }));
     const prog = tree.state.get(nid)?.progress;
-    if (prog && oneLine(prog) !== oneLine(n.summary)) rows.push(`进展：${oneLine(prog)}`);
+    if (prog && oneLine(prog) !== oneLine(n.summary))
+      rows.push(msg('ops.hotBody.7', { prog: oneLine(prog) }));
     for (const [f, title] of [
-      ['requires', '要求'],
-      ['incidents', '意外'],
-      ['skipped', '跳过的阶段'],
+      ['requires', msg('ops.hotBody.6')],
+      ['incidents', msg('ops.hotBody.5')],
+      ['skipped', msg('ops.hotBody.4')],
     ] as const) {
       const items = (n[f] as Item[] | undefined) ?? [];
       if (!items.length) continue;
-      rows.push(`${title}：`);
+      rows.push(`${title}${p.colon}`);
       const compact = f === 'requires' && items.length >= 4;
       items.forEach((it, j) => {
         const x = it.v;
@@ -1005,21 +1068,21 @@ export function renderCompactTree(
           compact && j + 1 < items.length - 1
             ? ''
             : ev.length
-              ? `〔${evText(ev)}〕`
+              ? p.brackets(evText(ev, language))
               : x.action != null
-                ? `（动作 ${text(x.action)}）`
+                ? msg('ops.tail.1', { action: text(x.action) })
                 : '';
         rows.push(`  ${j + 1}. ${oneLine(x.text)}${tail}`);
       });
     }
     const evs = ((n.evidence as Item[] | undefined) ?? []).map((it) => it.v);
-    if (evs.length) rows.push('依据：', ...evidenceCapped(evs, 1, 2));
+    if (evs.length) rows.push(msg('ops.hotBody.3'), ...evidenceCapped(evs, 1, 2, language));
     const acts = [...(direct.get(nid) ?? [])].sort((a, b) => a - b);
     if (acts.length) {
       const w = files(nid);
       rows.push(
-        `直接动作 ${acts.length} 个：${ranges(acts)}` +
-          (w.length ? `；写出：${w.slice(0, 4).join(', ')}` : ''),
+        msg('ops.hotBody.2', { length: acts.length, acts: ranges(acts) }) +
+          (w.length ? msg('ops.hotBody.1', { p: w.slice(0, 4).join(', ') }) : ''),
       );
     }
     out.push(...rows.map((r) => `${pad}  ${r}`));
@@ -1029,26 +1092,26 @@ export function renderCompactTree(
     visible.add(gid);
     const pad = '  '.repeat(d);
     const tags = [
-      ['失败', g.status === 'failed'],
-      ['主线之外', !!g.side],
-      ['未实现', !!g.unrealized],
+      [msg('ops.tags.3'), g.status === 'failed'],
+      [msg('ops.tags.2'), !!g.side],
+      [msg('ops.tags.1'), !!g.unrealized],
     ]
       .filter(([, on]) => on)
-      .map(([t]) => t);
-    const tag = tags.length ? `（${tags.join('，')}）` : '';
+      .map(([label]) => label);
+    const tag = tags.length ? p.parens(tags.join(p.comma)) : '';
     const sa = subActs.get(gid) ?? [];
-    const span = sa.length ? `动作 ${sa[0]}–${sa.at(-1)}` : '暂无动作';
+    const span = sa.length ? msg('ops.span.2', { p: sa[0], p2: sa.at(-1) }) : msg('ops.span.1');
     const brief = head(oneLine(g.summary || tree.state.get(gid)?.progress || ''), 115);
     const dc = descCount.get(gid) ?? 0;
     const line = `${pad}- **${gid}** ${oneLine(g.name)}${tag}`;
     if (coldRoots.has(gid)) {
-      const note = dc ? `[已归档根目标，含 ${dc} 个子目标，${span}]` : `[已归档根目标，${span}]`;
-      out.push(`${line} ${note}` + (brief ? `｜结果：${brief}` : ''));
+      const note = dc ? msg('ops.note.4', { dc, span }) : msg('ops.note.3', { span });
+      out.push(`${line} ${note}` + (brief ? msg('ops.walk.2', { brief }) : ''));
       return;
     }
     if (!hot.has(gid)) {
-      const note = dc ? `[已折叠 ${dc} 个子目标，${span}]` : `[已静默，${span}]`;
-      out.push(`${line} ${note}` + (brief ? `｜说明：${brief}` : ''));
+      const note = dc ? msg('ops.note.2', { dc, span }) : msg('ops.note.1', { span });
+      out.push(`${line} ${note}` + (brief ? msg('ops.walk.1', { brief }) : ''));
       return;
     }
     out.push(line);
@@ -1058,7 +1121,13 @@ export function renderCompactTree(
   for (const r of roots) walk(r, 0);
   for (const [cid, c] of tree.cons) {
     if (coldRoots.has(c.parent as string)) continue;
-    out.push(`- 约束 **${cid}** ${oneLine(c.name)}${c.parent ? `（属于 ${text(c.parent)}）` : ''}`);
+    out.push(
+      msg('ops.renderCompactTree.2', {
+        cid,
+        name: oneLine(c.name),
+        p: c.parent ? msg('ops.renderCompactTree.1', { parent: text(c.parent) }) : '',
+      }),
+    );
     hotBody(c, '');
   }
   return { text: out.join('\n'), visible, coldRoots };
@@ -1068,6 +1137,7 @@ export interface RestOptions {
   /** Show only precedence between goals both visible in the folded tree. */
   readonly visible?: ReadonlySet<string>;
   readonly uncertain?: boolean;
+  readonly language?: MessageLanguage;
 }
 
 /** Assignment reasons before `upto` (exclusive); before `since` only pending ones. Order, uncertainty. */
@@ -1077,21 +1147,21 @@ export function renderRest(
   since = 0,
   options: RestOptions = {},
 ): string[] {
+  const language = options.language ?? tree.language;
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
+  const p = punct(language);
   const out: string[] = [];
   const labs = [...tree.labels.keys()]
     .sort((a, b) => a - b)
     .filter((i) => i < upto && (i >= since || tree.labels.get(i)!.pending))
     .map((i) => tree.labels.get(i)!);
   if (labs.length || since > 1) {
-    out.push('## 已标的动作', '', '每行：动作编号 → 目标：理由。“待定”的还在等证据。', '');
-    if (since > 1)
-      out.push(
-        `动作 ${since - 1} 及以前的理由略去（待定的除外），归属见目标树里各目标的动作范围。`,
-        '',
-      );
+    out.push(msg('ops.renderRest.7'), '', msg('ops.renderRest.6'), '');
+    if (since > 1) out.push(msg('ops.renderRest.5', { p: since - 1 }), '');
     for (const l of labs) {
-      const pend = l.pending ? `（待定，在等：${oneLine(l.pending)}）` : '';
-      out.push(`${text(l.action)} → ${text(l.goal ?? 'None')}${pend}：${oneLine(l.why)}`);
+      const pend = l.pending ? msg('ops.pend.1', { pending: oneLine(l.pending) }) : '';
+      out.push(`${text(l.action)} → ${text(l.goal ?? 'None')}${pend}${p.colon}${oneLine(l.why)}`);
     }
     out.push('');
   }
@@ -1100,17 +1170,24 @@ export function renderRest(
     (o) => !visible || (visible.has(o.before as string) && visible.has(o.after as string)),
   );
   if (order.length) {
-    out.push('## 先后关系', '');
-    for (const o of order) out.push(`- ${text(o.before)} → ${text(o.after)}：${oneLine(o.why)}`);
+    out.push(msg('ops.renderRest.4'), '');
+    for (const o of order)
+      out.push(`- ${text(o.before)} → ${text(o.after)}${p.colon}${oneLine(o.why)}`);
     out.push('');
   }
   if ((options.uncertain ?? true) && tree.uncertain.length) {
-    out.push('## 拿不准的地方', '', '编号供 resolve 用。', '');
+    out.push(msg('ops.renderRest.3'), '', msg('ops.renderRest.2'), '');
     tree.uncertain.forEach((u, j) => {
       const x = isRow(u.v) ? u.v : {};
-      const about = Array.isArray(x.about) ? x.about.map(text).join('、') : '';
+      const about = Array.isArray(x.about) ? x.about.map(text).join(p.enum) : '';
       out.push(
-        `u${j + 1}. 关于 ${about}：选了 ${oneLine(x.chosen)}；另一种：${oneLine(x.alternative)}；理由：${oneLine(x.why)}`,
+        msg('ops.renderRest.1', {
+          p: j + 1,
+          about,
+          chosen: oneLine(x.chosen),
+          alternative: oneLine(x.alternative),
+          why: oneLine(x.why),
+        }),
       );
     });
     out.push('');
@@ -1119,7 +1196,8 @@ export function renderRest(
 }
 
 /** Suggested new ids: each prefix continues after its largest used number. */
-export function nextIds(tree: GoalTree): string {
+export function nextIds(tree: GoalTree, language: MessageLanguage = tree.language): string {
+  const p = punct(language);
   const top = new Map<string, number>();
   for (const nid of tree.used) {
     const m = /^([A-Za-z]+)(\d+)$/u.exec(nid);
@@ -1137,11 +1215,11 @@ export function nextIds(tree: GoalTree): string {
     });
   const hint = [...top]
     .sort(([a], [b]) => (a < b ? -1 : 1))
-    .map(([p, n]) => `${p}${n + 1}`)
-    .join('、');
+    .map(([prefix, n]) => `${prefix}${n + 1}`)
+    .join(p.enum);
   return (
-    `新建时 id 接着往下编：${hint}。` +
-    (gone.length ? `删掉过的 id 不再用：${gone.join('、')}。` : '')
+    t('ops.nextIds.2', { hint }, language) +
+    (gone.length ? t('ops.nextIds.1', { p: gone.join(p.enum) }, language) : '')
   );
 }
 
@@ -1149,10 +1227,39 @@ export function nextIds(tree: GoalTree): string {
 
 type ActionList = 'unlabeled' | 'repeated' | 'unknown' | 'onRoot';
 
+export type LabelIssueCode =
+  | 'duplicate-id'
+  | 'missing-parent'
+  | 'missing-name'
+  | 'cycle'
+  | 'unlabeled'
+  | 'repeated'
+  | 'unknown'
+  | 'shared-id'
+  | 'unknown-goal'
+  | 'missing-why'
+  | 'quote-unknown-action'
+  | 'quote-mismatch'
+  | 'missing-evidence'
+  | 'empty-requirement'
+  | 'requirement-missing-evidence'
+  | 'non-root-side'
+  | 'invalid-status'
+  | 'no-actions'
+  | 'unrealized-with-actions'
+  | 'order-unknown-goal'
+  | 'order-ancestry'
+  | 'order-different-parent'
+  | 'order-inverted'
+  | 'constraint-missing-parent'
+  | 'constraint-non-root-parent'
+  | 'on-root';
+
 export interface LabelIssue {
   readonly req: number;
   readonly target: string;
   readonly problem: string;
+  readonly code?: LabelIssueCode;
   /** Goals and constraints the issue is about. */
   readonly goals?: readonly string[];
   /** Actions the issue is about. */
@@ -1161,41 +1268,69 @@ export interface LabelIssue {
   readonly list?: ActionList;
 }
 
-const LIST_TEXT: Record<ActionList, (a: readonly number[]) => string> = {
-  unlabeled: (a) => `${a.length} 个动作没有标注：${JSON.stringify(a)}`,
-  repeated: (a) => `这些动作被标了不止一次：${JSON.stringify(a)}`,
-  unknown: (a) => `标注里有不存在的动作编号：${JSON.stringify(a)}`,
-  onRoot: (a) =>
-    `根目标上直接挂了这些动作：${JSON.stringify(a)}。弄清整个任务的动作应归到弄清任务的那一块；不是这类的，标到它直接推进的目标，并在理由里说明`,
+const LIST_TEXT: Record<ActionList, (a: readonly number[], language: MessageLanguage) => string> = {
+  unlabeled: (a, language) =>
+    t('ops.unlabeled.1', { length: a.length, a: JSON.stringify(a) }, language),
+  repeated: (a, language) => t('ops.repeated.1', { a: JSON.stringify(a) }, language),
+  unknown: (a, language) => t('ops.unknown.1', { a: JSON.stringify(a) }, language),
+  onRoot: (a, language) => t('ops.onRoot.1', { a: JSON.stringify(a) }, language),
+};
+
+const LIST_CODE: Record<ActionList, LabelIssueCode> = {
+  unlabeled: 'unlabeled',
+  repeated: 'repeated',
+  unknown: 'unknown',
+  onRoot: 'on-root',
 };
 
 /** The same list issue limited to `actions`. */
-export function narrowIssue(x: LabelIssue, actions: readonly number[]): LabelIssue {
-  return x.list ? { ...x, actions, problem: LIST_TEXT[x.list](actions) } : x;
+export function narrowIssue(
+  x: LabelIssue,
+  actions: readonly number[],
+  language: MessageLanguage = 'zh',
+): LabelIssue {
+  return x.list ? { ...x, actions, problem: LIST_TEXT[x.list](actions, language) } : x;
 }
 
-export function checkLabels(actions: readonly Action[], L: WorkingLabels): LabelIssue[] {
+export function checkLabels(
+  actions: readonly Action[],
+  L: WorkingLabels,
+  language: MessageLanguage = 'zh',
+): LabelIssue[] {
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
   const issues: LabelIssue[] = [];
   const add = (
     req: number,
+    code: LabelIssueCode,
     target: string,
     problem: string,
     about: Pick<LabelIssue, 'goals' | 'actions'> = {},
-  ) => issues.push({ req, target, problem, ...about });
+  ) => issues.push({ req, code, target, problem, ...about });
   const addList = (req: number, list: ActionList, a: readonly number[]) =>
-    issues.push({ req, target: 'labels', problem: LIST_TEXT[list](a), actions: a, list });
+    issues.push({
+      req,
+      code: LIST_CODE[list],
+      target: 'labels',
+      problem: LIST_TEXT[list](a, language),
+      actions: a,
+      list,
+    });
   const acts = new Map(actions.map((a, i) => [i + 1, a]));
   const goals = L.goals ?? [];
   const ids = goals.map((g) => g.id);
   const counts = new Map<unknown, number>();
   for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
   for (const [gid, n] of counts)
-    if (n > 1) add(0, text(gid), `目标 id 重复 ${n} 次`, { goals: [text(gid)] });
+    if (n > 1)
+      add(0, 'duplicate-id', text(gid), msg('ops.checkLabels.19', { n }), { goals: [text(gid)] });
   const G = new Map(goals.filter((g) => g.id).map((g) => [g.id as string, g]));
   for (const g of goals) {
     if (g.parent != null && !G.has(g.parent as string))
-      add(2, text(g.id), `父目标 ${text(g.parent)} 不存在`, { goals: [text(g.id)] });
-    if (!norm(g.name)) add(1, text(g.id), '目标没有名字');
+      add(2, 'missing-parent', text(g.id), msg('ops.checkLabels.18', { parent: text(g.parent) }), {
+        goals: [text(g.id)],
+      });
+    if (!norm(g.name)) add(1, 'missing-name', text(g.id), msg('ops.checkLabels.17'));
   }
   const ancestors = (gid: string): string[] | null => {
     const seen: string[] = [];
@@ -1208,7 +1343,8 @@ export function checkLabels(actions: readonly Action[], L: WorkingLabels): Label
     return seen;
   };
   for (const gid of G.keys())
-    if (ancestors(gid) === null) add(2, gid, '父子关系成环', { goals: [gid] });
+    if (ancestors(gid) === null)
+      add(2, 'cycle', gid, msg('ops.validateLabels.6'), { goals: [gid] });
   const labels = L.labels ?? [];
   const count = new Map<unknown, number>();
   for (const l of labels) count.set(l.action, (count.get(l.action) ?? 0) + 1);
@@ -1220,38 +1356,52 @@ export function checkLabels(actions: readonly Action[], L: WorkingLabels): Label
   if (unknown.length) addList(8, 'unknown', unknown);
   const C = new Map((L.constraints ?? []).filter((c) => c.id).map((c) => [c.id as string, c]));
   for (const cid of C.keys())
-    if (G.has(cid)) add(0, cid, '约束和目标用了同一个 id', { goals: [cid] });
+    if (G.has(cid)) add(0, 'shared-id', cid, msg('ops.checkLabels.16'), { goals: [cid] });
   for (const l of labels) {
     if (l.goal != null && !G.has(l.goal as string) && !C.has(l.goal as string))
-      add(8, `action ${text(l.action)}`, `标到了不存在的目标 ${text(l.goal)}`, {
-        actions: [l.action as number],
-      });
-    if (!norm(l.why)) add(9, `action ${text(l.action)}`, '标注没有理由');
+      add(
+        8,
+        'unknown-goal',
+        `action ${text(l.action)}`,
+        msg('ops.checkLabels.15', { goal: text(l.goal) }),
+        {
+          actions: [l.action as number],
+        },
+      );
+    if (!norm(l.why)) add(9, 'missing-why', `action ${text(l.action)}`, msg('ops.checkLabels.14'));
   }
   const quotes = (owner: string, ev: unknown, gid: string) => {
     for (const e of Array.isArray(ev) ? ev.filter(isRow) : []) {
       if ('material' in e) continue;
       const a = acts.get(e.action as number);
-      if (!a) add(6, owner, `依据引用了不存在的动作 ${text(e.action)}`, { goals: [gid] });
+      if (!a)
+        add(6, 'quote-unknown-action', owner, msg('ops.quotes.2', { action: text(e.action) }), {
+          goals: [gid],
+        });
       else if (e.quote && !norm(a.description).includes(norm(e.quote)))
-        add(6, owner, `引文在动作 ${text(e.action)} 里找不到：${text(e.quote).slice(0, 60)}`);
+        add(
+          6,
+          'quote-mismatch',
+          owner,
+          msg('ops.quotes.1', { action: text(e.action), p: text(e.quote).slice(0, 60) }),
+        );
     }
   };
   for (const g of [...goals, ...C.values()]) {
     const id = text(g.id);
     const ev = Array.isArray(g.evidence) ? g.evidence : [];
-    if (!ev.length) add(6, id, '没有依据');
+    if (!ev.length) add(6, 'missing-evidence', id, msg('ops.checkLabels.13'));
     quotes(id, ev, id);
     (Array.isArray(g.requires) ? g.requires : []).forEach((r: unknown, k: number) => {
       const row = isRow(r) ? r : { text: r };
-      if (!norm(row.text)) add(0, id, `第 ${k + 1} 条 requires 没有内容`);
+      if (!norm(row.text)) add(0, 'empty-requirement', id, msg('ops.checkLabels.12', { p: k + 1 }));
       if (!Array.isArray(row.evidence) || !row.evidence.length)
-        add(6, id, `第 ${k + 1} 条 requires 没有依据`);
+        add(6, 'requirement-missing-evidence', id, msg('ops.checkLabels.11', { p: k + 1 }));
       quotes(`${id} requires ${k + 1}`, row.evidence, id);
     });
-    if (g.side && g.parent != null) add(5, id, 'side 只能用在根上');
+    if (g.side && g.parent != null) add(5, 'non-root-side', id, msg('ops.checkLabels.10'));
     if (g.status != null && g.status !== 'failed')
-      add(0, id, `status 只能是 failed 或省略，现在是 ${text(g.status)}`);
+      add(0, 'invalid-status', id, msg('ops.checkLabels.9', { status: text(g.status) }));
   }
   const under = new Map<string, number>();
   for (const l of labels) {
@@ -1261,32 +1411,45 @@ export function checkLabels(actions: readonly Action[], L: WorkingLabels): Label
   for (const g of goals) {
     const n = under.get(g.id as string) ?? 0;
     if (!n && !g.unrealized)
-      add(7, text(g.id), '没有任何动作在推进这个目标，也没有标为未实现', {
+      add(7, 'no-actions', text(g.id), msg('ops.checkLabels.8'), {
         goals: [text(g.id)],
       });
-    if (n && g.unrealized) add(7, text(g.id), `标为未实现，但有 ${n} 个动作在推进它`);
+    if (n && g.unrealized)
+      add(7, 'unrealized-with-actions', text(g.id), msg('ops.checkLabels.7', { n }));
   }
   for (const o of L.order ?? []) {
     const a = o.before as string,
       b = o.after as string;
     const pair = { goals: [text(a), text(b)] };
     if (!G.has(a) || !G.has(b)) {
-      add(3, `${text(a)}->${text(b)}`, '先后关系里的目标不存在', pair);
+      add(3, 'order-unknown-goal', `${text(a)}->${text(b)}`, msg('ops.checkLabels.6'), pair);
       continue;
     }
     if ((ancestors(b) ?? []).includes(a) || (ancestors(a) ?? []).includes(b))
-      add(3, `${a}->${b}`, '先后关系连在了上下级之间；上下级只能是包含', pair);
-    else if (G.get(a)!.parent !== G.get(b)!.parent)
-      add(4, `${a}->${b}`, '先后关系连接的两个目标不在同一个父目标下', pair);
+      add(3, 'order-ancestry', `${a}->${b}`, msg('ops.checkLabels.5'), pair);
+    else if ((G.get(a)!.parent ?? null) !== (G.get(b)!.parent ?? null))
+      add(
+        4,
+        'order-different-parent',
+        `${a}->${b}`,
+        msg('ops.checkLabels.4', {
+          pa: text(G.get(a)!.parent ?? 'null'),
+          pb: text(G.get(b)!.parent ?? 'null'),
+        }),
+        pair,
+      );
     else if (ids.indexOf(a) > ids.indexOf(b))
-      add(4, `${a}->${b}`, '先后关系和 goals 里的排列顺序相反');
+      add(4, 'order-inverted', `${a}->${b}`, msg('ops.checkLabels.3'));
   }
   for (const [cid, c] of C) {
     const cp = c.parent;
     if (cp != null) {
-      if (!G.has(cp as string)) add(0, cid, `约束的父目标 ${text(cp)} 不存在`, { goals: [cid] });
+      if (!G.has(cp as string))
+        add(0, 'constraint-missing-parent', cid, msg('ops.checkLabels.2', { cp: text(cp) }), {
+          goals: [cid],
+        });
       else if (G.get(cp as string)!.parent != null)
-        add(0, cid, `约束的 parent 只能指向根目标，${text(cp)} 不是根目标`);
+        add(0, 'constraint-non-root-parent', cid, msg('ops.checkLabels.1', { cp: text(cp) }));
     }
   }
   const roots = new Set(goals.filter((g) => g.parent == null).map((g) => g.id));
@@ -1298,8 +1461,26 @@ export function checkLabels(actions: readonly Action[], L: WorkingLabels): Label
   return issues;
 }
 
-const HARD =
-  /id 重复|用了同一个 id|^父目标 .* 不存在|没有标注|标到了不存在的目标|不存在的动作编号|没有任何动作在推进|先后关系连接的两个目标不在同一个父目标下|先后关系连在了上下级之间/u;
+const BATCH_HARD_CODES: ReadonlySet<LabelIssueCode> = new Set([
+  'duplicate-id',
+  'missing-parent',
+  'unlabeled',
+  'unknown',
+  'shared-id',
+  'unknown-goal',
+  'quote-unknown-action',
+  'no-actions',
+  'order-ancestry',
+  'order-different-parent',
+]);
+
+export const REORG_HARD_CODES: ReadonlySet<LabelIssueCode> = new Set([
+  ...BATCH_HARD_CODES,
+  'cycle',
+  'order-unknown-goal',
+  'constraint-missing-parent',
+  'on-root',
+]);
 
 /** Hard issues break the next batch and go back to the labeler; soft ones are only recorded. */
 export function validateLabels(
@@ -1309,27 +1490,32 @@ export function validateLabels(
   changes: readonly Row[],
   last: boolean,
   previousIds: ReadonlySet<string>,
+  language: MessageLanguage = 'zh',
 ): { hard: string[]; soft: string[] } {
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
   const hard: string[] = [],
     soft: string[] = [];
   const ids = new Set([...L.goals, ...(L.constraints ?? [])].map((g) => g.id as string));
-  const found = checkLabels(actions, L);
-  const cyc = found.filter((x) => x.problem === '父子关系成环').map((x) => x.target);
-  if (cyc.length) hard.push(`父子关系成环（涉及 ${cyc.sort().join(' ')}）`);
+  const found = checkLabels(actions, L, language);
+  const cyc = found.filter((x) => x.code === 'cycle').map((x) => x.target);
+  if (cyc.length) hard.push(msg('ops.validateLabels.7', { p: cyc.sort().join(' ') }));
   for (const x of found) {
-    if (x.problem === '父子关系成环') continue;
-    (HARD.test(x.problem) ? hard : soft).push(`[要求 ${x.req}] ${x.target}：${x.problem}`);
+    if (x.code === 'cycle') continue;
+    (x.code && BATCH_HARD_CODES.has(x.code) ? hard : soft).push(
+      msg('ops.validateLabels.5', { req: x.req, target: x.target, problem: x.problem }),
+    );
   }
-  for (const gid of [...ids].sort()) if (!(gid in state)) soft.push(`state.json 里没有 ${gid}`);
+  for (const gid of [...ids].sort())
+    if (!(gid in state)) soft.push(msg('ops.validateLabels.4', { gid }));
   for (const [gid, st] of Object.entries(state))
-    if (ids.has(gid) && !text(st.progress).trim()) soft.push(`state.json 里 ${gid} 没有 progress`);
+    if (ids.has(gid) && !text(st.progress).trim()) soft.push(msg('ops.validateLabels.3', { gid }));
   const mentioned = new Set(changes.flatMap((c) => (Array.isArray(c.targets) ? c.targets : [])));
   for (const gid of [...previousIds].sort())
-    if (!ids.has(gid) && !mentioned.has(gid))
-      soft.push(`上一批的 ${gid} 不见了，但 changes.json 里没有说明`);
+    if (!ids.has(gid) && !mentioned.has(gid)) soft.push(msg('ops.validateLabels.2', { gid }));
   if (last) {
     const pend = L.labels.filter((l) => l.pending).map((l) => l.action);
-    if (pend.length) soft.push(`最后一批还有待定的动作：${JSON.stringify(pend)}`);
+    if (pend.length) soft.push(msg('ops.validateLabels.1', { pend: JSON.stringify(pend) }));
   }
   return { hard, soft };
 }
@@ -1385,7 +1571,10 @@ export function labelsToSnapshot(
   L: WorkingLabels,
   actions: readonly Action[],
   scope: SnapshotScope,
+  language: MessageLanguage = 'zh',
 ): { snapshot: GoalSnapshot; warnings: string[] } {
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
   const warnings: string[] = [];
   const qualify = (id: string) => scope.sessionId + '/' + id;
   const goalIds = new Set(L.goals.map((g) => g.id as string));
@@ -1410,12 +1599,12 @@ export function labelsToSnapshot(
       }
       const a = action(e.action);
       if (!a) {
-        warnings.push(`${owner}：依据里的动作 ${text(e.action)} 不存在，已略去`);
+        warnings.push(msg('ops.evidence.2', { owner, action: text(e.action) }));
         return [];
       }
       const matched = quote && norm(a.description).includes(norm(quote));
       if (quote && !matched)
-        warnings.push(`${owner}：引文在动作 ${text(e.action)} 里找不到，只保留动作`);
+        warnings.push(msg('ops.evidence.1', { owner, action: text(e.action) }));
       return [{ source: source(a), eventId: a.eventIds[0]!, ...(matched ? { quote } : {}) }];
     });
   const claim = (body: unknown, basis: Claim['basis'], ev: Evidence[]): Claim => ({
@@ -1438,7 +1627,7 @@ export function labelsToSnapshot(
     const ev = nodeEvidence(g);
     const parent = typeof g.parent === 'string' && goalIds.has(g.parent) ? g.parent : null;
     const side = !!g.side && parent === null;
-    if (g.side && !side) warnings.push(`${id}：side 只能用在根上，按主线处理`);
+    if (g.side && !side) warnings.push(msg('ops.goals.1', { id }));
     const requires = (Array.isArray(g.requires) ? g.requires : []).map((r: unknown) => {
       const row = isRow(r) ? r : { text: r };
       const own = evidence(row.evidence, id + ' requires');
@@ -1450,7 +1639,7 @@ export function labelsToSnapshot(
         action(row.action) ??
         action((Array.isArray(row.evidence) ? row.evidence[0] : undefined)?.action);
       if (!a) {
-        warnings.push(`${id}：意外没有指到存在的动作，已略去：${oneLine(row.text)}`);
+        warnings.push(msg('ops.incidents.1', { id, text: oneLine(row.text) }));
         return [];
       }
       const own = evidence(row.evidence ?? [{ action: actions.indexOf(a) + 1 }], id + ' incidents');
@@ -1504,7 +1693,7 @@ export function labelsToSnapshot(
             {
               actionId: a.id,
               target: null,
-              rationale: claim('用户输入，没有归到具体目标', 'inferred', self),
+              rationale: claim(msg('ops.rationale.2'), 'inferred', self),
             },
           ]
         : [];
@@ -1527,7 +1716,7 @@ export function labelsToSnapshot(
         kind: 'precedes' as const,
         from: qualify(a),
         to: qualify(b),
-        rationale: claim(oneLine(o.why) || '一步接一步做', 'inferred', after.evidence),
+        rationale: claim(oneLine(o.why) || msg('ops.rationale.1'), 'inferred', after.evidence),
       },
     ];
   });
@@ -1546,7 +1735,7 @@ export function labelsToSnapshot(
         : ((s.kind === 'goal' ? goals : constraints).find((n) => n.id === s.id)?.evidence ?? []),
     );
     if (!subjects.length || !ev.length || !oneLine(u.chosen) || !oneLine(u.alternative)) {
-      warnings.push(`u${j + 1}：对象、两种理解或依据不全，没有写进快照`);
+      warnings.push(msg('ops.uncertainties.1', { p: j + 1 }));
       return [];
     }
     return [

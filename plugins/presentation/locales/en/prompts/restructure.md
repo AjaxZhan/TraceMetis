@@ -1,4 +1,4 @@
-Keep 【all facts, the section division and the detailed enumerated items of the draft above 100% unchanged】, and upgrade only its visual layout.
+Keep [all facts, the section division and the detailed enumerated items of the draft above 100% unchanged], and upgrade only its visual layout.
 
 Core task:
 Your task is a "layout container upgrade", absolutely not "summarizing and cutting text"! The factual details the reader was satisfied with in the previous round (for example the lists of materials involved, the details of rules, the background notes) must not be summarized, merged or cut.

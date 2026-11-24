@@ -13,6 +13,8 @@ import {
   describeToolCall,
   encodeFrames,
   formatToolResult,
+  isCjkPredominant,
+  layoutFlowUnit,
   looksLikeMarkdown,
   parseViewerLayout,
   reduceSiblingDag,
@@ -647,6 +649,40 @@ test('sibling flow keeps ordered chains whole, reduces transitive edges and deco
       { kind: 'slot', slotIndex: 3 },
     ],
   });
+
+  // Per-column skyline packing: when slot 0 (col 1) is tall (242px) and slot 1 (col 2) is
+  // compact (94px), slot 2 (`align: 'end'`, col 2) tucks right below slot 1 (`y = 104`)
+  // instead of waiting for slot 0's bottom (`y = 252`).
+  const mergeLayout = layoutFlowUnit(
+    headMerge[0]!,
+    (s) =>
+      [
+        { w: 332, h: 242 },
+        { w: 332, h: 94 },
+        { w: 332, h: 242 },
+        { w: 332, h: 60 },
+      ][s]!,
+  );
+  assert.deepEqual(mergeLayout.positions.get(0), { x: 0, y: 0 });
+  assert.deepEqual(mergeLayout.positions.get(1), { x: 360, y: 0 });
+  assert.deepEqual(mergeLayout.positions.get(2), { x: 360, y: 104 });
+  assert.deepEqual(mergeLayout.positions.get(3), { x: 720, y: 0 });
+  assert.equal(mergeLayout.height, 346);
+
+  // In a diamond (`0 -> { 1 -> 2, 3 } -> 4`), if slot 2 (col 2) is tall (300px), slot 3's
+  // outgoing wire `3 -> 4` crosses col 2, so slot 3 clears slot 2 instead of cutting through it.
+  const diamondLayout = layoutFlowUnit(
+    diamond[0]!,
+    (s) =>
+      [
+        { w: 316, h: 80 },
+        { w: 316, h: 80 },
+        { w: 316, h: 300 },
+        { w: 316, h: 80 },
+        { w: 316, h: 80 },
+      ][s]!,
+  );
+  assert.ok((diamondLayout.positions.get(3)?.y ?? 0) + 18 > 300);
 });
 
 test('dynamic child orientation widens towering sub-goals while guarding flat strips, runner-ups and vertical-wraps-horizontal', () => {
@@ -716,6 +752,34 @@ test('dynamic child orientation widens towering sub-goals while guarding flat st
   const res3 = solveOrientLayout({ roots: ['root2'], nodes: nestedUnderCol });
   assert.equal(res3.rowGoals.has('colParent'), false);
   assert.equal(res3.rowGoals.has('g18'), false, 'child inside vertical parent never flips to row');
+
+  // 4. English / Latin trees use wider column metrics and still widen 7-slot skyscrapers cleanly.
+  assert.equal(isCjkPredominant(['Rework comparison widget', 'Build Widget 05']), false);
+  assert.equal(isCjkPredominant(['重做对比组件', '构建 Widget 05']), true);
+  const enNodes = new Map<string, OrientNodeInput>();
+  const mkEnNode = (key: string, childKeys: string[], open = false): OrientNodeInput => ({
+    key,
+    hasChildren: childKeys.length > 0,
+    open,
+    title: 'Rework comparison widget',
+    hasResult: true,
+    constraintCount: 0,
+    slots: open ? childKeys.map((ck) => ({ kind: 'goal' as const, key: ck })) : [],
+    units: open ? buildFlowUnits(childKeys.length, [], (i) => i) : [],
+  });
+  enNodes.set('e1', mkEnNode('e1', []));
+  enNodes.set('e2', mkEnNode('e2', ['e2a', 'e2b'], false));
+  const sevenParents = Array.from({ length: 7 }, (_, i) => `ep${i}`);
+  for (const pk of sevenParents) {
+    const kids = [`${pk}a`, `${pk}b`, `${pk}c`];
+    for (const kk of kids) enNodes.set(kk, mkEnNode(kk, []));
+    enNodes.set(pk, mkEnNode(pk, kids, true));
+  }
+  enNodes.set('wideEn', mkEnNode('wideEn', sevenParents, true));
+  enNodes.set('enRoot', mkEnNode('enRoot', ['e1', 'e2', 'wideEn'], true));
+  const resEn = solveOrientLayout({ roots: ['enRoot'], nodes: enNodes });
+  assert.equal(resEn.boxes.get('e1')?.w, 332, 'English d1 column uses wider Latin card metric');
+  assert.equal(resEn.rowGoals.has('wideEn'), true, '7-slot English skyscraper flips horizontally');
 });
 
 test('viewer layout bounds clamp corrupt or oversized detail widths and keep canvas space', () => {

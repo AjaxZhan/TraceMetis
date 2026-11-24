@@ -22,3 +22,6 @@ panel/
 # Kept byte-for-byte from the original Python/Skill instructions.
 plugins/presentation/prompts/
 packages/cli/standards/
+# Locale text reaches models byte for byte; the catalogs are generated from it.
+**/locales/**/*.md
+**/src/locales.gen.ts
