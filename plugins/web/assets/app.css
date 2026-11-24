@@ -2031,8 +2031,6 @@ button.tile:hover {
   border-radius: var(--radius);
   background: var(--surface);
   box-shadow: var(--shadow);
-  overflow: hidden;
-  overflow-x: auto;
 }
 
 .filters {
