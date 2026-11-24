@@ -10,6 +10,8 @@ import { temporary, collect } from './anyagent-helpers.ts';
 
 type Request = {
   model: string;
+  max_tokens?: number;
+  max_completion_tokens?: number;
   messages: Array<{ role: string; content: unknown }>;
   tools?: Array<{ function: { name: string } }>;
 };
@@ -467,6 +469,29 @@ test('Pi text-only sessions keep durable history, advertise no tools and enforce
   await assert.rejects(access(join(agentDir, 'sessions')));
   assert.ok((await store.load(session.id))?.state.entries);
   await second.close();
+});
+
+test('Pi asks an external service for the requested output limit, else 16384 tokens', async (t) => {
+  const workspace = await temporary(t);
+  const server = await modelServer(t, () => 'Done.');
+  const runtime = new AnyAgent({
+    adapters: [new PiAdapter({ agentDir: workspace })],
+    services: { gateway: service(server.baseURL) },
+  });
+  const session = await runtime.createSession(
+    { name: 'analysis', instructions: 'Text', textOnly: true },
+    { backend: 'pi', workspace, llm: 'gateway' },
+  );
+  assert.equal(
+    (await session.start('go', { maxOutputTokens: 64_000 }).result()).status,
+    'completed',
+  );
+  assert.equal((await session.start('again').result()).status, 'completed');
+  assert.deepEqual(
+    server.requests.map((r) => r.body.max_tokens ?? r.body.max_completion_tokens),
+    [64_000, 16_384],
+  );
+  await runtime.close();
 });
 
 test('Pi rejects tool requests in text-only sessions', async (t) => {

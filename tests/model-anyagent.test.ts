@@ -634,6 +634,7 @@ test('unreachable endpoints and refused keys are told apart from other failures,
     ['connect ECONNREFUSED 10.0.0.1:443 ' + secret, 'unavailable'],
     ['Upstream answered 503 Service Unavailable ' + secret, 'unavailable'],
     ['401 Unauthorized for bearer ' + secret, 'authentication-rejected'],
+    ['Pi response stopped with length. ' + secret, 'output-limit'],
   ];
   for (const [message, code] of cases) {
     let recorded: AgentCall | undefined;

@@ -88,6 +88,7 @@ export interface AgentCall {
       | 'unavailable'
       | 'api-error'
       | 'usage'
+      | 'output-limit'
       | 'backend';
     message: string;
   };
@@ -139,6 +140,11 @@ function failureReason(
     return {
       code: 'usage',
       message: `The SDK omitted valid token usage or exceeded the requested output limit (${maxOutputTokens} tokens).`,
+    };
+  if (error && /\bstopped with length\b/.test(error))
+    return {
+      code: 'output-limit',
+      message: `The model reached the output token limit before finishing its answer (requested at most ${maxOutputTokens} tokens).`,
     };
   if (error && UNAVAILABLE.test(error)) return { ...unavailable };
   if (error && REJECTED.test(error))

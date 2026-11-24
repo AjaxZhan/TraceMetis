@@ -118,8 +118,9 @@ export class PiAdapter implements AgentAdapter {
             reasoning: !!context.options.thinkingLevel && context.options.thinkingLevel !== 'off',
             input: ['text'],
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-            contextWindow: Number(context.options.contextWindow ?? 32768),
-            maxTokens: Number(context.options.maxTokens ?? 4096),
+            // Pi caps each request at min(maxTokens, contextWindow - prompt - 4096).
+            contextWindow: Number(context.options.contextWindow ?? 128000),
+            maxTokens: Number(context.options.maxTokens ?? context.maxOutputTokens ?? 16384),
           },
         ],
       });
