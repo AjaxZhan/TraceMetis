@@ -3053,19 +3053,80 @@ pre.log {
   filter: none;
 }
 
+.clean-up {
+  display: grid;
+  gap: 14px;
+}
 
+.clean-days {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 550;
+}
 
+.clean-days input.count-input {
+  width: 72px;
+  font-variant-numeric: tabular-nums;
+}
 
+.clean-choices {
+  display: grid;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
 
+.check.clean-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  padding: 10px 12px;
+  color: var(--text);
+  font-size: 14px;
+}
 
+.clean-choice + .clean-choice {
+  border-top: 1px solid var(--border);
+}
 
+.clean-choice input {
+  margin-top: 3px;
+}
 
+.clean-choice > span:not(.clean-size) {
+  display: grid;
+  gap: 2px;
+}
 
+.clean-choice b {
+  font-weight: 550;
+}
 
+.clean-choice .muted {
+  font-size: 12.5px;
+}
 
+.clean-size {
+  padding-top: 1px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 
+.clean-summary {
+  min-height: 20px;
+  margin: 0;
+}
 
+.clean-summary b {
+  color: var(--text);
+  font-weight: 600;
+}
 
+.clean-up .modal-actions {
+  margin-top: 0;
+}
 
 .choices {
   display: grid;

@@ -18,6 +18,7 @@ import {
   writeFileAndSync,
 } from './files.js';
 export { publishProjectFiles } from './projects.js';
+export { removeRuns, size as diskSize } from './prune.js';
 
 function digest(bytes: Uint8Array | string): string {
   return createHash('sha256').update(bytes).digest('hex');

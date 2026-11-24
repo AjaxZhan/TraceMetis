@@ -33,6 +33,7 @@ import type { AppContext } from '../app.js';
 import { h, modal, replace, toast, type Child } from '../dom.js';
 import { FORMAT_LOGOS, logo } from '../logos.js';
 import { helpTip } from '../tooltip.js';
+import { openCleanUp } from './clean-up.js';
 import { providerTiles } from './providers.js';
 import { LANGUAGE_OPTIONS } from './start.js';
 
@@ -824,6 +825,20 @@ export function openSettings(ctx: AppContext, section?: string) {
           'Agents to scan',
           'A scan reads the sessions of these agents only. Sessions already listed stay.',
           [agentToggles(d), error('scan.agents')],
+        ),
+        field(
+          'Disk space',
+          'Removes the cached actions, the copies of SSH hosts’ logs or the analyses of sessions older than a number of days.',
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'button',
+              title: 'Choose what to remove from old sessions to free disk space',
+              onclick: () => openCleanUp(v.options.scan.days),
+            },
+            'Clean up…',
+          ),
         ),
       ),
       h(

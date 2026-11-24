@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { LocalArtifactStore, publishProjectFiles } from '@tracemetis/local-store';
+import { LocalArtifactStore, publishProjectFiles, removeRuns } from '@tracemetis/local-store';
 import { updateTrajectory, type TrajectorySession } from '@tracemetis/trajectory';
 import { AGENT_FORMATS, type AgentFormat } from '@tracemetis/web';
 import type { CliOutput } from './index.js';
@@ -57,6 +57,9 @@ export interface Conversion {
   readonly actionsView: string;
 }
 
+const runIdOf = (format: AgentFormat, file: string) =>
+  'trajectory/' + format + '/' + pathToFileURL(resolve(file)).href;
+
 /** Converts a log into events and actions under the work directory; reruns read only appends. */
 export async function convertTrajectory(
   format: AgentFormat,
@@ -67,7 +70,7 @@ export async function convertTrajectory(
   const store = new LocalArtifactStore(workDirectory);
   try {
     const path = resolve(file);
-    const runId = 'trajectory/' + format + '/' + pathToFileURL(path).href;
+    const runId = runIdOf(format, path);
     const update = await updateTrajectory(
       format,
       path,
@@ -101,6 +104,22 @@ export async function convertTrajectory(
   } finally {
     store.close();
   }
+}
+
+/**
+ * Removes the conversions of `logs` from the work directory, with the stored pieces no other
+ * conversion shares; a log converted again later starts over. Returns the bytes freed.
+ */
+export function removeConversions(
+  logs: readonly { readonly format: AgentFormat; readonly path: string }[],
+  workDirectory: string,
+  dryRun = false,
+): Promise<number> {
+  return removeRuns(
+    workDirectory,
+    logs.map((log) => runIdOf(log.format, log.path)),
+    { dryRun },
+  );
 }
 
 export async function runTrajectory(args: readonly string[], output: CliOutput): Promise<number> {

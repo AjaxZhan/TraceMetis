@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, stat } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { diskSize } from '@tracemetis/local-store';
 import type { DiscoveredTrace } from '@tracemetis/runtime';
 import {
   claudeCodeRoots,
@@ -52,7 +53,7 @@ import {
   statRemote,
   type SshOptions,
 } from './ssh.js';
-import { convertTrajectory, type Conversion } from './trajectory.js';
+import { convertTrajectory, removeConversions, type Conversion } from './trajectory.js';
 
 const sources = {
   'claude-code': claudeCodeSource,
@@ -102,6 +103,14 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Without a scope, every log is converted and every session listed. */
 const UNSCOPED: ScanScope = { days: Infinity, moreActionsThan: -1, agents: AGENT_FORMATS };
+
+/** What a clean-up freed, or would free; see `SessionLibrary.cleanUp`. */
+export interface LibraryCleanUp {
+  readonly sessions: number;
+  readonly cacheBytes: number;
+  readonly mirrors: number;
+  readonly mirrorBytes: number;
+}
 
 /** What a session's log converts to, in log order across the sessions the file holds. */
 export interface SessionTrajectory {
@@ -191,6 +200,9 @@ export class SessionLibrary {
     | (Omit<SessionTrajectory, 'entry'> & { readonly id: string; readonly sizeBytes: number })
     | undefined;
   private range: ScanScope = UNSCOPED;
+  /** Conversions write the stores a clean-up removes from, so the two never overlap. */
+  private cleaning: Promise<unknown> | undefined;
+  private readonly converting = new Set<Promise<unknown>>();
 
   private constructor(private readonly options: LibraryOptions) {
     this.directory = join(options.workDirectory, 'sessions');
@@ -316,6 +328,8 @@ export class SessionLibrary {
   scan(target?: string): ScanProgress {
     if (!this.consentState.granted)
       throw new HostError('Allow scanning first; nothing is read without your consent.', 403);
+    if (this.cleaning && !this.job)
+      throw new HostError('Wait for the clean-up to finish before scanning.', 409);
     this.job ??= this.runScan(target).finally(() => {
       this.job = undefined;
     });
@@ -633,6 +647,96 @@ export class SessionLibrary {
     return entry;
   }
 
+  /** Converts a log once no clean-up is running, and holds off clean-ups meanwhile. */
+  private async converted(entry: SessionEntry, signal: AbortSignal): Promise<Conversion> {
+    while (this.cleaning) await this.cleaning.catch(() => {});
+    const run = convertTrajectory(entry.format, entry.path, this.options.workDirectory, signal);
+    this.converting.add(run);
+    try {
+      return await run;
+    } finally {
+      this.converting.delete(run);
+    }
+  }
+
+  /** The sessions whose logs were last written before `before`, in milliseconds. */
+  olderThan(before: number): SessionEntry[] {
+    return this.list().filter((entry) => Date.parse(entry.updatedAt ?? '') < before);
+  }
+
+  /**
+   * Frees the space of the sessions `olderThan(before)`. `cache` removes their conversions,
+   * which are made again when a session is opened or its log grows; the list keeps their
+   * summaries. `mirrors` removes the copies of SSH hosts' logs, with the child-agent logs in
+   * the folders named after them, and takes those sessions off the list. `dryRun` only
+   * measures. Refused while a scan runs.
+   */
+  async cleanUp(request: {
+    readonly before: number;
+    readonly cache: boolean;
+    readonly mirrors: boolean;
+    readonly dryRun?: boolean;
+  }): Promise<LibraryCleanUp> {
+    if (request.dryRun) return this.clean(request, true);
+    if (this.job) throw new HostError('Wait for the scan to finish before cleaning up.', 409);
+    if (this.cleaning) throw new HostError('A clean-up is already running.', 409);
+    const run = Promise.allSettled([...this.converting]).then(() => this.clean(request, false));
+    this.cleaning = run;
+    try {
+      return await run;
+    } finally {
+      this.cleaning = undefined;
+    }
+  }
+
+  private async clean(
+    request: { readonly before: number; readonly cache: boolean; readonly mirrors: boolean },
+    dryRun: boolean,
+  ): Promise<LibraryCleanUp> {
+    const old = this.olderThan(request.before);
+    let mirrorBytes = 0;
+    const dropped = new Map<string, SessionEntry>();
+    if (request.mirrors) {
+      const folders: string[] = [];
+      for (const entry of old) {
+        if (!entry.remote) continue;
+        const mirror = this.mirror(entry.remote.target);
+        if (!entry.path.startsWith(mirror + sep)) continue;
+        const folder = entry.path.replace(/\.jsonl$/i, '');
+        for (const path of [entry.path, ...(folder === entry.path ? [] : [folder])]) {
+          mirrorBytes += await diskSize(path);
+          if (!dryRun) await rm(path, { recursive: true, force: true });
+        }
+        dropped.set(entry.id, entry);
+        if (folder !== entry.path) folders.push(folder + sep);
+      }
+      // Child-agent sessions whose logs were in a removed folder go with it.
+      for (const entry of this.entries.values())
+        if (folders.some((folder) => entry.path.startsWith(folder))) dropped.set(entry.id, entry);
+    }
+    const uncached = new Map(request.cache ? old.map((e) => [e.id, e]) : []);
+    for (const [id, entry] of dropped) uncached.set(id, entry);
+    let cacheBytes = 0;
+    if (request.cache || dropped.size) {
+      const freed = await removeConversions(
+        [...uncached.values()],
+        this.options.workDirectory,
+        dryRun,
+      );
+      if (request.cache) cacheBytes = freed;
+      else mirrorBytes += freed;
+    }
+    if (!dryRun) {
+      if (this.opened && uncached.has(this.opened.id)) this.opened = undefined;
+      for (const id of dropped.keys()) this.entries.delete(id);
+      if (dropped.size) {
+        await this.save();
+        this.options.onChange('sessions');
+      }
+    }
+    return { sessions: old.length, cacheBytes, mirrors: dropped.size, mirrorBytes };
+  }
+
   private async convert(
     entry: SessionEntry,
     signal: AbortSignal,
@@ -642,12 +746,7 @@ export class SessionLibrary {
     try {
       // Measure first: bytes appended during the read are picked up by the next conversion.
       const size = (await stat(entry.path)).size;
-      conversion = await convertTrajectory(
-        entry.format,
-        entry.path,
-        this.options.workDirectory,
-        signal,
-      );
+      conversion = await this.converted(entry, signal);
       result = { sizeBytes: size, conversion: summarize(conversion, size) };
     } catch (error) {
       if (signal.aborted) throw error;
@@ -759,12 +858,7 @@ export class SessionLibrary {
     const signal = this.abort.signal;
     let conversion: Conversion | undefined;
     if (entry.conversion?.sizeBytes === size && !entry.error)
-      conversion = await convertTrajectory(
-        entry.format,
-        entry.path,
-        this.options.workDirectory,
-        signal,
-      );
+      conversion = await this.converted(entry, signal);
     else {
       ({ entry, conversion } = await this.convert({ ...entry, sizeBytes: size }, signal));
       await this.save();

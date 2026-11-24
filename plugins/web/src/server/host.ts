@@ -6,6 +6,8 @@ import type {
   AnalysisControl,
   AnalysisSnapshot,
   AnalysisSummary,
+  CleanUpRequest,
+  CleanUpResult,
   ConfigInput,
   ConfigView,
   ConsentState,
@@ -60,6 +62,8 @@ export interface WebHost {
   completePath(path: string, target?: string): Promise<PathCompletion>;
   /** The hosts of the user's SSH configuration. */
   sshTargets(): Promise<readonly SshTarget[]>;
+  /** Frees the space of old sessions; running analyses are kept. */
+  cleanUp(request: CleanUpRequest): Promise<CleanUpResult>;
   /** A followed session's latest complete analysis continues by itself when its log grows. */
   followSession(id: string, follow: boolean): Promise<SessionEntry>;
   /** The converted actions of a session; a log that has grown is converted again first. */

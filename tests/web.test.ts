@@ -25,6 +25,7 @@ import {
   type AnalysisEvent,
   type AnalysisSnapshot,
   type AnalysisSummary,
+  type CleanUpRequest,
   type DetailRequest,
   type HealthTarget,
   type HostEvent,
@@ -190,6 +191,7 @@ function fakeHost() {
     completed: string[];
     scanned: (string | undefined)[];
     imported: [string, string | undefined][];
+    cleaned: CleanUpRequest[];
   } = {
     frames: [],
     consent: false,
@@ -203,6 +205,7 @@ function fakeHost() {
     completed: [],
     scanned: [],
     imported: [],
+    cleaned: [],
   };
   const unsupported = async (): Promise<never> => {
     throw new HostError('not in this test', 501);
@@ -261,6 +264,19 @@ function fakeHost() {
     },
     async sshTargets() {
       return [{ name: 'box', hostname: 'box.example' }];
+    },
+    async cleanUp(request) {
+      state.cleaned.push(request);
+      return {
+        dryRun: !!request.dryRun,
+        sessions: 2,
+        cacheBytes: request.cache ? 100 : 0,
+        mirrors: request.mirrors ? 1 : 0,
+        mirrorBytes: request.mirrors ? 50 : 0,
+        analyses: 0,
+        analysisBytes: 0,
+        running: 0,
+      };
     },
     followSession: unsupported,
     async sessionActions(id) {
@@ -549,6 +565,19 @@ test('scans, added files and the host list reach the host with the SSH host chos
   assert.deepEqual(state.imported, [
     ['~/s.jsonl', 'box'],
     ['/tmp/s.jsonl', undefined],
+  ]);
+
+  const flags = { cache: true, mirrors: false, analyses: false };
+  const preview = await post('/api/sessions/clean', { days: 30, ...flags, dryRun: true });
+  assert.equal(preview.status, 200);
+  assert.equal(JSON.parse(preview.body).cacheBytes, 100);
+  assert.equal((await post('/api/sessions/clean', { days: 30, ...flags })).status, 200);
+  assert.equal((await post('/api/sessions/clean', { days: -1, ...flags })).status, 400);
+  assert.equal((await post('/api/sessions/clean', { days: 1.5, ...flags })).status, 400);
+  assert.equal((await post('/api/sessions/clean', { days: 3, cache: 'yes' })).status, 400);
+  assert.deepEqual(state.cleaned, [
+    { days: 30, ...flags, dryRun: true },
+    { days: 30, ...flags },
   ]);
 });
 

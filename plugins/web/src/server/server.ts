@@ -10,6 +10,7 @@ import {
   type AnalysisData,
   type AnalysisEvent,
   type AnalysisSnapshot,
+  type CleanUpRequest,
   type ConfigInput,
   type DiscoverModelsRequest,
   type ServiceEvent,
@@ -373,6 +374,23 @@ export async function startWebServer(
         const typed = query.get('path') ?? '';
         if (typed.length > 4096) throw new HostError('path is too long');
         return json(res, 200, await host.completePath(typed, target(query.get('target'))));
+      }
+      case 'POST sessions/clean': {
+        const input = record(await body(req));
+        if (typeof input.days !== 'number' || !Number.isSafeInteger(input.days) || input.days < 0)
+          throw new HostError('days must be a whole number of at least 0');
+        for (const flag of ['cache', 'mirrors', 'analyses'] as const)
+          if (typeof input[flag] !== 'boolean') throw new HostError(flag + ' must be a boolean');
+        if (input.dryRun !== undefined && typeof input.dryRun !== 'boolean')
+          throw new HostError('dryRun must be a boolean');
+        const request: CleanUpRequest = {
+          days: input.days,
+          cache: input.cache as boolean,
+          mirrors: input.mirrors as boolean,
+          analyses: input.analyses as boolean,
+          ...(input.dryRun ? { dryRun: true } : {}),
+        };
+        return json(res, 200, await host.cleanUp(request));
       }
       case 'GET ssh/targets':
         return json(res, 200, await host.sshTargets());

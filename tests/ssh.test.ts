@@ -340,6 +340,22 @@ test('a host scan copies only the recent logs of the chosen agents, and a clean-
   assert.equal(wider.found, 2);
   assert.ok((await stat(join(mirror, childLog))).isFile(), 'its child agents come with it');
 
+  const before = Date.now() - 30 * 86_400_000;
+  const preview = await library.cleanUp({ before, cache: false, mirrors: true, dryRun: true });
+  assert.equal(preview.sessions, 1);
+  assert.equal(preview.mirrors, 1);
+  assert.ok(preview.mirrorBytes > 0);
+  assert.equal(preview.cacheBytes, 0);
+  assert.ok((await stat(join(mirror, log))).isFile(), 'a dry run removes nothing');
+  const done = await library.cleanUp({ before, cache: false, mirrors: true });
+  assert.deepEqual(done, preview);
+  await assert.rejects(stat(join(mirror, log)), { code: 'ENOENT' });
+  await assert.rejects(stat(join(mirror, remote.app, 'r1')), { code: 'ENOENT' });
+  assert.deepEqual(
+    library.list().map((e) => e.format),
+    ['codex'],
+  );
+  assert.ok((await stat(join(mirror, remote.day, 'rollout-a.jsonl'))).isFile());
 });
 
 test('a log on an SSH host is added by its path and follows rescans of the host', async (t) => {

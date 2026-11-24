@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import {
+  appendFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -347,6 +356,42 @@ test('a scan converts the recent logs of the chosen agents and lists the session
     library.list().some((e) => e.title === 'Last month'),
     'a longer range reaches it',
   );
+});
+
+test('a clean-up removes the conversions of old sessions and keeps what others still use', async (t) => {
+  const root = await temporary(t);
+  const workDirectory = join(root, 'work');
+  const library = await SessionLibrary.open({ workDirectory, onChange() {} });
+  t.after(() => library.close());
+  const oldLog = join(root, 'old.jsonl');
+  const newLog = join(root, 'new.jsonl');
+  await writeFile(oldLog, jsonl(codexRows('old', 'Old task')));
+  await writeFile(newLog, jsonl(codexRows('new', 'New task')));
+  const past = new Date(Date.now() - 40 * 86_400_000);
+  await utimes(oldLog, past, past);
+  const old = await library.import(oldLog);
+  const fresh = await library.import(newLog);
+  // Pieces written in the last hour may belong to a conversion still running; these are older.
+  const artifacts = join(workDirectory, 'artifacts');
+  for (const name of await readdir(artifacts)) await utimes(join(artifacts, name), past, past);
+  const pieces = (await readdir(artifacts)).length;
+  const runs = (await readdir(join(workDirectory, 'runs'))).length;
+
+  const before = Date.now() - 30 * 86_400_000;
+  const preview = await library.cleanUp({ before, cache: true, mirrors: false, dryRun: true });
+  assert.equal(preview.sessions, 1);
+  assert.ok(preview.cacheBytes > 0);
+  assert.equal((await readdir(artifacts)).length, pieces, 'a dry run removes nothing');
+  const done = await library.cleanUp({ before, cache: true, mirrors: false });
+  assert.deepEqual(done, preview);
+  assert.equal((await readdir(join(workDirectory, 'runs'))).length, runs - 1);
+  assert.ok((await readdir(artifacts)).length < pieces);
+  const projects = await readdir(join(workDirectory, 'projects'), { recursive: true });
+  assert.ok(!projects.some((p) => p.includes('old.')), 'its project files go too');
+
+  assert.equal((await library.trajectory(fresh.id)).actions.length, fresh.conversion!.actions);
+  assert.deepEqual(library.get(old.id)!.conversion, old.conversion, 'the list keeps its summary');
+  assert.equal((await library.trajectory(old.id)).actions.length, old.conversion!.actions);
 });
 
 test('importing one log detects its format and rejects files that are not agent logs', async (t) => {

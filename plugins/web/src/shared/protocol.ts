@@ -480,6 +480,34 @@ export interface ScanRange {
   readonly agents?: readonly AgentFormat[];
 }
 
+/**
+ * Frees the space of sessions whose logs were last written more than `days` days ago:
+ * `cache` removes their converted actions, `mirrors` the copies of SSH hosts' logs, which takes
+ * the sessions off the list, and `analyses` their analyses. `dryRun` only counts.
+ */
+export interface CleanUpRequest {
+  readonly days: number;
+  readonly cache: boolean;
+  readonly mirrors: boolean;
+  readonly analyses: boolean;
+  readonly dryRun?: boolean;
+}
+
+/** What a clean-up removed, or would remove; sizes are in bytes. */
+export interface CleanUpResult {
+  readonly dryRun: boolean;
+  /** Sessions older than the days asked for. */
+  readonly sessions: number;
+  readonly cacheBytes: number;
+  /** Sessions copied from SSH hosts whose copies go. */
+  readonly mirrors: number;
+  readonly mirrorBytes: number;
+  readonly analyses: number;
+  readonly analysisBytes: number;
+  /** Analyses still running, which are kept. */
+  readonly running: number;
+}
+
 export interface ConfigView {
   readonly path: string;
   readonly exists: boolean;

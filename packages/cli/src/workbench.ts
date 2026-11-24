@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { appendFile, mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { diskSize } from '@tracemetis/local-store';
 import type { Action, GoalSnapshot, TraceEvent } from '@tracemetis/runtime';
 import {
   extractSubagents,
@@ -20,6 +21,8 @@ import {
   type AnalysisSnapshot,
   type AnalysisState,
   type AnalysisSummary,
+  type CleanUpRequest,
+  type CleanUpResult,
   type ConfigInput,
   type DeletedAnalysis,
   type DetailRequest,
@@ -1310,6 +1313,44 @@ export class Workbench implements WebHost {
     ]);
     await this.changed(t);
     return t.summary!;
+  }
+
+  async cleanUp(request: CleanUpRequest): Promise<CleanUpResult> {
+    if (this.options.mode === 'viewer')
+      throw new HostError('Clean up in the TraceMetis service', 501);
+    const library = this.requireLibrary();
+    if (!Number.isSafeInteger(request.days) || request.days < 0)
+      throw new HostError('days must be a whole number of at least 0');
+    const dryRun = !!request.dryRun;
+    const before = Date.now() - request.days * 24 * 60 * 60 * 1000;
+    const old = new Set(library.olderThan(before).map((entry) => entry.id));
+    const freed = await library.cleanUp({
+      before,
+      cache: request.cache,
+      mirrors: request.mirrors,
+      dryRun,
+    });
+    let analyses = 0,
+      analysisBytes = 0,
+      running = 0;
+    if (request.analyses) {
+      const handled = new Set<string>();
+      for (const t of [...this.tracked.values()]) {
+        if (!t.record.session || !old.has(t.record.session) || handled.has(t.record.id)) continue;
+        const family = [t, ...this.collectDescendants(t.record.id)];
+        for (const item of family) handled.add(item.record.id);
+        if (family.some((item) => this.jobs.has(item.record.id) || item.files?.active)) {
+          running++;
+          continue;
+        }
+        for (const item of family)
+          if (this.stored(item.record.directory))
+            analysisBytes += await diskSize(item.record.directory);
+        analyses += family.length;
+        if (!dryRun && this.tracked.has(t.record.id)) await this.deleteAnalysis(t.record.id);
+      }
+    }
+    return { dryRun, ...freed, analyses, analysisBytes, running };
   }
 
   async deleteAnalysis(id: string): Promise<DeletedAnalysis> {
