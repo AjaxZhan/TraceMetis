@@ -1,3 +1,5 @@
+import { t, type MessageLanguage } from './locales.gen.js';
+
 /** Languages the reader-facing text of an analysis can be written in. */
 export const LANGUAGES = ['en', 'zh'] as const;
 export type Language = (typeof LANGUAGES)[number];
@@ -9,6 +11,31 @@ export const localeOf = (language: Language) => (language === 'zh' ? 'zh-CN' : '
 
 export const languageOf = (locale: string): Language =>
   locale.toLowerCase().startsWith('zh') ? 'zh' : 'en';
+
+/** Punctuation and brackets that differ between Chinese and English views. */
+export function punct(language: MessageLanguage = 'zh') {
+  return language === 'zh'
+    ? {
+        enum: '、',
+        semi: '；',
+        colon: '：',
+        comma: '，',
+        bar: '｜',
+        parens: (s: string) => `（${s}）`,
+        quote: (s: string) => `「${s}」`,
+        brackets: (s: string) => `〔${s}〕`,
+      }
+    : {
+        enum: ', ',
+        semi: '; ',
+        colon: ': ',
+        comma: ', ',
+        bar: ' | ',
+        parens: (s: string) => ` (${s})`,
+        quote: (s: string) => `"${s}"`,
+        brackets: (s: string) => `[${s}]`,
+      };
+}
 
 /**
  * How much wider reader text may be than the limits the standards set. Limits count a CJK
@@ -24,10 +51,6 @@ export const widthLimit = (limit: number, locale: string) => limit * widthScale(
  * in Chinese and lead to Chinese text, so Chinese adds nothing and keeps earlier prompts intact.
  */
 export function languageRule(locale: string): string {
-  if (languageOf(locale) === 'zh') return '';
-  return `
-
-## Output language: English
-
-Write every reader-facing text you produce in English: goal names, working names, descriptions, conclusions, constraint text, questions, headings, labels and facts. These instructions, the standards and the materials are in Chinese; follow them, but write the output in English. Keep quotes, file names, commands and identifiers from the log as they are. Length limits that count Chinese characters (字) mean ${widthScale(locale)} times as many units in English, where an ASCII character is half a unit: a name of at most 8 字 may have up to ${8 * widthScale(locale) * 2} ASCII characters.`;
+  const scale = widthScale(locale);
+  return t('language-rule', { scale, chars: 8 * scale * 2 }, languageOf(locale));
 }

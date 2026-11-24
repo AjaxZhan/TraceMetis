@@ -22,6 +22,7 @@ import { savedJson, recoveredCalls, callSummary, type CallSummary } from './goal
 import { isDeepStrictEqual } from 'node:util';
 import type { CliOutput } from './index.js';
 import { FORMAT_USAGE, isFormat } from './trajectory.js';
+import { t } from './locales.gen.js';
 
 type Role = 'labeler' | 'namer' | 'reorganizer';
 const STAGE_ROLE = { label: 'labeler', organize: 'reorganizer', name: 'namer' } as const;
@@ -206,7 +207,11 @@ export async function runGoalAnalysis(
       (flags.language as Language | undefined) ??
       (flags.resume ? (savedLanguage ?? 'zh') : (config.language ?? 'en'));
     const locale = localeOf(language);
-    const standards = goalStandards(await readStandards(flags.standards_dir), materials);
+    const standards = goalStandards(
+      await readStandards(flags.standards_dir, language),
+      materials,
+      language,
+    );
     const { names, definition, ops } = standards;
     const system = standards.system + languageRule(locale);
     const naming = !flags.no_names;
@@ -441,17 +446,25 @@ export async function runGoalAnalysis(
         });
         await writeFile(
           stem + '.md',
-          goalReport(result.snapshot, actions, result, last.display, {
-            runDirectory,
-            inputHash,
-            labeler: stages.label.model ?? '系统默认（实际模型见调用记录）',
-            engine: engine === 'anyagent' ? 'anyagent' : 'cli',
-          }) +
+          goalReport(
+            result.snapshot,
+            actions,
+            result,
+            last.display,
+            {
+              runDirectory,
+              inputHash,
+              labeler: stages.label.model ?? t('analyze.labeler.1', {}, language),
+              engine: engine === 'anyagent' ? 'anyagent' : 'cli',
+            },
+            language,
+          ) +
             incrementalReport(
               ranges,
               view.batches.map((b) => b.result),
               runDirectory,
               dirname(out),
+              language,
             ),
         );
         const lines = actions.map((a) => JSON.stringify(a)).join('\n') + '\n';

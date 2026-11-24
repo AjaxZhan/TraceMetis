@@ -4,6 +4,7 @@ import { execCall } from './documents.js';
 import { contentText, record, string, toolArguments, type JsonObject } from './json.js';
 import { jsonlSource, recordSourceDirectory, type Decode, type Observation } from './jsonl.js';
 import { sourcePlugin } from './plugin.js';
+import { t, type MessageLanguage } from './locales.gen.js';
 
 // Harness blocks such as <environment_context> surround the user's words, and can nest.
 const AMBIENT = /<([A-Za-z_][\w-]*)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gu;
@@ -35,7 +36,11 @@ const AGENT_TOOLS: Readonly<Record<string, string>> = {
   js: 'ComputerUse',
 };
 
-function agentCall(name: string, args: JsonValue | undefined): string {
+function agentCall(
+  name: string,
+  args: JsonValue | undefined,
+  language: MessageLanguage = 'zh',
+): string {
   const a = typeof args === 'string' && args.startsWith('{') ? record(toolArguments(args)) : {};
   const who = String(a.task_name || a.nickname || a.target || a.agent_role || '');
   const brief = head(
@@ -44,28 +49,38 @@ function agentCall(name: string, args: JsonValue | undefined): string {
       .trim(),
     96,
   );
+  const colon = language === 'zh' ? '：' : ': ';
   const seconds = (ms: JsonValue | undefined) => Math.floor(Number(ms || 0) / 1000);
   switch (name) {
     case 'spawn_agent':
-      return (`开子 Agent ${who}`.trim() + (brief ? `：${brief}` : '')).trim();
+      return (
+        t('codex.agentCall.7', { who }, language).trim() + (brief ? `${colon}${brief}` : '')
+      ).trim();
     case 'send_message':
     case 'followup_task':
-      return (`给子 Agent ${who} 发消息`.trim() + (brief ? `：${brief}` : '')).trim();
+      return (
+        t('codex.agentCall.6', { who }, language).trim() + (brief ? `${colon}${brief}` : '')
+      ).trim();
     case 'interrupt_agent':
-      return `打断子 Agent ${who}`.trim();
+      return t('codex.agentCall.5', { who }, language).trim();
     case 'wait_agent':
-      return `等子 Agent（${seconds(a.timeout_ms)} 秒）`;
+      return t('codex.agentCall.4', { timeout_ms: seconds(a.timeout_ms) }, language);
     case 'sleep':
     case 'wait':
-      return `等待 ${seconds(a.duration_ms || a.yield_time_ms)} 秒`;
+      return t('codex.agentCall.3', { p: seconds(a.duration_ms || a.yield_time_ms) }, language);
     case 'list_agents':
-      return '查看子 Agent 列表';
+      return t('codex.agentCall.2', {}, language);
     default:
-      return string(a.title) || '操作浏览器';
+      return string(a.title) || t('codex.agentCall.1', {}, language);
   }
 }
 
-function response(item: JsonObject, offset: number, root: string | undefined): Observation[] {
+function response(
+  item: JsonObject,
+  offset: number,
+  root: string | undefined,
+  language: MessageLanguage = 'zh',
+): Observation[] {
   const native = string(item.id);
   const key = native ? 'response:' + encodeURIComponent(native) : 'byte:' + offset;
   const call = string(item.call_id) ?? (item.type === 'local_shell_call' ? native : undefined);
@@ -111,9 +126,9 @@ function response(item: JsonObject, offset: number, root: string | undefined): O
           : (item.input ?? item.action ?? null);
       const shown =
         item.type === 'custom_tool_call' && name === 'exec'
-          ? execCall(typeof input === 'string' ? input : '', root)
+          ? execCall(typeof input === 'string' ? input : '', root, language)
           : item.type === 'function_call' && Object.hasOwn(AGENT_TOOLS, name)
-            ? { tool: AGENT_TOOLS[name]!, label: agentCall(name, item.arguments) }
+            ? { tool: AGENT_TOOLS[name]!, label: agentCall(name, item.arguments, language) }
             : {};
       return [{ key, ...callId, kind: 'tool-call', payload: { name, input, ...shown } }];
     }
@@ -143,7 +158,7 @@ function response(item: JsonObject, offset: number, root: string | undefined): O
           payload: {
             name: 'AgentReport',
             input: { who, text: head(report, 12_000) },
-            label: `子 Agent ${who} 回报：${head(report, 240)}`,
+            label: t('codex.label.1', { who, report: head(report, 240) }, language),
           },
         },
       ];
@@ -251,7 +266,7 @@ const decode: Decode = (row, state, { offset }) => {
       return [];
     }
     case 'response_item':
-      return response(record(row.payload), offset, state.sourceDirectory);
+      return response(record(row.payload), offset, state.sourceDirectory, state.language);
     case 'turn.started':
       state.turn = string(row.turn_id) ?? 'byte:' + offset;
       return [];

@@ -29,8 +29,9 @@ work. The CLI binds AnyAgent; embedding hosts may inject another provider with
 
 ## Original workflow and wire format
 
-`prompts/` contains byte-for-byte copies of `DISPLAY_TEXT.md` and the three
-`panel/prompts/` instructions, plus English versions (`*.en.md`) chosen by locale.
+`locales/zh/prompts/` contains byte-for-byte copies of `DISPLAY_TEXT.md` and the three
+`panel/prompts/` instructions; `locales/en/prompts/` holds the English versions chosen by
+locale. `npm run locales` compiles `locales/` into `src/locales.gen.ts`.
 The only change to the third prompt is its last sentence, which asks for the card
 between `<card>` and `</card>`.
 

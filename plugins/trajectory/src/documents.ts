@@ -10,6 +10,7 @@ import {
 } from '@tracemetis/core';
 import { contentText, object, string, type JsonObject } from './json.js';
 import { parseSubagentOutput } from './subagents.js';
+import { t, type MessageLanguage } from './locales.gen.js';
 
 const REDIRECT = /(?<![0-9&])>{1,2}\s*([^\s|&;<>()]+)|\btee\s+(?:-a\s+)?([^\s|&;<>()]+)/gu;
 const HEREDOC = /<<-?\s*['"]?(\w+)['"]?[^\n]*\n[\s\S]*?\n\s*\1\b/gu;
@@ -69,7 +70,12 @@ const strip = (s: string, set: string) => {
 };
 
 /** One line of structure from a document, configuration, schema or code file. */
-export function outlineOf(path: string, content: string, limit = 110): string {
+export function outlineOf(
+  path: string,
+  content: string,
+  limit = 110,
+  language: MessageLanguage = 'zh',
+): string {
   if (!content) return '';
   const ext = extname(path);
   if (NOISY.has(ext)) return '';
@@ -102,13 +108,16 @@ export function outlineOf(path: string, content: string, limit = 110): string {
         /\b(?:CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?|ALTER\s+TABLE|model|enum|message|service|type)\s+([A-Za-z_][\w.]*)/giu,
       ),
     ].map((m) => m[1]!);
-    if (defs.length) parts = ['定义 ' + unique(defs).slice(0, 6).join(', ')];
+    if (defs.length)
+      parts = [t('documents.outlineOf.4', {}, language) + unique(defs).slice(0, 6).join(', ')];
   } else if (['.json', '.yaml', '.yml', '.toml'].includes(ext)) {
     if (ext === '.json') {
       try {
         const o = JSON.parse(content) as unknown;
         if (object(o) && Object.keys(o).length)
-          parts = ['字段: ' + Object.keys(o).slice(0, 7).join(', ')];
+          parts = [
+            t('documents.outlineOf.3', {}, language) + Object.keys(o).slice(0, 7).join(', '),
+          ];
       } catch {
         // Not JSON; fall back to key lines.
       }
@@ -120,7 +129,7 @@ export function outlineOf(path: string, content: string, limit = 110): string {
         if (m && !keys.includes(m[1]!)) keys.push(m[1]!);
         if (keys.length >= 6) break;
       }
-      if (keys.length) parts = ['配置: ' + keys.join(', ')];
+      if (keys.length) parts = [t('documents.outlineOf.2', {}, language) + keys.join(', ')];
     }
   } else if (CODE.has(ext)) {
     const doc = /^\s*(?:"""|'''|\/\*\*?)([\s\S]*?)(?:"""|'''|\*\/)/u.exec(content);
@@ -134,10 +143,12 @@ export function outlineOf(path: string, content: string, limit = 110): string {
         /^[ \t]*(?:async\s+)?(?:def|class|function|interface|struct|fn)\s+([A-Za-z_]\w*)/gmu,
       ),
     ].map((m) => m[1]!);
-    if (defs.length) parts.push('符号: ' + unique(defs).slice(0, 5).join(', '));
+    if (defs.length)
+      parts.push(t('documents.outlineOf.1', {}, language) + unique(defs).slice(0, 5).join(', '));
   }
   if (!parts.length) return '';
-  const s = parts.join(' ｜ ').replace(/\s+/gu, ' ').trim();
+  const sep = language === 'zh' ? ' ｜ ' : ' | ';
+  const s = parts.join(sep).replace(/\s+/gu, ' ').trim();
   return chars(s) > limit ? head(s, limit - 1) + '…' : s;
 }
 
@@ -209,7 +220,10 @@ function cleanRead(text: string) {
 class DocTracker {
   readonly latest = new Map<string, string>();
   readonly records: DocumentSnapshot[] = [];
-  constructor(private readonly root?: string) {}
+  constructor(
+    private readonly root?: string,
+    private readonly language: MessageLanguage = 'zh',
+  ) {}
 
   path(p: string) {
     return p ? relativeTo(p, this.root) : '';
@@ -223,7 +237,7 @@ class DocTracker {
       text = this.latest.get(p)! + '\n\n# --- incremental update ---\n' + head(content, 8000);
     text = head(text, LIMIT);
     this.latest.set(p, text);
-    const outline = outlineOf(p, patch ? content : text);
+    const outline = outlineOf(p, patch ? content : text, 110, this.language);
     this.records.push({
       action,
       op: patch ? 'edit' : 'write',
@@ -232,7 +246,7 @@ class DocTracker {
       outline,
       content: text,
     });
-    return outline ? `写 \`${basename(p)}\`：${outline}` : '';
+    return outline ? t('documents.write.1', { p: basename(p), outline }, this.language) : '';
   }
 
   replace(action: number, path: string, before: string, after: string): string {
@@ -258,11 +272,11 @@ class DocTracker {
       const p = ps[0]!;
       const previous = this.latest.get(p);
       if (previous === undefined || chars(text) >= chars(previous) * 0.7) this.latest.set(p, text);
-      const outline = outlineOf(p, text);
+      const outline = outlineOf(p, text, 110, this.language);
       this.records.push({ action, op: 'read', path: p, paths: [p], outline, content: text });
-      return outline ? `读 \`${basename(p)}\`：${outline}` : '';
+      return outline ? t('documents.read.2', { p: basename(p), outline }, this.language) : '';
     }
-    const outline = outlineOf(ps[0]!, text);
+    const outline = outlineOf(ps[0]!, text, 110, this.language);
     const name = ps.slice(0, 3).map(basename).join('+') + (ps.length > 3 ? '…' : '');
     this.records.push({
       action,
@@ -272,7 +286,7 @@ class DocTracker {
       outline,
       content: text,
     });
-    return outline ? `读 \`${name}\`：${outline}` : '';
+    return outline ? t('documents.read.1', { name, outline }, this.language) : '';
   }
 
   /** A sub-agent's report, kept as a document of its own; it is not shown as an outline. */
@@ -283,7 +297,7 @@ class DocTracker {
       op: 'agent_report',
       path: p,
       paths: [p],
-      outline: outlineOf(`${who}.md`, content),
+      outline: outlineOf(`${who}.md`, content, 110, this.language),
       content,
     });
   }
@@ -425,7 +439,11 @@ const QUIET_TOOLS = new Set([
 const firstLine = (cmd: string) => words(cmd.split('\n', 1)[0]!);
 
 /** The tool an exec cell stands for, named after the nested tools it calls, and its label. */
-export function execCall(code: string, root?: string): { tool: string; label: string } {
+export function execCall(
+  code: string,
+  root?: string,
+  language: MessageLanguage = 'zh',
+): { tool: string; label: string } {
   const names = [...code.matchAll(NESTED_TOOL)].map((m) => m[1]!);
   const cmds = [...code.matchAll(NESTED_CMD)].map((m) => unquote(m[1]!));
   const writes = unique([
@@ -437,10 +455,10 @@ export function execCall(code: string, root?: string): { tool: string; label: st
   ]);
   const real = names.filter((n) => !QUIET_TOOLS.has(n));
   if (!real.length && names.includes('mcp__codex_app__get_usage_limits'))
-    return { tool: 'Quota', label: '查用量额度' };
-  if (!real.length) return { tool: 'Clock', label: '查时间' };
+    return { tool: 'Quota', label: t('documents.label.3', {}, language) };
+  if (!real.length) return { tool: 'Clock', label: t('documents.label.2', {}, language) };
   if (real.every((n) => n === 'apply_patch'))
-    return { tool: 'Edit', label: writes.join(' / ') || '改文件' };
+    return { tool: 'Edit', label: writes.join(' / ') || t('documents.label.1', {}, language) };
   if (real.every((n) => n === 'exec_command') && cmds.length)
     return { tool: 'Bash', label: head(cmds.map(firstLine).join(' / '), 300) };
   const other = unique(real).filter((n) => n !== 'exec_command');
@@ -489,9 +507,10 @@ export function documentFacts(
   events: readonly TraceEvent[],
   actions: readonly Action[],
   root?: string,
+  language: MessageLanguage = 'zh',
 ): { facts: ActionFacts[]; documents: DocumentSnapshot[] } {
   const byId = new Map(events.map((e) => [e.id, e]));
-  const tracker = new DocTracker(root);
+  const tracker = new DocTracker(root, language);
   const rel = (p: string) => relativeTo(p, root);
   const facts = actions.map((action, index): ActionFacts => {
     const n = index + 1;

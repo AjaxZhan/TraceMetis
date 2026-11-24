@@ -540,12 +540,12 @@ test('CLI persists model calls and the source audit accepts completed and reopen
     `#!/usr/bin/env node
 let prompt = ''; for await (const chunk of process.stdin) prompt += chunk;
 let value;
-if (prompt.includes('按 NAMES.md 写 names.json'))
-  value = '\`\`\`json\\n' + JSON.stringify({ names: { g1: '任务' }, results: { g1: '已观察' } }) + '\\n\`\`\`';
+if (prompt.includes('按 NAMES.md 写 names.json') || prompt.includes('Write \`names.json\` per \`NAMES.md\`'))
+  value = '\`\`\`json\\n' + JSON.stringify({ names: { g1: 'Run task' }, results: { g1: 'Observed' } }) + '\\n\`\`\`';
 else {
-  const m = /（动作 (\\d+)–(\\d+)）/.exec(prompt), ops = [];
-  if (!prompt.includes('**g1**')) ops.push({ op: 'add', id: 'g1', parent: null, name: '任务', summary: '已观察', progress: '已观察', evidence: [{ action: 1 }] });
-  for (let n = +m[1]; n <= +m[2]; n++) ops.push({ op: 'label', action: n, goal: 'g1', why: '动作 ' + n });
+  const m = /(?:（动作 |\\(actions )(\\d+)–(\\d+)(?:）|\\))/.exec(prompt), ops = [];
+  if (!prompt.includes('**g1**')) ops.push({ op: 'add', id: 'g1', parent: null, name: 'Run task', summary: 'Observed', progress: 'Observed', evidence: [{ action: 1 }] });
+  for (let n = +m[1]; n <= +m[2]; n++) ops.push({ op: 'label', action: n, goal: 'g1', why: 'Action ' + n });
   value = '\`\`\`ops\\n' + ops.map((o) => JSON.stringify(o)).join('\\n') + '\\n\`\`\`';
 }
 process.stdout.write(JSON.stringify({is_error:false,subtype:'success',result:value,usage:{input_tokens:1,output_tokens:1,cache_read_input_tokens:0,cache_creation_input_tokens:0},modelUsage:{fixture:{}}}));

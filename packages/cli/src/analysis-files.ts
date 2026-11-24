@@ -2,6 +2,7 @@ import { readFile, readdir, stat } from 'node:fs/promises';
 import { basename, join, sep } from 'node:path';
 import {
   defaultPresentation,
+  languageOf,
   parsePresentation,
   validateSessionView,
   type Action,
@@ -244,6 +245,7 @@ export async function readPresentation(
               input.events,
               input.actions,
               await sourceDirectory(directory),
+              languageOf(base.locale),
             ),
           }
         : {}),

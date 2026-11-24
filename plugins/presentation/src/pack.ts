@@ -14,6 +14,7 @@ import {
   type Presentation,
   type TraceEvent,
 } from '@tracemetis/core';
+import { t as message, type MessageKey, type MessageLanguage } from './locales.gen.js';
 
 /** Files the agent wrote and read, rebuilt from the log by the trajectory plugin. */
 export interface PresentationFiles {
@@ -26,95 +27,55 @@ const MAX_INLINE = 60_000;
 const MAX_COMMAND = 1_500;
 const MAX_COMMANDS = 8_000;
 
-const zh = {
-  action: (n: number | string) => `动作 ${n}`,
-  material: (name: string) => `材料 ${name}`,
-  join: '；',
-  paren: (s: string) => `（${s}）`,
-  span: (s: number[]) => (s.length ? `动作 ${s[0]}–${s.at(-1)}，${s.length} 个` : '没有动作'),
-  heading: (name: string) => `## 「${name}」这个节点的资料`,
-  intro:
-    '程序已经从目标树、动作流（含命令）和这些动作写出的文件里整理好这个节点的资料。提问题和写卡片都以这份资料为准，资料里没有的细节，读者也不需要。',
-  node: '### 节点',
-  name: '名字',
-  side: '（主线之外的目标或约束）',
-  box: '框里的字',
-  path: '位置',
-  summary: '说明',
-  requirement: '要求',
-  basis: (q: string) => `（依据：${q}）`,
-  incident: '意外',
-  evidence: '依据',
-  colon: '：',
-  children: (n: number) => `### 下一层（${n} 个）`,
-  childIncidents: '；意外：',
-  direct: (n: number) => `### 动作（直接归到这个节点的 ${n} 个）`,
-  legend:
-    '每行是编号、时间、类型、内容：“用户”是用户的话，“说明”是 Agent 对外说的话，其余是工具调用；“意图”是 Agent 做这一步之前的打算，“命令”是工具调用实际执行的命令（太长的截断了）。',
-  none: '（没有直接归到这里的动作，内容都在下一层。）',
-  intent: '   意图：',
-  command: '   命令：',
-  ellipsis: '……',
-  below: '### 下面各层的动作',
-  files: '### 这些动作写出的文件',
-  filesNote: '下面是日志里能还原出的最后内容，后面的步骤可能又改过。',
-  more: (n: number) => `……（后面还有 ${n} 字没贴）`,
-  writtenBy: (by: string) => `动作 ${by}`,
-  unknown: (by: string) => `（动作 ${by} 写出，日志里还原不出内容）`,
-  same: (f: string) => `（和 ${f} 内容相同）`,
-  long: (n: number, by: string) => `（${n} 字，动作 ${by} 写出）`,
-  others: '### 其他相关文件（只列名字）',
-  reports: '### 子 Agent 汇报',
-  touched: (by: string, first: number) => `（这个节点的动作 ${by} 改过，最早由动作 ${first} 写出）`,
-  deeper: (by: string) => `（下面各层的动作 ${by} 写出）`,
-  read: (by: string) => `（这个节点的动作 ${by} 读过）`,
-  named: (by: string) => `（这个节点的动作 ${by} 的命令里提到）`,
-};
-
-const en: typeof zh = {
-  action: (n) => `action ${n}`,
-  material: (name) => `material ${name}`,
-  join: '; ',
-  paren: (s) => ` (${s})`,
-  span: (s) => (s.length ? `actions ${s[0]}–${s.at(-1)}, ${s.length} in all` : 'no actions'),
-  heading: (name) => `## Material for the node “${name}”`,
-  intro:
-    'The program has gathered this material for the node from the goal tree, the action stream (with commands) and the files those actions wrote. Base the questions and the card on it; a detail it lacks is one the reader does not need.',
-  node: '### Node',
-  name: 'Name',
-  side: ' (a goal or constraint outside the main line)',
-  box: 'Text in the box',
-  path: 'Position',
-  summary: 'Summary',
-  requirement: 'Requirement',
-  basis: (q) => ` (basis: ${q})`,
-  incident: 'Incident',
-  evidence: 'Evidence',
-  colon: ': ',
-  children: (n) => `### Next level (${n})`,
-  childIncidents: '; incidents: ',
-  direct: (n) => `### Actions (${n} assigned directly to this node)`,
-  legend:
-    'Each line is number, time, kind and content: “用户” is what the user said, “说明” is what the agent said, the rest are tool calls. “Intent” is what the agent planned before the step; “Command” is the command the tool call ran (long ones are cut).',
-  none: '(No action is assigned here directly; the work is in the next level.)',
-  intent: '   Intent: ',
-  command: '   Command: ',
-  ellipsis: '…',
-  below: '### Actions of the levels below',
-  files: '### Files these actions wrote',
-  filesNote: 'The content below is the latest the log shows; later steps may have changed it.',
-  more: (n) => `… (${n} more characters not shown)`,
-  writtenBy: (by) => `action ${by}`,
-  unknown: (by) => ` (written by action ${by}; the log does not show its content)`,
-  same: (f) => ` (same content as ${f})`,
-  long: (n, by) => ` (${n} characters, written by action ${by})`,
-  others: '### Other related files (names only)',
-  reports: '### Subagent reports',
-  touched: (by, first) =>
-    ` (changed by action ${by} of this node, first written by action ${first})`,
-  deeper: (by) => ` (written by action ${by} of the levels below)`,
-  read: (by) => ` (read by action ${by} of this node)`,
-  named: (by) => ` (named in the commands of action ${by} of this node)`,
+/** The words of the pack in the reader’s language. */
+const words = (language: MessageLanguage) => {
+  const w = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    message(key, params, language);
+  return {
+    action: (n: number | string) => w('pack.action', { n }),
+    material: (name: string) => w('pack.material', { name }),
+    join: w('pack.join'),
+    paren: (s: string) => w('pack.paren', { s }),
+    span: (s: number[]) =>
+      s.length
+        ? w('pack.span', { first: s[0], last: s.at(-1), count: s.length })
+        : w('pack.spanNone'),
+    heading: (name: string) => w('pack.heading', { name }),
+    intro: w('pack.intro'),
+    node: w('pack.node'),
+    name: w('pack.name'),
+    side: w('pack.side'),
+    box: w('pack.box'),
+    path: w('pack.path'),
+    summary: w('pack.summary'),
+    requirement: w('pack.requirement'),
+    basis: (q: string) => w('pack.basis', { q }),
+    incident: w('pack.incident'),
+    evidence: w('pack.evidence'),
+    colon: w('pack.colon'),
+    children: (n: number) => w('pack.children', { n }),
+    childIncidents: w('pack.childIncidents'),
+    direct: (n: number) => w('pack.direct', { n }),
+    legend: w('pack.legend'),
+    none: w('pack.none'),
+    intent: w('pack.intent'),
+    command: w('pack.command'),
+    ellipsis: w('pack.ellipsis'),
+    below: w('pack.below'),
+    files: w('pack.files'),
+    filesNote: w('pack.filesNote'),
+    more: (n: number) => w('pack.more', { n }),
+    writtenBy: (by: string) => w('pack.writtenBy', { by }),
+    unknown: (by: string) => w('pack.unknown', { by }),
+    same: (f: string) => w('pack.same', { f }),
+    long: (n: number, by: string) => w('pack.long', { n, by }),
+    others: w('pack.others'),
+    reports: w('pack.reports'),
+    touched: (by: string, first: number) => w('pack.touched', { by, first }),
+    deeper: (by: string) => w('pack.deeper', { by }),
+    read: (by: string) => w('pack.read', { by }),
+    named: (by: string) => w('pack.named', { by }),
+  };
 };
 
 const chars = (s: string) => Array.from(s).length;
@@ -147,7 +108,8 @@ export function makePack(input: {
   readonly locale: string;
 }) {
   const { snapshot, actions, events, display } = input;
-  const t = languageOf(input.locale) === 'zh' ? zh : en;
+  const language = languageOf(input.locale);
+  const t = words(language);
   const facts = input.files?.facts ?? [];
   const rows = actionRows(actions, facts);
   const number = new Map(actions.map((a, i) => [a.id, i + 1]));
@@ -201,7 +163,9 @@ export function makePack(input: {
             : e.source.uri.startsWith('material:')
               ? t.material(decodeURIComponent(e.source.uri.slice('material:'.length)))
               : undefined;
-        return where ? [where + (e.quote ? `「${e.quote}」` : '')] : [];
+        return where
+          ? [where + (e.quote ? (language === 'zh' ? `「${e.quote}」` : ` "${e.quote}"`) : '')]
+          : [];
       })
       .join(t.join);
 
@@ -251,7 +215,7 @@ export function makePack(input: {
     const out: string[] = [];
     let budget = MAX_COMMANDS;
     for (const s of list) {
-      out.push(actionLine(actions[s - 1]!, s, rows[s - 1]!.writes));
+      out.push(actionLine(actions[s - 1]!, s, rows[s - 1]!.writes, language));
       if (!detail) continue;
       const intent = intents.get(s);
       if (intent?.length) out.push(t.intent + intent.join(' | '));

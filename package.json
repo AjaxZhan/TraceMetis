@@ -14,7 +14,8 @@
   },
   "packageManager": "npm@11.12.1",
   "scripts": {
-    "build": "tsc -b && node plugins/web/scripts/bundle.mjs",
+    "build": "node tooling/locales.mjs && tsc -b && node plugins/web/scripts/bundle.mjs",
+    "locales": "node tooling/locales.mjs",
     "clean": "tsc -b --clean",
     "typecheck": "tsc -b && tsc -p tsconfig.test.json && tsc -p tsconfig.test-anyagent.json && tsc -p plugins/web/tsconfig.app.json",
     "lint": "eslint packages plugins tests tooling",

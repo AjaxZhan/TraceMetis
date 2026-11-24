@@ -6,6 +6,7 @@ import { LocalArtifactStore, publishProjectFiles } from '@tracemetis/local-store
 import { updateTrajectory, type TrajectorySession } from '@tracemetis/trajectory';
 import { AGENT_FORMATS, type AgentFormat } from '@tracemetis/web';
 import type { CliOutput } from './index.js';
+import { t } from './locales.gen.js';
 
 export const isFormat = (value: unknown): value is AgentFormat =>
   AGENT_FORMATS.includes(value as AgentFormat);
@@ -20,8 +21,13 @@ function jsonLines(sessions: readonly TrajectorySession[], key: 'events' | 'acti
 }
 
 function actionsView(sessions: readonly TrajectorySession[]): string {
-  const lines = ['# 动作流', ''];
-  const kinds = { user: '用户', assistant: '说明', tool: '工具', agent: 'Agent' };
+  const lines = [t('trajectory.lines.1'), ''];
+  const kinds = {
+    user: t('trajectory.user.1'),
+    assistant: t('trajectory.assistant.1'),
+    tool: t('trajectory.tool.1'),
+    agent: 'Agent',
+  };
   for (const session of sessions) {
     if (sessions.length > 1) lines.push('## ' + session.sessionId, '');
     for (const [index, action] of session.actions.entries()) {

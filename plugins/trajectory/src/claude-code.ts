@@ -6,6 +6,7 @@ import { jsonlSource, recordSourceDirectory, type Decode, type Observation } fro
 import { sourcePlugin } from './plugin.js';
 import { parseTaskNotification } from './subagents.js';
 import { workbuddyRecords } from './workbuddy-log.js';
+import { t, type MessageLanguage } from './locales.gen.js';
 
 /** What the person typed. Harness wrappers start with a tag; list content carries tool results. */
 function userText(content: JsonValue): content is string {
@@ -15,7 +16,12 @@ function userText(content: JsonValue): content is string {
 const head = (text: string, n: number) => Array.from(text).slice(0, n).join('');
 
 /** The text of a tool call: the command, the file, the plan items or the start of the input. */
-function callText(name: string, input: JsonObject, root: string | undefined): string {
+function callText(
+  name: string,
+  input: JsonObject,
+  root: string | undefined,
+  language: MessageLanguage = 'zh',
+): string {
   const s = (key: string) => string(input[key]);
   switch (name) {
     case 'Bash':
@@ -29,7 +35,7 @@ function callText(name: string, input: JsonObject, root: string | undefined): st
     case 'mcp__terminal__run_in_terminal':
       return s('command') ?? '';
     case 'mcp__terminal__read_terminal':
-      return '读终端输出';
+      return t('claudeCode.callText.1', {}, language);
     case 'TodoWrite':
     case 'mcp__ccd_turn__update_plan': {
       const items = input.items ?? input.todos;
@@ -64,6 +70,7 @@ function notificationObservation(
   key: string,
   agent: string,
   text: string,
+  language: MessageLanguage = 'zh',
 ): Observation | undefined {
   const note = parseTaskNotification(text);
   if (!note) return undefined;
@@ -91,7 +98,14 @@ function notificationObservation(
     payload: {
       name: 'AgentReport',
       input,
-      label: `子 Agent ${who} 回报：${head(note.summary ? `${note.summary} — ${body}` : body, 240)}`,
+      label: t(
+        'claudeCode.label.1',
+        {
+          who,
+          p: head(note.summary ? `${note.summary} — ${body}` : body, 240),
+        },
+        language,
+      ),
     },
   };
 }
@@ -119,7 +133,7 @@ const decode: Decode = (row, state, { offset, filename }) => {
     const native = string(row.uuid);
     const base = native ? 'uuid:' + encodeURIComponent(native) : 'byte:' + offset;
     const agent = string(row.agentId) ?? /^agent-(.+)\.jsonl$/.exec(filename)?.[1] ?? 'main';
-    const note = notificationObservation(base + '/0', agent, promptText);
+    const note = notificationObservation(base + '/0', agent, promptText, state.language);
     return note ? [note] : [];
   }
   if (row.type !== 'user' && row.type !== 'assistant') return [];
@@ -153,7 +167,7 @@ const decode: Decode = (row, state, { offset, filename }) => {
         if (!block.text.trim()) break;
         const internal = user && !userText(content);
         if (internal) {
-          const note = notificationObservation(key, agent, block.text);
+          const note = notificationObservation(key, agent, block.text, state.language);
           if (note) {
             events.push(note);
             break;
@@ -183,7 +197,12 @@ const decode: Decode = (row, state, { offset, filename }) => {
           payload: {
             name,
             input,
-            label: callText(name, object(input) ? input : {}, state.sourceDirectory),
+            label: callText(
+              name,
+              object(input) ? input : {},
+              state.sourceDirectory,
+              state.language,
+            ),
           },
         });
         break;

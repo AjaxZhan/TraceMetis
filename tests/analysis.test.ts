@@ -54,13 +54,32 @@ const ops = (rows: object[]) =>
   '```ops\n' + rows.map((o) => JSON.stringify(o)).join('\n') + '\n```';
 const fenced = (value: unknown) => '```json\n' + JSON.stringify(value) + '\n```';
 function phaseOf(prompt: string) {
-  if (prompt.includes('## 用户的第一条消息') || prompt.includes('## 新出现的用户输入'))
+  if (
+    prompt.includes('## 用户的第一条消息') ||
+    prompt.includes('## 新出现的用户输入') ||
+    prompt.includes('## First User Message') ||
+    prompt.includes('## New User Input')
+  )
     return 'turn';
-  if (prompt.startsWith('程序检查发现下面这些问题，请输出改好的完整 names.json')) return 'name-fix';
-  if (prompt.startsWith('程序执行了你的操作')) return 'fix';
-  if (prompt.includes('按 NAMES.md 写 names.json')) return 'name';
-  if (/第 \d+ 批动作（动作 \d+–\d+）/u.test(prompt)) return 'label';
-  if (prompt.includes('请保持上面草稿的') || prompt.includes('Keep 【all facts')) return 'layout';
+  if (
+    prompt.startsWith('程序检查发现下面这些问题，请输出改好的完整 names.json') ||
+    prompt.startsWith(
+      'Program checks found the issues below. Output the corrected complete `names.json`',
+    )
+  )
+    return 'name-fix';
+  if (
+    prompt.startsWith('程序执行了你的操作') ||
+    prompt.startsWith('The program applied your operations')
+  )
+    return 'fix';
+  if (
+    prompt.includes('按 NAMES.md 写 names.json') ||
+    prompt.includes('Write `names.json` per `NAMES.md`')
+  )
+    return 'name';
+  if (/第 \d+ 批动作（动作 \d+–\d+）|Batch \d+ \(actions \d+–\d+\)/u.test(prompt)) return 'label';
+  if (prompt.includes('请保持上面草稿的') || prompt.includes('Keep [all facts')) return 'layout';
   if (prompt.includes('结合该节点的数据') || prompt.includes("Using this node's data"))
     return 'card';
   if (prompt.includes('这个节点的资料') || prompt.includes('## Material for the node'))
@@ -82,18 +101,30 @@ function backend(t: TestContext) {
       failPhase = '';
       throw new Error('fixture interrupted');
     }
+    const en =
+      c.prompt.includes('Batch ') ||
+      c.prompt.includes('## First User Message') ||
+      c.prompt.includes('## New User Input') ||
+      c.prompt.includes('Write `names.json`') ||
+      c.prompt.includes('Program checks found') ||
+      c.prompt.includes('The program applied your operations') ||
+      c.prompt.includes('## Material for the node') ||
+      c.prompt.includes("Using this node's data") ||
+      c.prompt.includes('Keep [all facts');
     let output: string;
     if (phase === 'turn')
       output = JSON.stringify(
-        c.prompt.includes('## 用户的第一条消息')
-          ? { name: '完成任务' }
-          : { decision: 'existing', continue: true, why: '同一任务' },
+        c.prompt.includes('## 用户的第一条消息') || c.prompt.includes('## First User Message')
+          ? { name: en ? 'Complete task' : '完成任务' }
+          : { decision: 'existing', continue: true, why: en ? 'Same task' : '同一任务' },
       );
     else if (phase === 'label') {
-      const m = /第 \d+ 批动作（动作 (\d+)–(\d+)）/u.exec(c.prompt)!;
-      const from = Number(m[1]),
-        to = Number(m[2]),
-        last = c.prompt.includes('这是最后一批');
+      const m = /第 \d+ 批动作（动作 (\d+)–(\d+)）|Batch \d+ \(actions (\d+)–(\d+)\)/u.exec(
+        c.prompt,
+      )!;
+      const from = Number(m[1] ?? m[3]),
+        to = Number(m[2] ?? m[4]),
+        last = c.prompt.includes('这是最后一批') || c.prompt.includes('This is the final batch');
       call.from = from;
       call.last = last;
       batches.set(c.sessionId, { from, to });
@@ -103,9 +134,9 @@ function backend(t: TestContext) {
           op: 'add',
           id: 'g1',
           parent: null,
-          name: '完成任务',
+          name: en ? 'Complete task' : '完成任务',
           summary: '',
-          progress: '开始',
+          progress: en ? 'Started' : '开始',
           evidence: [{ action: from }],
         });
       for (let n = from; n <= to; n++)
@@ -113,28 +144,37 @@ function backend(t: TestContext) {
           op: 'label',
           action: n,
           goal: rejects > 0 && n === from ? 'g9' : 'g1',
-          why: '动作 ' + n,
+          why: (en ? 'Action ' : '动作 ') + n,
         });
       rejects--;
       rows.push({
         op: 'set',
         id: 'g1',
-        progress: '已观察',
-        ...(last ? { summary: '任务完成' } : {}),
+        progress: en ? 'Observed' : '已观察',
+        ...(last ? { summary: en ? 'Task complete' : '任务完成' } : {}),
       });
       output = ops(rows);
     } else if (phase === 'fix') {
       const batch = batches.get(c.sessionId)!;
-      output = ops([{ op: 'label', action: batch.from, goal: 'g1', why: '补上归属' }]);
+      output = ops([
+        { op: 'label', action: batch.from, goal: 'g1', why: en ? 'Added label' : '补上归属' },
+      ]);
     } else if (phase === 'name' || phase === 'name-fix') {
       const ids = [...new Set([...c.prompt.matchAll(/\*\*(g\d+)\*\*/gu)].map((x) => x[1]!))];
       output = fenced({
-        names: Object.fromEntries(ids.map((id) => [id, '完成任务'])),
-        results: Object.fromEntries(ids.map((id) => [id, '任务完成'])),
+        names: Object.fromEntries(ids.map((id) => [id, en ? 'Complete task' : '完成任务'])),
+        results: Object.fromEntries(ids.map((id) => [id, en ? 'Task complete' : '任务完成'])),
       });
-    } else if (phase === 'questions') output = '## 任务结果\n\n做成了什么？';
-    else if (phase === 'card') output = '## 任务结果\n\n- 产物：任务完成';
-    else if (phase === 'layout') output = '<card>\n> 任务完成\n\n- **产物**：任务完成\n</card>';
+    } else if (phase === 'questions')
+      output = en ? '## Task outcome\n\nWhat was achieved?' : '## 任务结果\n\n做成了什么？';
+    else if (phase === 'card')
+      output = en
+        ? '## Task outcome\n\n- Artifact: Task complete'
+        : '## 任务结果\n\n- 产物：任务完成';
+    else if (phase === 'layout')
+      output = en
+        ? '<card>\n> Task complete\n\n- **Artifact**: Task complete\n</card>'
+        : '<card>\n> 任务完成\n\n- **产物**：任务完成\n</card>';
     else throw new Error('Unexpected prompt: ' + c.prompt.slice(0, 200));
     return { output, usage: { inputTokens: 2, outputTokens: 3 }, reportedModel: c.model };
   });
@@ -284,7 +324,7 @@ for (const format of ['claude-code', 'codex'])
     assert.equal(actions.length, 17);
     assert.equal(snapshot.revision, 3);
     const html = await readFile(join(f.out, 'session.html'), 'utf8');
-    assert.ok(html.includes('产物'));
+    assert.ok(html.includes('Artifact'));
     assert.ok(html.includes('assistant-message'));
     // The page replays the three committed batches and ends at the final tree.
     const [analysis] = embedded(html).analyses;
@@ -299,7 +339,7 @@ for (const format of ['claude-code', 'codex'])
       ],
     );
     assert.deepEqual(frames.at(-1)!.snapshot, snapshot);
-    assert.equal(frames.at(-1)!.labels[snapshot.goals[0]!.id]!.title, '完成任务');
+    assert.equal(frames.at(-1)!.labels[snapshot.goals[0]!.id]!.title, 'Complete task');
     assert.equal((await json(join(f.out, 'analysis.state.json'))).status, 'complete');
     const report = JSON.parse(f.result());
     assert.equal(report.cards, 1);
@@ -365,7 +405,7 @@ test('interrupted goal labeling retains earlier accepted batches and resumes the
   const f = await fixture(t),
     abort = new AbortController();
   f.model.intercept(async (c, phase) => {
-    if (phase === 'label' && c.prompt.includes('（动作 9–')) {
+    if (phase === 'label' && (c.prompt.includes('（动作 9–') || c.prompt.includes('(actions 9–'))) {
       setImmediate(() => abort.abort());
       await new Promise<void>((resolve) =>
         c.signal.addEventListener('abort', () => resolve(), { once: true }),

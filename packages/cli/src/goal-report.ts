@@ -1,5 +1,12 @@
 import { relative } from 'node:path';
-import type { Action, Display, GoalSnapshot, GoalBatchResult } from '@tracemetis/runtime';
+import {
+  languageOf,
+  type Action,
+  type Display,
+  type GoalSnapshot,
+  type GoalBatchResult,
+} from '@tracemetis/runtime';
+import { t, type MessageKey, type MessageLanguage } from './locales.gen.js';
 
 export interface GoalRunProvenance {
   readonly engine?: 'cli' | 'anyagent';
@@ -14,7 +21,12 @@ export function goalReport(
   result: GoalBatchResult,
   display: Display,
   provenance: GoalRunProvenance,
+  language: MessageLanguage = 'zh',
 ): string {
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
+  const colon = language === 'zh' ? '：' : ': ';
+  const enumSep = language === 'zh' ? '、' : ', ';
   const numbers = new Map(actions.map((a, i) => [a.id, i + 1]));
   const local = (id: string) => id.slice(snapshot.sessionId.length + 1);
   const box = (id: string) => display.goals[local(id)] ?? display.constraints[local(id)];
@@ -28,81 +40,118 @@ export function goalReport(
       .map((a) => numbers.get(a.actionId))
       .join(', ');
   const lines = [
-    '# 目标树与动作归属报告',
+    msg('report.lines.12'),
     '',
-    `本次运行：${snapshot.runId}`,
+    msg('report.lines.11', { runId: snapshot.runId }),
     '',
-    `输入：${actions.length} 个动作；${snapshot.goals.length} 个目标；${snapshot.constraints.length} 条约束；${snapshot.assignments.length} 条归属。`,
+    msg('report.lines.10', {
+      length: actions.length,
+      length2: snapshot.goals.length,
+      length3: snapshot.constraints.length,
+      length4: snapshot.assignments.length,
+    }),
     '',
-    `状态：${result.accepted ? '程序检查通过' : '仍有未解决的结构问题'}；标注模型：${provenance.labeler}。`,
+    msg('report.lines.13', {
+      p: result.accepted ? msg('report.lines.9') : msg('report.lines.8'),
+      labeler: provenance.labeler,
+    }),
     '',
-    provenance.engine === 'anyagent'
-      ? '每批一次标注调用：模型输出一串操作改目标树，程序执行并检查，有问题时在同一会话里修正。调用失败时换新会话重试。框里的名字和结论在每批标完后另起会话写出并检查。'
-      : '每批基于已提交的目标树和新增证据更新。模型仅接收当前调用的输入，不能使用文件和命令工具。',
+    provenance.engine === 'anyagent' ? msg('report.lines.7') : msg('report.lines.6'),
     '',
-    `输入 SHA-256：${provenance.inputHash}；完整运行记录：${provenance.runDirectory}`,
+    msg('report.lines.5', {
+      inputHash: provenance.inputHash,
+      runDirectory: provenance.runDirectory,
+    }),
     '',
-    '## 目标树',
+    msg('report.lines.4'),
     '',
   ];
   const walk = (parent: string | null, depth: number): void => {
     for (const g of snapshot.goals.filter((g) => g.parentId === parent)) {
       lines.push(
-        `${'  '.repeat(depth)}- **${targets.get(g.id)}**（${g.title} / ${g.status}）— 直接动作：${assigned(g.id) || '由子目标推进'}`,
+        msg('report.walk.4', {
+          depth: '  '.repeat(depth),
+          id: targets.get(g.id),
+          title: g.title,
+          status: g.status,
+          p: assigned(g.id) || msg('report.walk.3'),
+        }),
       );
       const conclusion = box(g.id)?.result;
-      if (conclusion) lines.push(`${'  '.repeat(depth + 1)}结论：${conclusion}`);
-      if (g.outcome) lines.push(`${'  '.repeat(depth + 1)}结果：${g.outcome.text}`);
+      if (conclusion) lines.push(msg('report.walk.2', { p: '  '.repeat(depth + 1), conclusion }));
+      if (g.outcome)
+        lines.push(msg('report.walk.1', { p: '  '.repeat(depth + 1), text: g.outcome.text }));
       walk(g.id, depth + 1);
     }
   };
   walk(null, 0);
-  lines.push('', '## 约束', '');
+  lines.push('', msg('report.goalReport.19'), '');
   for (const c of snapshot.constraints)
-    lines.push(`- ${targets.get(c.id)}（${c.status}）；动作：${assigned(c.id) || '无专门动作'}`);
-  lines.push('', '## 先后与依赖', '');
+    lines.push(
+      msg('report.goalReport.21', {
+        id: targets.get(c.id),
+        status: c.status,
+        p: assigned(c.id) || msg('report.goalReport.18'),
+      }),
+    );
+  lines.push('', msg('report.goalReport.17'), '');
   for (const r of snapshot.relations)
     lines.push(
-      `- ${targets.get(r.from)} ${r.kind === 'precedes' ? '→' : '依赖'} ${targets.get(r.to)}：${r.rationale.text}`,
+      `- ${targets.get(r.from)} ${r.kind === 'precedes' ? '→' : msg('report.goalReport.16')} ${targets.get(r.to)}${colon}${r.rationale.text}`,
     );
-  lines.push('', '## 动作归属', '', '| 编号 | 动作 | 归属 | 理由 |', '| --- | --- | --- | --- |');
+  lines.push(
+    '',
+    msg('report.goalReport.15'),
+    '',
+    msg('report.goalReport.14'),
+    '| --- | --- | --- | --- |',
+  );
   for (const [i, a] of actions.entries()) {
     const assignment = snapshot.assignments.find((x) => x.actionId === a.id);
     lines.push(
-      `| ${i + 1} | ${cell(a.description)} | ${cell(assignment?.target ? (targets.get(assignment.target.id) ?? assignment.target.id) : '无法归属 / 不适用')} | ${cell(assignment?.rationale.text ?? '缺失')} |`,
+      `| ${i + 1} | ${cell(a.description)} | ${cell(assignment?.target ? (targets.get(assignment.target.id) ?? assignment.target.id) : msg('report.goalReport.13'))} | ${cell(assignment?.rationale.text ?? msg('report.goalReport.12'))} |`,
     );
   }
   lines.push(
     '',
-    '## 最后一批的检查与修正',
+    msg('report.goalReport.11'),
     '',
-    '| 轮次 | 操作数 | 操作错误 | 待修问题 | 提醒 |',
+    msg('report.goalReport.10'),
     '| --- | --- | --- | --- | --- |',
   );
   for (const r of result.rounds)
     lines.push(
       `| ${r.round + 1} | ${r.ops.length} | ${r.opErrors.length} | ${r.issues.length} | ${r.warnings.length} |`,
     );
-  lines.push('', '最终仍报告的问题：', '');
+  lines.push('', msg('report.goalReport.9'), '');
   for (const issue of result.issues) lines.push(`- ${issue}`);
-  if (!result.issues.length) lines.push('无未解决的结构问题。');
+  if (!result.issues.length) lines.push(msg('report.goalReport.8'));
   if (result.warnings.length) {
-    lines.push('', '提醒（不要求修正）：', '');
+    lines.push('', msg('report.goalReport.7'), '');
     for (const w of result.warnings) lines.push(`- ${w}`);
   }
-  lines.push('', '## 不确定判断', '');
+  lines.push('', msg('report.goalReport.6'), '');
   for (const u of snapshot.uncertainties)
     lines.push(
-      `- ${u.subjects.map((s) => (s.kind === 'action' ? `动作 ${numbers.get(s.id)}` : (targets.get(s.id) ?? s.id))).join('、')}：${u.chosen}；另一种理解：${u.alternative}。理由：${u.rationale.text}`,
+      msg('report.goalReport.20', {
+        p: u.subjects
+          .map((s) =>
+            s.kind === 'action'
+              ? msg('report.goalReport.5', { id: numbers.get(s.id) })
+              : (targets.get(s.id) ?? s.id),
+          )
+          .join(enumSep),
+        chosen: u.chosen,
+        alternative: u.alternative,
+        text: u.rationale.text,
+      }),
     );
-  if (!snapshot.uncertainties.length) lines.push('模型未报告不确定判断。');
+  if (!snapshot.uncertainties.length) lines.push(msg('report.goalReport.4'));
   lines.push(
     '',
-    '## 证据与限制',
+    msg('report.goalReport.3'),
     '',
-    provenance.engine === 'anyagent'
-      ? '模型身份和 token 用量取自 SDK 调用记录。Codex 报告线程所选模型，网关后的模型身份无法独立确认。每次调用的会话标识与用量见运行目录。检查只覆盖结构，没有独立的语义核查。'
-      : 'Claude 模型名来自 modelUsage；Codex JSONL 不返回模型名，记录命令显式请求的模型。token 用量按客户端返回值记录，网关后端身份未做额外认证。模型推断和 Agent 自述不等同于独立验证了产物；source/eventId 可回到原始日志核对。',
+    provenance.engine === 'anyagent' ? msg('report.goalReport.2') : msg('report.goalReport.1'),
   );
   return lines.join('\n') + '\n';
 }
@@ -112,14 +161,17 @@ export function incrementalReport(
   batches: GoalBatchResult[],
   runDirectory: string,
   outDirectory: string,
+  language: MessageLanguage = 'zh',
 ) {
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
   const lines = [
     '',
-    '## 分批交接记录',
+    msg('report.lines.3'),
     '',
-    '下表记录每批交接时的状态。有遗留问题的批照样交给下一批。',
+    msg('report.lines.2'),
     '',
-    '| 批 | 动作 | 目标 | 待定 | 旧动作换归属 | 轮数 | 遗留问题 / 提醒 |',
+    msg('report.lines.1'),
     '| --- | --- | --- | --- | --- | --- | --- |',
   ];
   const relativeRun = relative(outDirectory, runDirectory);
@@ -127,26 +179,41 @@ export function incrementalReport(
     relativeRun + '/' + (ranges[i]!.directory ?? 'batch-' + String(i + 1).padStart(2, '0'));
   for (const [i, b] of batches.entries())
     lines.push(
-      `| [${i + 1}](${dir(i)}/batch.md) | ${ranges[i]!.from > ranges[i]!.to ? (ranges[i]!.last ? '收尾' : '证据更新') : ranges[i]!.from + '–' + ranges[i]!.to} | ${b.snapshot.goals.length} | ${b.diff.pending.length} | [${b.diff.relabeled.length}](${dir(i)}/diff.json) | ${b.rounds.length} | ${b.issues.length} / ${b.warnings.length} |`,
+      `| [${i + 1}](${dir(i)}/batch.md) | ${ranges[i]!.from > ranges[i]!.to ? (ranges[i]!.last ? msg('report.incrementalReport.11') : msg('report.incrementalReport.10')) : ranges[i]!.from + '–' + ranges[i]!.to} | ${b.snapshot.goals.length} | ${b.diff.pending.length} | [${b.diff.relabeled.length}](${dir(i)}/diff.json) | ${b.rounds.length} | ${b.issues.length} / ${b.warnings.length} |`,
     );
   for (const [i, b] of batches.entries()) {
     lines.push(
       '',
-      '### 第 ' + (i + 1) + ' 批',
+      msg('report.incrementalReport.9') + (i + 1) + msg('report.incrementalReport.8'),
       '',
-      `[批次输入](${dir(i)}/batch.md) · [操作](${dir(i)}/ops.json) · [labels.json](${dir(i)}/labels.json) · [进展](${dir(i)}/state.json) · [改判依据](${dir(i)}/changes.json) · [框里的字](${dir(i)}/display.json) · [检查记录](${dir(i)}/check.json)`,
+      msg('report.incrementalReport.7', { i: dir(i) }),
       '',
     );
     const names = new Map(b.state.labels.goals.map((g) => [g.id as string, String(g.name)]));
-    for (const t of b.userTurns)
+    for (const turn of b.userTurns)
       lines.push(
-        `- 动作 ${t.action}（用户输入）：${t.decision === 'new_root' ? '新的根目标 ' + (t.root ?? '') : '属于已有目标'}。${t.why}`,
+        msg('report.incrementalReport.12', {
+          action: turn.action,
+          p:
+            turn.decision === 'new_root'
+              ? msg('report.incrementalReport.6') + (turn.root ?? '')
+              : msg('report.incrementalReport.5'),
+          why: turn.why,
+        }),
       );
-    for (const id of b.diff.added) lines.push(`- 新增 ${id} · ${names.get(id) ?? ''}`);
-    for (const id of b.diff.removed) lines.push(`- 删除 ${id}`);
-    for (const n of b.diff.relabeled) lines.push(`- 动作 ${n} 换了归属。`);
+    for (const id of b.diff.added)
+      lines.push(msg('report.incrementalReport.4', { id, p: names.get(id) ?? '' }));
+    for (const id of b.diff.removed) lines.push(msg('report.incrementalReport.3', { id }));
+    for (const n of b.diff.relabeled) lines.push(msg('report.incrementalReport.2', { n }));
     for (const c of b.changes)
-      lines.push(`- 改判：${String(c.change)}${c.why ? '。' + String(c.why) : ''}`);
+      lines.push(
+        msg('report.incrementalReport.1', {
+          change: String(c.change),
+          p: c.why ? (language === 'zh' ? '。' : '. ') + String(c.why) : '',
+        }),
+      );
   }
   return lines.join('\n') + '\n';
 }
+
+export { languageOf };

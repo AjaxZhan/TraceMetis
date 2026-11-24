@@ -3,6 +3,7 @@ import type { SessionStageContext } from './context.js';
 import type { Effort, ModelProvider } from './ports.js';
 import {
   GoalTree,
+  REORG_HARD_CODES,
   checkLabels,
   narrowIssue,
   oneLine,
@@ -13,9 +14,10 @@ import {
   type WorkingLabels,
   type WorkingState,
 } from './goal-ops.js';
-import { languageRule } from './language.js';
+import { languageOf, languageRule, punct } from './language.js';
 import { modelCaller } from './model-calls.js';
 import { buildConsolidationPack, type ActionRow, type DocumentSnapshot } from './working-brief.js';
+import { t, type MessageKey, type MessageLanguage } from './locales.gen.js';
 
 /** Single-call consolidation of a chapter subtree, without tools (reorg.py). */
 export interface ReorganizerOptions {
@@ -148,7 +150,10 @@ export function planReorgs(
   prevEnd: number,
   last = false,
   quietWindow = 32,
+  language: MessageLanguage = 'zh',
 ): PlannedReorg[] {
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
   const { goals, kids, direct, subActs, descCount, subtree } = treeMetrics(L);
   if (!goals.size) return [];
   const byN = new Map(rows.map((a) => [a.n, a]));
@@ -220,13 +225,12 @@ export function planReorgs(
     const quietKids = ch.filter(quietChild).length;
     let reason: string | undefined;
     if ((!isRoot && isQuiet) || (isRoot && rootQuiet)) {
-      if (ch.length >= 6) reason = `子树已静默且同层平铺 ${ch.length} 个子目标`;
-      else if (ownDirect >= 7 && ch.length >= 2)
-        reason = `子树已静默且父容器积压 ${ownDirect} 个直接动作需细分归位`;
+      if (ch.length >= 6) reason = msg('reorg.planReorgs.6', { length: ch.length });
+      else if (ownDirect >= 7 && ch.length >= 2) reason = msg('reorg.planReorgs.5', { ownDirect });
       else if (hasTrueAsymmetry(gid, kids, descCount) && (deltaKids >= 2 || prevActs === 0 || last))
-        reason = `子树已静默且包含失衡复合子块（共 ${dc} 个后代节点）`;
+        reason = msg('reorg.planReorgs.4', { dc });
       else if ((uCount >= 3 || settledCount >= 4) && dc >= 4)
-        reason = `子树已静默且积压 ${uCount} 条待裁决项 / ${settledCount} 个延期动作`;
+        reason = msg('reorg.planReorgs.3', { uCount, settledCount });
     }
     if (
       !reason &&
@@ -235,9 +239,9 @@ export function planReorgs(
       (deltaKids >= 4 || prevActs === 0) &&
       (!isRoot || last || qGap >= quietWindow)
     )
-      reason = `同层严重平铺 ${ch.length} 个子目标（其中 ${quietKids} 个已静默）`;
+      reason = msg('reorg.planReorgs.2', { length: ch.length, quietKids });
     if (!reason && last && (ch.length >= 6 || hasTrueAsymmetry(gid, kids, descCount)))
-      reason = `收尾阶段章节骨架对齐（新增 ${deltaActs} 步动作）`;
+      reason = msg('reorg.planReorgs.1', { deltaActs });
     if (reason) candidates.push([depth.get(gid)!, gid, mode, reason]);
   }
   if (!candidates.length) return [];
@@ -253,7 +257,7 @@ export function planReorgs(
           depth.get(p)!,
           p,
           'skeleton',
-          `子容器 ${gid} 静默，上提至父目标与 ${quietSibs.length} 个静默兄弟统一对齐骨架`,
+          msg('reorg.promoted.1', { gid, length: quietSibs.length }),
         ];
     }
     return [d, gid, mode, reason];
@@ -277,18 +281,20 @@ export function planReorgs(
   return out.slice(0, last ? 3 : 2);
 }
 
-function parentContext(top: string, m: Metrics): string {
-  const p = m.goals.get(top)!.parent;
-  if (typeof p !== 'string' || !m.goals.has(p))
-    return `要整理的目标 **${top}** 是顶层根目标（只允许调整它下面的子目标层级，不要给 **${top}** 直接挂非用户输入动作）。`;
-  const sibs = (m.kids.get(p) ?? []).map((s) => {
+function parentContext(top: string, m: Metrics, language: MessageLanguage = 'zh'): string {
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
+  const p = punct(language);
+  const par = m.goals.get(top)!.parent;
+  if (typeof par !== 'string' || !m.goals.has(par)) return msg('reorg.parentContext.3', { top });
+  const sibs = (m.kids.get(par) ?? []).map((s) => {
     const sa = m.subActs.get(s) ?? [];
-    const rng = sa.length ? `动作 ${sa[0]}–${sa.at(-1)}` : '无动作';
-    return `  - **${s}** ${oneLine(m.goals.get(s)!.name)}（${rng}）${s === top ? ' ◀ 当前整理对象' : ''}`;
+    const rng = sa.length ? msg('reorg.rng.1', { p: sa[0], p2: sa.at(-1) }) : msg('reorg.totS.1');
+    return `  - **${s}** ${oneLine(m.goals.get(s)!.name)}${p.parens(rng)}${s === top ? msg('reorg.sibs.1') : ''}`;
   });
   return (
-    `外层位置（只读参考，严禁修改 **${top}** 以外的兄弟或上级）：\n` +
-    `- 父目标 **${p}** ${oneLine(m.goals.get(p)!.name)}\n` +
+    msg('reorg.parentContext.2', { top }) +
+    msg('reorg.parentContext.1', { p: par, name: oneLine(m.goals.get(par)!.name) }) +
     sibs.join('\n')
   );
 }
@@ -302,15 +308,19 @@ function subtreeMarkdown(
   mode: ReorgMode,
   curEnd: number,
   last: boolean,
+  language: MessageLanguage = 'zh',
 ): string {
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
+  const p = punct(language);
   const m = treeMetrics(L);
   const sub = new Set(m.subtree.get(top) ?? []);
   const out = [
-    `# 要整理的子树：${top}（共 ${sub.size} 个节点，模式：${mode}）`,
+    msg('reorg.out.3', { top, size: sub.size, mode }),
     '',
-    parentContext(top, m),
+    parentContext(top, m, language),
     '',
-    '## 当前子树结构',
+    msg('reorg.out.2'),
     '',
   ];
   const files = (acts: readonly number[]) => [
@@ -322,29 +332,34 @@ function subtreeMarkdown(
     const own = [...(m.direct.get(gid) ?? [])].sort((a, b) => a - b);
     const tot = m.subActs.get(gid) ?? [];
     const tags = [
-      ...(boxes[gid] ? [`框名：${boxes[gid]}`] : []),
-      ...(g.status === 'failed' ? ['失败'] : []),
-      ...(g.unrealized ? ['未实现'] : []),
+      ...(boxes[gid] ? [msg('reorg.tags.4', { p: boxes[gid] })] : []),
+      ...(g.status === 'failed' ? [msg('reorg.tags.3')] : []),
+      ...(g.unrealized ? [msg('reorg.tags.2')] : []),
       ...(!last && gid !== top && tot.length && curEnd && curEnd - tot.at(-1)! <= 12
-        ? ['正在进行中']
+        ? [msg('reorg.tags.1')]
         : []),
     ];
-    const tag = tags.length ? `（${tags.join('，')}）` : '';
-    const ownS = own.length ? `直接动作 ${own.length} 个（${ranges(own)}）` : '直接动作 0 个';
-    const totS = tot.length ? `子树总动作 ${tot.length} 个（${tot[0]}–${tot.at(-1)}）` : '无动作';
-    out.push(`${pad}- **${gid}** ${oneLine(g.name)}${tag}｜${ownS}；${totS}`);
-    if (g.summary) out.push(`${pad}  说明：${oneLine(g.summary)}`);
+    const tag = tags.length ? p.parens(tags.join(p.comma)) : '';
+    const ownS = own.length
+      ? msg('reorg.ownS.2', { length: own.length, own: ranges(own) })
+      : msg('reorg.ownS.1');
+    const totS = tot.length
+      ? msg('reorg.totS.2', { length: tot.length, p: tot[0], p2: tot.at(-1) })
+      : msg('reorg.totS.1');
+    out.push(`${pad}- **${gid}** ${oneLine(g.name)}${tag}${p.bar}${ownS}${p.semi}${totS}`);
+    if (g.summary) out.push(msg('reorg.walk.5', { pad, summary: oneLine(g.summary) }));
     const prog = S[gid]?.progress;
-    if (prog && oneLine(prog) !== oneLine(g.summary)) out.push(`${pad}  进展：${oneLine(prog)}`);
+    if (prog && oneLine(prog) !== oneLine(g.summary))
+      out.push(msg('reorg.walk.4', { pad, prog: oneLine(prog) }));
     const fs = files(m.kids.get(gid)?.length ? own : tot);
-    if (fs.length) out.push(`${pad}  写出文件：${fs.slice(0, 5).join(', ')}`);
+    if (fs.length) out.push(msg('reorg.walk.3', { pad, p: fs.slice(0, 5).join(', ') }));
     for (const [field, title] of [
-      ['requires', '要求'],
-      ['incidents', '意外'],
+      ['requires', msg('reorg.walk.2')],
+      ['incidents', msg('reorg.walk.1')],
     ] as const)
       (Array.isArray(g[field]) ? (g[field] as unknown[]) : []).forEach((x, i) =>
         out.push(
-          `${pad}  ${title} ${i + 1}：${oneLine(x && typeof x === 'object' ? (x as Row).text : str(x))}`,
+          `${pad}  ${title} ${i + 1}${p.colon}${oneLine(x && typeof x === 'object' ? (x as Row).text : str(x))}`,
         ),
       );
     for (const c of m.kids.get(gid) ?? []) walk(c, d + 1);
@@ -354,18 +369,25 @@ function subtreeMarkdown(
     (o) => sub.has(o.before as string) && sub.has(o.after as string),
   );
   if (orders.length) {
-    out.push('', '## 当前子树内的先后关系', '');
-    for (const o of orders) out.push(`- ${str(o.before)} → ${str(o.after)}：${oneLine(o.why)}`);
+    out.push('', msg('reorg.subtreeMarkdown.3'), '');
+    for (const o of orders)
+      out.push(`- ${str(o.before)} → ${str(o.after)}${p.colon}${oneLine(o.why)}`);
   }
   const acts = new Set((m.subActs.get(top) ?? []).map((i) => `action ${i}`));
   const related = (L.uncertain ?? [])
     .map((u, j) => [j + 1, u] as const)
     .filter(([, u]) => [...aboutOf(u)].some((x) => sub.has(x) || acts.has(x)));
   if (related.length) {
-    out.push('', '## 这一段之前留下的拿不准记录（定案后请用 resolve 清理）', '');
+    out.push('', msg('reorg.subtreeMarkdown.2'), '');
     for (const [j, u] of related)
       out.push(
-        `- u${j}（关于 ${[...(Array.isArray(u.about) ? u.about : [])].map(String).join('、')}）：当时选了「${oneLine(u.chosen)}」；备选「${oneLine(u.alternative)}」；理由：${oneLine(u.why)}`,
+        msg('reorg.subtreeMarkdown.1', {
+          j,
+          p: [...(Array.isArray(u.about) ? u.about : [])].map(String).join(p.enum),
+          chosen: oneLine(u.chosen),
+          alternative: oneLine(u.alternative),
+          why: oneLine(u.why),
+        }),
       );
   }
   return out.join('\n') + '\n';
@@ -381,21 +403,25 @@ function actionsMarkdown(
   settled: ReadonlySet<number>,
   containers: ReadonlySet<string>,
   title: string,
+  language: MessageLanguage = 'zh',
 ): string {
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
   const picked = [...new Set(ids)].sort((a, b) => a - b).filter((i) => rows.has(i));
-  if (!picked.length) return `# ${title}\n\n（无）\n`;
-  const out = [`# ${title}（共 ${picked.length} 个动作）`, ''];
+  if (!picked.length) return msg('reorg/actions-markdown', { title });
+  const out = [msg('reorg.out.1', { title, length: picked.length }), ''];
   for (const i of picked) {
     const l = labels.get(i) ?? {};
     const gid = typeof l.goal === 'string' ? l.goal : null;
     const base = head(line(i), 280);
     if (settled.has(i) || !!l.pending || (gid !== null && containers.has(gid))) {
-      const flag = settled.has(i) || l.pending ? '【曾待定，请核实】' : '';
-      out.push(`${base}  → 现标 **${String(gid)}**${flag}`);
-      for (const ol of rows.get(i)!.outlines.slice(0, 1)) out.push(`   摘要：${head(ol, 140)}`);
+      const flag = settled.has(i) || l.pending ? msg('reorg.flag.1') : '';
+      out.push(msg('reorg.actionsMarkdown.4', { base, gid: String(gid), flag }));
+      for (const ol of rows.get(i)!.outlines.slice(0, 1))
+        out.push(msg('reorg.actionsMarkdown.3', { ol: head(ol, 140) }));
       const intent = intents.get(i);
-      if (intent?.length) out.push(head('   意图：' + intent.join(' | '), 160));
-      if (l.why) out.push(`   理由：${head(oneLine(l.why), 140)}`);
+      if (intent?.length) out.push(head(msg('reorg.actionsMarkdown.2') + intent.join(' | '), 160));
+      if (l.why) out.push(msg('reorg.actionsMarkdown.1', { p: head(oneLine(l.why), 140) }));
     } else out.push(`${base}  → [${String(gid)}]`);
   }
   return out.join('\n') + '\n';
@@ -410,54 +436,25 @@ function reorgSystem(
   hi: number,
   definition: string,
   ops: string,
+  language: MessageLanguage = 'zh',
 ): string {
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
   const modeText =
     mode === 'action'
-      ? `当前是**局部动作级复盘（action 模式）**：\`actions.md\` 列出了 \`${top}\` 子树的全部动作（${lo}–${hi}）。请结合 \`top_down_context.md\` 与实际动作，理清阶段划分、平铺收拢、循环/尝试关系与动作归属。`
-      : `当前是**上层骨架级复盘（skeleton 模式）**：\`${top}\` 子树规模较大（动作跨度 ${lo}–${hi}），底层叶模块已成型。\`subtree.md\` 展示了完整多级目标树结构，\`actions.md\` 仅列出直接挂在容器节点或零散小叶上的动作。请对照 \`top_down_context.md\` 从高层视角审视并重排 \`${top}\` 下的中间层级与平行兄弟之间的结构对齐，无需重标已归入正确叶模块的底层动作。`;
-  const rootRule = root
-    ? `- \`${top}\` 是顶层根目标：严禁删除 \`${top}\`，严禁把其他目标 \`merge\` 进 \`${top}\`，严禁把非用户输入的动作 \`label\` 到 \`${top}\` 上。`
-    : `- \`${top}\` 自身的 id 和 \`parent\` 保持不变；严禁把 \`${top}\` 删除或合并进别的目标。`;
-  return `你在对增量构建的目标树中的章节子树 **${top}** 做一次整体复盘整理。
-边跑边标时每批视野有限，容易留下结构缺陷：同一层平铺过多缺少中间层、把为多个兄弟目标共用的前置工作塞进了其中第一个兄弟的内部、事后补做的工作按时间顺序挂在了不相干的位置、平行兄弟的内部结构不一致。
-本次对话已把所有材料内联提供给你（无需调用工具），请按 \`GOAL_DEFINITION.md\` 把 **${top}** 整理清晰，直接输出一个 \`\`\`ops 代码块。
-
-${modeText}
-
-严格要求：
-1. **边界隔离**：只允许修改 \`${top}\` 及其子树内部的节点和属于这棵子树的动作。严禁修改、删除或引用 \`${top}\` 子树以外的任何节点与动作。
-${rootRule}
-2. **新建与编号**：已有的目标 id 保持不变；新增中间目标时，id 从 \`g${nextGoal}\` 往上顺延，\`add\` 必须填 \`parent\`（在 \`${top}\` 子树内）、\`name\`、\`summary\`、\`progress\` 和至少一条真实的动作 \`evidence\`（如 \`[{"action": ${lo}}]\`）。
-3. **通用结构准则**：
-   - **共用前置工作上提**：按 \`GOAL_DEFINITION.md\` 第 3 节，若某几步是为后面多个兄弟目标共同做的准备，应挂到这些兄弟最近的共同父目标下（与它们平级），不要塞进其中某一个兄弟的内部；
-   - **同层平铺按逻辑角色收拢（保留真实循环轮次）**：同层（尤其顶层根目标下）若平铺了多个承担不同职责的步骤，把合起来服务于同一个中间结果（满足 \`GOAL_DEFINITION.md\` 第 1、3 节）的几个兄弟收拢进新建的中间目标；分组依据是它们在任务里的逻辑角色，不是按数量切块。反之，按 \`GOAL_DEFINITION.md\` 第 4 节属于“按设计重复同一种做法”的循环轮次或对同一批对象的逐项同质处理，各轮在同一循环目标下保持平级，不要把轮次硬拆成“前几轮/后几轮”（若循环轮次与前置准备、收尾工作混排在同一层，则把这组轮次整体收进一个循环子目标）。**严禁为了凑对称建只有 1 个子目标且无直接动作的空壳层，也严禁把当前父目标下的全部子目标原封不动塞进唯一一个新建容器里套壳**；
-   - **平行兄弟结构一致与补做归位**：做同一种事的平行兄弟，内部尽量按一致的维度组织；事后补做的工作，按它实际服务的目标归位，不要因为发生得晚就挂到后面不相干的目标下；
-   - **上层说明自包含**：上层目标的 \`summary\` 要写清它下面按什么划分子目标、各部分分别是什么以及整体结论，让没看过原始日志的读者直接看懂。
-4. **清理欠账与输出**：定案后用 \`resolve\` 清理 \`subtree.md\` 中的 \`uK\` 记录；若当前结构已清晰合理无需改动，输出空的 \`\`\`\` \`\`\`ops
-\`\`\` \`\`\`\` 即可。每处结构调整写一条 \`change\`。不要输出 \`\`\`ops 代码块以外的解释文字。
-
-<file name="GOAL_DEFINITION.md">
-${definition.trimEnd()}
-</file>
-
-<file name="OPS.md">
-${ops.trimEnd()}
-</file>
-`;
+      ? msg('reorg.modeText.2', { top, lo, hi })
+      : msg('reorg.modeText.1', { top, lo, hi });
+  const rootRule = root ? msg('reorg.rootRule.2', { top }) : msg('reorg.rootRule.1', { top });
+  return msg('reorg/reorg-system', {
+    top,
+    modeText,
+    rootRule,
+    nextGoal,
+    lo,
+    p: definition.trimEnd(),
+    p2: ops.trimEnd(),
+  });
 }
-
-const HARD_RULES = [
-  'id 重复',
-  '用了同一个 id',
-  '不存在',
-  '父子关系成环',
-  '没有标注',
-  '标了不止一次',
-  '没有任何动作在推进',
-  '不在同一个父目标下',
-  '上下级之间',
-  '根目标上直接挂了',
-];
 
 interface HardItem {
   readonly key: string;
@@ -465,14 +462,22 @@ interface HardItem {
   readonly action?: number;
 }
 
-function hardItems(actions: readonly Action[], L: WorkingLabels): HardItem[] {
+function hardItems(
+  actions: readonly Action[],
+  L: WorkingLabels,
+  language: MessageLanguage = 'zh',
+): HardItem[] {
   const out: HardItem[] = [];
-  for (const x of checkLabels(actions, L)) {
-    if (!HARD_RULES.some((k) => x.problem.includes(k))) continue;
+  for (const x of checkLabels(actions, L, language)) {
+    if (!x.code || !REORG_HARD_CODES.has(x.code)) continue;
     if (x.list)
       for (const a of x.actions ?? [])
         out.push({ key: `${x.req}|${x.list}|${a}`, issue: x, action: a });
-    else out.push({ key: `${x.req}|${x.target}|${x.problem}`, issue: x });
+    else
+      out.push({
+        key: `${x.req}|${x.code}|${x.target}|${(x.goals ?? []).join(',')}|${(x.actions ?? []).join(',')}`,
+        issue: x,
+      });
   }
   return out;
 }
@@ -486,6 +491,7 @@ function blockingIssues(
   before: WorkingLabels,
   after: WorkingLabels,
   actions: readonly Action[],
+  language: MessageLanguage = 'zh',
 ): string[] {
   const subOf = (L: WorkingLabels) => new Set(treeMetrics(L).subtree.get(top) ?? [top]);
   const labOf = (L: WorkingLabels) =>
@@ -493,29 +499,42 @@ function blockingIssues(
   const [subA, subB, labA, labB] = [subOf(before), subOf(after), labOf(before), labOf(after)];
   const goalIn = (g: string) => subA.has(g) || subB.has(g);
   const actIn = (a: number) => subA.has(labA.get(a)!) || subB.has(labB.get(a)!);
-  const known = new Set(hardItems(actions, before).map((i) => i.key));
+  const known = new Set(hardItems(actions, before, language).map((i) => i.key));
   return renderItems(
-    hardItems(actions, after).filter(
+    hardItems(actions, after, language).filter(
       (i) =>
         !known.has(i.key) ||
         (i.action !== undefined
           ? actIn(i.action)
           : (i.issue.goals ?? []).some(goalIn) || (i.issue.actions ?? []).some(actIn)),
     ),
+    language,
   );
 }
 
-function renderItems(kept: readonly HardItem[]): string[] {
+function renderItems(kept: readonly HardItem[], language: MessageLanguage = 'zh'): string[] {
   const out: string[] = [];
   const lists = new Map<LabelIssue, number[]>();
   for (const i of kept) {
     if (i.action === undefined)
-      out.push(`[要求 ${i.issue.req}] ${i.issue.target}：${i.issue.problem}`);
+      out.push(
+        t(
+          'reorg.renderItems.1',
+          {
+            req: i.issue.req,
+            target: i.issue.target,
+            problem: i.issue.problem,
+          },
+          language,
+        ),
+      );
     else lists.set(i.issue, [...(lists.get(i.issue) ?? []), i.action]);
   }
   for (const [x, acts] of lists) {
-    const n = narrowIssue(x, acts);
-    out.push(`[要求 ${n.req}] ${n.target}：${n.problem}`);
+    const n = narrowIssue(x, acts, language);
+    out.push(
+      t('reorg.renderItems.1', { req: n.req, target: n.target, problem: n.problem }, language),
+    );
   }
   return out;
 }
@@ -525,9 +544,13 @@ export function newHardIssues(
   actions: readonly Action[],
   before: WorkingLabels,
   after: WorkingLabels,
+  language: MessageLanguage = 'zh',
 ): string[] {
-  const known = new Set(hardItems(actions, before).map((i) => i.key));
-  return renderItems(hardItems(actions, after).filter((i) => !known.has(i.key)));
+  const known = new Set(hardItems(actions, before, language).map((i) => i.key));
+  return renderItems(
+    hardItems(actions, after, language).filter((i) => !known.has(i.key)),
+    language,
+  );
 }
 
 /**
@@ -542,7 +565,10 @@ export function sanitizeSubtree(
   actions: readonly Action[],
   /** The line an action is shown with; a quote may come from it as well as the description. */
   line: (n: number) => string,
+  language: MessageLanguage = 'zh',
 ): { labels: WorkingLabels; state: WorkingState; violations: string[] } {
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
   const L2 = structuredClone(candidate),
     S2 = structuredClone(candidateState);
   const before = treeMetrics(original);
@@ -644,7 +670,7 @@ export function sanitizeSubtree(
     }
     L2.order = kept;
   }
-  const dumped = new GoalTree(L2, S2).dump();
+  const dumped = new GoalTree(L2, S2, [], language).dump();
   const labels = dumped.labels,
     state = dumped.state;
   const m = treeMetrics(labels);
@@ -676,22 +702,28 @@ export function sanitizeSubtree(
       if (r && typeof r === 'object' && !Array.isArray(r))
         (r as Row).evidence = clean((r as Row).evidence, fallback);
     if (!str(state[gid]?.progress).trim())
-      state[gid] = { progress: head(str(g.summary) || str(g.name) || '已整理', 160) };
+      state[gid] = {
+        progress: head(str(g.summary) || str(g.name) || msg('reorg.progress.1'), 160),
+      };
   }
 
   const violations: string[] = [];
   const orig = before.goals;
-  if (!m.goals.has(top)) violations.push(`要整理的子树根节点 ${top} 被删掉了`);
+  if (!m.goals.has(top)) violations.push(msg('reorg.sanitizeSubtree.6', { top }));
   else if ((m.goals.get(top)!.parent ?? null) !== (orig.get(top)!.parent ?? null))
     violations.push(
-      `${top} 自身的 parent 被改成了 ${str(m.goals.get(top)!.parent ?? 'None')}，要求保持 ${str(orig.get(top)!.parent ?? 'None')}`,
+      msg('reorg.sanitizeSubtree.5', {
+        top,
+        p: str(m.goals.get(top)!.parent ?? 'None'),
+        p2: str(orig.get(top)!.parent ?? 'None'),
+      }),
     );
   for (const [gid, og] of orig) {
     if (origSub.has(gid)) continue;
     const ng = m.goals.get(gid);
-    if (!ng) violations.push(`子树外的节点 ${gid} 被删除`);
+    if (!ng) violations.push(msg('reorg.sanitizeSubtree.4', { gid }));
     else if ((ng.parent ?? null) !== (og.parent ?? null) || ng.name !== og.name)
-      violations.push(`子树外的节点 ${gid} 被修改了 parent 或 name`);
+      violations.push(msg('reorg.sanitizeSubtree.3', { gid }));
   }
   const origLab = new Map(original.labels.map((l) => [Number(l.action), l.goal ?? null]));
   const newLab = new Map(labels.labels.map((l) => [Number(l.action), l.goal ?? null]));
@@ -699,13 +731,15 @@ export function sanitizeSubtree(
     .filter(([i, g]) => !origSub.has(g as string) && (newLab.get(i) ?? null) !== g)
     .map(([i]) => i);
   if (outside.length)
-    violations.push(`子树外的动作被改了归属：${JSON.stringify(outside.slice(0, 10))}`);
+    violations.push(msg('reorg.sanitizeSubtree.2', { p: JSON.stringify(outside.slice(0, 10)) }));
   const leaked = origActs.filter(
     (i) => !sub.has(newLab.get(i) as string) && origSub.has(origLab.get(i) as string),
   );
   if (leaked.length)
-    violations.push(`属于子树 ${top} 的动作被标到了子树外：${JSON.stringify(leaked.slice(0, 10))}`);
-  violations.push(...blockingIssues(top, original, labels, actions));
+    violations.push(
+      msg('reorg.sanitizeSubtree.1', { top, p: JSON.stringify(leaked.slice(0, 10)) }),
+    );
+  violations.push(...blockingIssues(top, original, labels, actions, language));
   return { labels, state, violations };
 }
 
@@ -731,11 +765,6 @@ export interface ReorgOutcome {
   readonly record: ReorgRecord;
 }
 
-const FIX = `程序执行并检查你的操作后发现以下问题（子树外不可改动、不可出现无推进动作的目标或断链）：
-{issues}
-
-请基于你刚才的操作，只输出补救这些问题的 \`\`\`ops 代码块（不用解释）：`;
-
 /** One consolidation in a single tool-free call; one fix round, then roll back on violations. */
 export async function runReorg(
   plan: PlannedReorg,
@@ -743,6 +772,9 @@ export async function runReorg(
   options: ReorganizerOptions,
   context: SessionStageContext,
 ): Promise<ReorgOutcome> {
+  const language = languageOf(context.locale);
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
   const { goal: top, mode } = plan;
   const { labels: L, state: S, rows, last } = input;
   const keep = (record: Omit<ReorgRecord, keyof PlannedReorg>): ReorgOutcome => ({
@@ -770,13 +802,12 @@ export async function runReorg(
     upto,
     mode === 'skeleton' ? 5 : 4,
     mode === 'skeleton' ? 8500 : 6500,
+    language,
   );
-  const known = blockingIssues(top, L, L, input.actions);
+  const known = blockingIssues(top, L, L, input.actions, language);
   const subtree =
-    subtreeMarkdown(top, L, S, input.boxes, byN, mode, upto, last) +
-    (known.length
-      ? `\n## 程序检查在这棵子树里已发现的问题（这次整理要一并修好）\n\n${known.map((x) => '- ' + x).join('\n')}\n`
-      : '');
+    subtreeMarkdown(top, L, S, input.boxes, byN, mode, upto, last, language) +
+    (known.length ? msg('reorg/subtree', { p: known.map((x) => '- ' + x).join('\n') }) : '');
   const containers = new Set(
     [...sub].filter((g) => m.kids.get(g)?.length || (m.direct.get(g) ?? []).length <= 2),
   );
@@ -798,9 +829,8 @@ export async function runReorg(
     labels,
     settled,
     containers,
-    mode === 'action'
-      ? `子树 ${top} 的全部动作（${lo}–${hi}）`
-      : `子树 ${top} 容器层与零散节点的直接动作（已成型叶模块明细已省略）`,
+    mode === 'action' ? msg('reorg.table.2', { top, lo, hi }) : msg('reorg.table.1', { top }),
+    language,
   );
   let maxGoal = 0;
   for (const id of [...input.used, ...m.goals.keys()]) {
@@ -817,13 +847,14 @@ export async function runReorg(
       hi,
       options.definition,
       options.ops,
+      language,
     ) + languageRule(context.locale);
   const prompt =
-    `触发原因：${plan.reason}。\n\n` +
+    msg('reorg/prompt', { reason: plan.reason }) +
     `<file name="top_down_context.md">\n${pack.text.trimEnd()}\n</file>\n\n` +
     `<file name="subtree.md">\n${subtree.trimEnd()}\n</file>\n\n` +
     `<file name="actions.md">\n${table.trimEnd()}\n</file>\n\n` +
-    `请直接输出整理 \`${top}\` 的 \`\`\`ops 代码块（不要其它解释文字）。`;
+    msg('reorg.prompt.1', { top });
   const base = { documents: pack.documents, system, prompt };
   const calls = modelCaller(
     options.provider,
@@ -851,12 +882,20 @@ export async function runReorg(
   const valid = new Set(Array.from({ length: upto }, (_, i) => i + 1));
   const answers = [conversation.answer];
   try {
-    let tree = new GoalTree(structuredClone(L), structuredClone(S), input.used);
+    let tree = new GoalTree(structuredClone(L), structuredClone(S), input.used, language);
     const check = (answer: string) => {
-      const parsed = parseOps(answer);
+      const parsed = parseOps(answer, language);
       const errors = [...parsed.errors, ...tree.apply(parsed.ops, valid)];
       const dump = tree.dump();
-      const done = sanitizeSubtree(top, L, dump.labels, dump.state, input.actions, input.line);
+      const done = sanitizeSubtree(
+        top,
+        L,
+        dump.labels,
+        dump.state,
+        input.actions,
+        input.line,
+        language,
+      );
       return { ...done, ops: parsed.ops, errors, changes: dump.changes };
     };
     let got = check(conversation.answer);
@@ -870,8 +909,13 @@ export async function runReorg(
         .map((x) => '- ' + x)
         .join('\n');
       const previous = got;
-      tree = new GoalTree(structuredClone(got.labels), structuredClone(got.state), tree.used);
-      const answer = await conversation.follow(FIX.replace('{issues}', () => issues));
+      tree = new GoalTree(
+        structuredClone(got.labels),
+        structuredClone(got.state),
+        tree.used,
+        language,
+      );
+      const answer = await conversation.follow(msg('reorg/fix').replace('{issues}', () => issues));
       if (answer !== undefined) {
         answers.push(answer);
         got = check(answer);

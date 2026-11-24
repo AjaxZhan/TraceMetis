@@ -2,8 +2,15 @@ import { open, type FileHandle } from 'node:fs/promises';
 import { createHash, type Hash } from 'node:crypto';
 import { basename, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { TraceBatch, TraceEvent, TraceSource } from '@tracemetis/core';
+import {
+  languageOf,
+  type SessionStageContext,
+  type TraceBatch,
+  type TraceEvent,
+  type TraceSource,
+} from '@tracemetis/core';
 import { object, record, string, type JsonObject } from './json.js';
+import type { MessageLanguage } from './locales.gen.js';
 
 export interface ReadState {
   sourceDirectory?: string;
@@ -12,6 +19,8 @@ export interface ReadState {
   claudeTurns?: Record<string, string>;
   /** Last time a format that stamps only some records reported; later records inherit it. */
   time?: string;
+  /** Language for synthesized tool labels; defaults to zh when no SessionStageContext is given. */
+  language?: MessageLanguage;
 }
 
 export function recordSourceDirectory(state: ReadState, value: unknown): void {
@@ -151,6 +160,8 @@ export function jsonlSource(format: string, decode: Decode): TraceSource {
         const end = Number(stat.size);
         const input = JSON.stringify([format, uri, String(stat.dev), String(stat.ino)]);
         const { offset, state, hash: savedHash } = resume(cursor, input, end);
+        const locale = (context as Partial<SessionStageContext>).locale;
+        state.language = locale ? languageOf(locale) : 'zh';
         const hash = await prefixHash(file, offset, signal);
         if (savedHash && hash.copy().digest('hex') !== savedHash) throw new TraceRewrittenError();
         let consumed = offset;

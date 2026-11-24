@@ -11,29 +11,10 @@ import {
   type Row,
 } from './goal-ops.js';
 import { newHardIssues, type ReorgRecord, type ReorganizerOptions } from './goal-reorg.js';
-import { languageRule } from './language.js';
+import { languageOf, languageRule, punct } from './language.js';
 import { modelCaller } from './model-calls.js';
 import type { ActionRow } from './working-brief.js';
-
-const ROOTS_SYSTEM = `你是会话目标树的「顶层根目标复查员」。增量标注在只看到前文时，有时会把原本从属于某个根目标的前置问询、中途插步、验证排障或收尾交付误判成独立根目标；在收尾时，也可能发现某个根目标把本该平级独立的后续新目标吞成了子目标。请通盘审视全程用户输入时间线与当前各顶层根目标，做必要的顶层对齐。
-
-判断唯一准则（手段-目的完备性检验，参见 <file name="GOAL_DEFINITION.md"> 第 3 节）：
-1. **应当下挂或合并（把根 A 归到根 B 下面）**：
-   - **前置问询或摸底**：A 只是开启 B 之前了解现状、核实条件、讨论方案或列计划，紧接着用户就发起了 B，A 本身不追求独立于 B 的交付结果 → 用 \`set\` 把 A 的 \`parent\` 设为 **在它之后的根 B**。
-   - **中途插步、调整、验证或排障**：B 尚未真正收尾（例如 B 在 A 之后还继续推进，或 B 正处在待验证/遇到阻塞的阶段），A 是为了让 B 走通、补齐 B 所需的前置条件或运行支撑、调整 B 的做法/边界、验证 B 的效果，或针对 B 暴露出的问题做排障与解法设计 → 用 \`set\` 把 A 的 \`parent\` 设为 **根 B**。
-   - **收尾与交付落地**：A 只是把紧邻根 B 刚做出的成果做保存、归档、同步或交付收尾，没有开启另一项独立目标 → 用 \`set\` 把 A 的 \`parent\` 设为 **根 B**（若 A 与 B 表达的是同一件事，可用 \`merge\` 并入 B）。
-2. **必须保留为平级根（不要合并）**：
-   - **先后独立目标（「拿 B 的产出做 C」）**：B 本身已经达成并具备独立完成标准（不靠 C 也算做完），C 是在 B 完成后开启的另一项有独立完成标准的新目标——哪怕 C 与 B 围绕同一个大项目、同一份材料，或者直接拿 B 的产出物作为输入去生成新结果，B 和 C 也是先后平级的两个根目标，**不要因为共享背景或上下游衔接就把 C 并进 B，也不要把 B 并进 C**。
-   - **转向无关事项**：两件事追求互不从属的不同结果状态。
-3. **收尾时的上提拆根（仅当输入列出「可上提的直接子目标」时可用）**：
-   - 如果某个根 B 下面的直接子目标 K 由明确的用户新指令触发，且在 K 开始前 B 本身已经成立，K 并不是达成/验证/收尾 B 的手段，而是在追求另一项有独立完成标准的新结果（例如拿 B 的产出继续做下一件独立交付物） → 用 \`set\` 把 K 的 \`parent\` 设为 \`null\`，上提为顶层根目标。若原父根 B 下还有紧邻的前置问询或收尾交付直接子目标本就属于 K，一并用 \`set\` 把它们的 \`parent\` 改为 K。
-   - 如果 K 只是达成、调整、验证、排障或收尾 B 的一个阶段，即使动作很多，也必须留在 B 下面，不要拆根。
-4. **硬性边界**：
-   - **不看动作多少**：根目标可以只有寥寥几步，子目标也可以有上百步；只看手段-目的关系与完成标准是否独立。
-   - **只动顶层**：只允许对顶层根目标做 \`set\`（改 \`parent\` 为另一个根目标 id，必要时顺带微调 \`name\`）、\`merge\`（根并入根）、\`order\` / \`unorder\`（平级根之间），以及在收尾复查时把列出的直接子目标 \`set\` 为 \`parent: null\`（或把错挂在某根下的直接子目标改挂到实际归属的相邻顶层根下面）。不要增删或改动各子树内部更深层的节点、动作标注、要求或约束。
-   - 如果当前顶层根目标划分已经合理，输出空的 \`\`\`ops 代码块即可。
-
-只输出一个 \`\`\`ops 代码块，每行一条 JSON 操作，不要在代码块外写解释。`;
+import { t, type MessageKey, type MessageLanguage } from './locales.gen.js';
 
 interface PriorTurn {
   readonly action: number;
@@ -173,29 +154,39 @@ function userRequestsIn(tree: GoalTree, root: string, rows?: readonly ActionRow[
 }
 
 /** Render the compact overview of user turns and top-level roots for alignment review. */
-export function renderRootsView(tree: GoalTree, rows: readonly ActionRow[], last: boolean): string {
+export function renderRootsView(
+  tree: GoalTree,
+  rows: readonly ActionRow[],
+  last: boolean,
+  language: MessageLanguage = tree.language,
+): string {
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
+  const p = punct(language);
   const byIndex = new Map(rows.map((r) => [r.n, r]));
   const roots = mainRoots(tree);
   const owners = userOwners(tree, rows);
   const userRows = rows.filter((r) => r.kind === 'user');
   const lines = [
-    `# 顶层根目标复查（${last ? '全会话收尾复查' : '阶段性复查'}）`,
+    msg('roots.lines.6', { p: last ? msg('roots.lines.4') : msg('roots.lines.3') }),
     '',
-    `当前共有 ${roots.length} 个主线顶层根目标。请结合全程用户输入时间线与各根目标内容，检查顶层根目标之间是否存在误拆（应下挂/合并）${last ? '或漏拆（应把列出的直接子目标上提为独立根）' : ''}。`,
+    msg('roots.lines.5', { length: roots.length, p: last ? msg('roots.lines.2') : '' }),
     '',
-    '## 全程用户输入时间线',
+    msg('roots.lines.1'),
     '',
   ];
   for (const u of userRows) {
     const info = owners.get(u.n);
     const tag = info
       ? info.origin
-        ? `［立根 **${info.root}**］`
-        : `［归属 **${info.root}**${info.cont ? ' · 确认推进' : ''}］`
+        ? msg('roots.tag.2', { root: info.root })
+        : msg('roots.tag.3', { root: info.root, p: info.cont ? msg('roots.tag.1') : '' })
       : '';
-    lines.push(`- 动作 ${u.n}${tag}：${trimMiddle(oneLine(u.description), 200)}`);
+    lines.push(
+      msg('roots.renderRootsView.11', { n: u.n, tag, p: trimMiddle(oneLine(u.description), 200) }),
+    );
   }
-  lines.push('', '## 当前顶层根目标', '');
+  lines.push('', msg('roots.renderRootsView.10'), '');
   roots.forEach((id, idx) => {
     const g = tree.goals.get(id)!;
     const acts = subtreeActions(tree, id);
@@ -208,23 +199,41 @@ export function renderRootsView(tree: GoalTree, rows: readonly ActionRow[], last
       return info && info.root === id && !info.origin && !info.cont;
     });
     lines.push(
-      `### ${idx + 1}. **${id}** ${oneLine(g.name)}（动作 ${acts.length ? ranges(acts) : '无'}，共 ${acts.length} 个动作）`,
+      msg('roots.renderRootsView.14', {
+        p: idx + 1,
+        id,
+        name: oneLine(g.name),
+        p2: acts.length ? ranges(acts) : msg('roots.renderRootsView.4'),
+        length: acts.length,
+      }),
     );
     if (userRow?.kind === 'user')
       lines.push(
-        `- 起始用户输入（动作 ${origin}）：${trimMiddle(oneLine(userRow.description), 300)}`,
+        msg('roots.renderRootsView.9', {
+          origin,
+          p: trimMiddle(oneLine(userRow.description), 300),
+        }),
       );
     if (followUps.length)
       lines.push(
-        `- 后续并入的用户要求：${followUps
-          .slice(-4)
-          .map((u) => `动作 ${u.n}「${trimMiddle(oneLine(u.description), 120)}」`)
-          .join('；')}`,
+        msg('roots.renderRootsView.13', {
+          p: followUps
+            .slice(-4)
+            .map((u) =>
+              msg('roots.renderRootsView.8', {
+                n: u.n,
+                p: trimMiddle(oneLine(u.description), 120),
+              }),
+            )
+            .join(p.semi),
+        }),
       );
-    if (g.summary) lines.push(`- 当前结论：${trimMiddle(oneLine(g.summary), 220)}`);
-    else if (prog) lines.push(`- 当前进展：${trimMiddle(oneLine(prog), 160)}`);
+    if (g.summary)
+      lines.push(msg('roots.renderRootsView.7', { p: trimMiddle(oneLine(g.summary), 220) }));
+    else if (prog)
+      lines.push(msg('roots.renderRootsView.6', { p: trimMiddle(oneLine(prog), 160) }));
     if (kids.length) {
-      lines.push('- 直接子目标：');
+      lines.push(msg('roots.renderRootsView.5'));
       for (const k of kids) {
         const kg = tree.goals.get(k)!;
         const ka = subtreeActions(tree, k);
@@ -232,11 +241,16 @@ export function renderRootsView(tree: GoalTree, rows: readonly ActionRow[], last
         const ku = ko !== undefined ? byIndex.get(ko) : undefined;
         const summary = kg.summary ? ` — ${trimMiddle(oneLine(kg.summary), 120)}` : '';
         lines.push(
-          `  - **${k}** ${oneLine(kg.name)}（动作 ${ka.length ? ranges(ka) : '无'}）${summary}`,
+          msg('roots.renderRootsView.12', {
+            k,
+            name: oneLine(kg.name),
+            p: ka.length ? ranges(ka) : msg('roots.renderRootsView.4'),
+            summary,
+          }),
         );
         if (last && ku?.kind === 'user' && ko !== origin)
           lines.push(
-            `    触发该子目标的用户输入（动作 ${ko}）：${trimMiddle(oneLine(ku.description), 220)}`,
+            msg('roots.renderRootsView.3', { ko, p: trimMiddle(oneLine(ku.description), 220) }),
           );
       }
     }
@@ -245,9 +259,9 @@ export function renderRootsView(tree: GoalTree, rows: readonly ActionRow[], last
   if (last) {
     const promotable = promotableChildren(tree, rows);
     if (promotable.length) {
-      lines.push('## 收尾复查可上提的直接子目标', '');
+      lines.push(msg('roots.renderRootsView.2'), '');
       lines.push(
-        `以下直接子目标由后续用户输入触发：${promotable.map((id) => `**${id}**`).join('、')}。只有当它在父根目标自身已经成立后开启了另一项有独立完成标准的新目标时，才用 \`{"op":"set","id":"...","parent":null}\` 上提为根目标；若只是父根目标的推进、调整、验证、排障或收尾阶段，保持原样。`,
+        msg('roots.renderRootsView.1', { p: promotable.map((id) => `**${id}**`).join(p.enum) }),
         '',
       );
     }
@@ -358,7 +372,7 @@ function repairRootInvariants(
               op: 'label',
               action: a,
               goal: target,
-              why: tree.labels.get(a)?.why ?? '推进该目标',
+              why: tree.labels.get(a)?.why ?? t('roots.why.2', {}, tree.language),
             };
           }),
           valid,
@@ -383,7 +397,7 @@ function repairRootInvariants(
           op: 'label',
           action: a,
           goal: childId,
-          why: tree.labels.get(a)?.why ?? '执行该目标',
+          why: tree.labels.get(a)?.why ?? t('roots.why.1', {}, tree.language),
         })),
       ],
       valid,
@@ -396,7 +410,11 @@ function validateRootOps(
   roots: ReadonlySet<string>,
   promotable: ReadonlySet<string>,
   directChildParent: ReadonlyMap<string, string>,
+  language: MessageLanguage = 'zh',
 ): { errors: string[]; promoted: Set<string>; reparented: Set<string> } {
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
+  const p = punct(language);
   const errors: string[] = [];
   const promoted = new Set<string>();
   const reparented = new Set<string>();
@@ -410,19 +428,19 @@ function validateRootOps(
       const id = typeof op.id === 'string' ? op.id : '';
       const keys = Object.keys(op).filter((k) => !['op', 'id', 'parent', 'name'].includes(k));
       if (keys.length) {
-        errors.push(`根目标复查的 set 只允许改 parent 或 name，不允许改 ${keys.join('、')}`);
+        errors.push(msg('roots.validateRootOps.6', { p: keys.join(p.enum) }));
         continue;
       }
       if (roots.has(id)) {
-        const p = op.parent;
+        const par = op.parent;
         if (
-          p !== undefined &&
-          p !== null &&
-          (typeof p !== 'string' || (!roots.has(p) && !promoted.has(p)) || p === id)
+          par !== undefined &&
+          par !== null &&
+          (typeof par !== 'string' || (!roots.has(par) && !promoted.has(par)) || par === id)
         )
-          errors.push(`根目标 ${id} 的 parent 只能设为另一个顶层根目标`);
-        else if (typeof p === 'string') {
-          demoted.set(id, p);
+          errors.push(msg('roots.validateRootOps.5', { id }));
+        else if (typeof par === 'string') {
+          demoted.set(id, par);
           reparented.add(id);
         }
         continue;
@@ -439,14 +457,14 @@ function validateRootOps(
         reparented.add(id);
         continue;
       }
-      errors.push(`根目标复查不能修改非顶层节点 ${id || '(空)'}`);
+      errors.push(msg('roots.validateRootOps.7', { p: id || msg('roots.validateRootOps.4') }));
       continue;
     }
     if (op.op === 'merge') {
       const from = typeof op.from === 'string' ? op.from : '';
       const into = typeof op.into === 'string' ? op.into : '';
       if (!roots.has(from) || !roots.has(into) || from === into)
-        errors.push(`根目标复查的 merge 只能在两个不同顶层根目标之间进行`);
+        errors.push(msg('roots.validateRootOps.3'));
       else demoted.set(from, into);
       continue;
     }
@@ -455,17 +473,18 @@ function validateRootOps(
       const a = typeof op.after === 'string' ? op.after : '';
       const top = (x: string) => (roots.has(x) && !demoted.has(x)) || promoted.has(x);
       if (op.op === 'order' && (!top(b) || !top(a) || b === a))
-        errors.push(`根目标复查的 order 只能连在保留为顶层的两个不同根目标之间`);
+        errors.push(msg('roots.validateRootOps.2'));
       continue;
     }
-    errors.push(`根目标复查只允许 set、merge、order、unorder，不允许 ${String(op.op)}`);
+    errors.push(msg('roots.validateRootOps.1', { op: String(op.op) }));
   }
   return { errors, promoted, reparented };
 }
 
 function systemText(definition: string, locale?: string): string {
+  const language: MessageLanguage = locale ? languageOf(locale) : 'zh';
   return (
-    ROOTS_SYSTEM +
+    t('roots/roots-system', {}, language) +
     (locale ? languageRule(locale) : '') +
     `\n\n<file name="GOAL_DEFINITION.md">\n${definition.trimEnd()}\n</file>\n`
   );
@@ -481,9 +500,12 @@ export async function checkRootAlignment(
   options: ReorganizerOptions,
   context: SessionStageContext,
 ): Promise<ReorgRecord | null> {
+  const language = languageOf(context.locale);
+  const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
+    t(key, params, language);
   const plan = planRootAlignment(tree, reorgState, last, rows);
   if (!plan) return null;
-  const view = renderRootsView(tree, rows, last);
+  const view = renderRootsView(tree, rows, last, language);
   const calls = modelCaller(
     options.provider,
     context,
@@ -510,7 +532,7 @@ export async function checkRootAlignment(
   };
 
   const attempt = (raw: string) => {
-    const parsed = parseOps(raw);
+    const parsed = parseOps(raw, language);
     if (parsed.errors.length)
       return { ok: false as const, errors: parsed.errors, violations: [] as string[], ops: 0 };
     if (!parsed.ops.length) return { ok: true as const, after: null, ops: 0 };
@@ -518,7 +540,7 @@ export async function checkRootAlignment(
       errors: scopeErrors,
       promoted,
       reparented,
-    } = validateRootOps(parsed.ops.filter(isRow), rootSet, promotable, directChildParent);
+    } = validateRootOps(parsed.ops.filter(isRow), rootSet, promotable, directChildParent, language);
     if (scopeErrors.length)
       return {
         ok: false as const,
@@ -526,7 +548,12 @@ export async function checkRootAlignment(
         violations: [] as string[],
         ops: parsed.ops.length,
       };
-    const after = new GoalTree(structuredClone(before), structuredClone(beforeState), beforeUsed);
+    const after = new GoalTree(
+      structuredClone(before),
+      structuredClone(beforeState),
+      beforeUsed,
+      language,
+    );
     const opErrors = after.apply(parsed.ops, valid);
     if (opErrors.length)
       return {
@@ -537,7 +564,7 @@ export async function checkRootAlignment(
       };
     repairRootInvariants(after, actions, promoted, reparented);
     const afterDump = after.dump();
-    const violations = newHardIssues(actions, before, afterDump.labels);
+    const violations = newHardIssues(actions, before, afterDump.labels, language);
     if (violations.length)
       return {
         ok: false as const,
@@ -566,7 +593,7 @@ export async function checkRootAlignment(
     return {
       goal: 'roots',
       mode: 'roots',
-      reason: `顶层根目标复查（${plan.roots.join(', ')}）`,
+      reason: msg('roots.reason.3', { p: plan.roots.join(', ') }),
       rolledBack: true,
       error: (err as Error).message || String(err),
       system,
@@ -582,9 +609,9 @@ export async function checkRootAlignment(
     if (!res.ok) {
       fixRound = true;
       const feedback = [
-        '上一次操作有以下问题，请修正后只输出一个完整的 ```ops 代码块（若无需调整可输出空代码块）：',
-        ...res.errors.map((e) => `- 操作错误：${e}`),
-        ...res.violations.map((v) => `- 结构硬规则违规：${v}`),
+        msg('roots.feedback.3'),
+        ...res.errors.map((e) => msg('roots.feedback.2', { e })),
+        ...res.violations.map((v) => msg('roots.feedback.1', { v })),
       ].join('\n');
       const fixed = await conversation.follow(feedback);
       if (fixed !== undefined) {
@@ -600,7 +627,7 @@ export async function checkRootAlignment(
     return {
       goal: 'roots',
       mode: 'roots',
-      reason: `顶层根目标复查（${plan.roots.join(', ')}）`,
+      reason: msg('roots.reason.3', { p: plan.roots.join(', ') }),
       rolledBack: true,
       fixRound,
       ops: res.ops,
@@ -617,7 +644,7 @@ export async function checkRootAlignment(
     return {
       goal: 'roots',
       mode: 'roots',
-      reason: `顶层根目标复查（${plan.roots.join(', ')}）：保持不变`,
+      reason: msg('roots.reason.2', { p: plan.roots.join(', ') }),
       rolledBack: false,
       fixRound,
       ops: 0,
@@ -642,7 +669,7 @@ export async function checkRootAlignment(
   return {
     goal: 'roots',
     mode: 'roots',
-    reason: `顶层根目标复查（${plan.roots.join(', ')} → ${nowRoots.join(', ')}）`,
+    reason: msg('roots.reason.1', { p: plan.roots.join(', '), p2: nowRoots.join(', ') }),
     rolledBack: false,
     fixRound,
     ops: res.ops,
