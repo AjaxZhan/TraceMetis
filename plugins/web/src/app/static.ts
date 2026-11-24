@@ -1,7 +1,7 @@
 import type { TraceEvent } from '@tracemetis/core';
 import { AGENT_NAMES, type AnalysisData, type SubagentSummary } from '../shared/protocol.js';
 import { decodeFrames } from '../shared/timeline.js';
-import { agentStrip } from './agents.js';
+import { agentsPill } from './agents.js';
 import { h, stamp } from './dom.js';
 import { icon } from './icons.js';
 import { Viewer, type ViewerViewState } from './viewer/viewer.js';
@@ -31,7 +31,6 @@ export function mountStatic(root: HTMLElement, page: EmbeddedPage) {
         ),
       )
     : null;
-  const topAgents = h('span', { class: 'top-agents' });
   root.replaceChildren(
     h(
       'header',
@@ -40,7 +39,6 @@ export function mountStatic(root: HTMLElement, page: EmbeddedPage) {
       multi && h('span', { class: 'page-title' }, page.title),
       picker,
       h('span', { class: 'grow' }),
-      topAgents,
       h(
         'span',
         { class: 'note', title: stamp(page.generatedAt) },
@@ -57,9 +55,11 @@ export function mountStatic(root: HTMLElement, page: EmbeddedPage) {
     savedState: ViewerViewState;
   }[] = [];
   let viewer: Viewer | undefined;
+  let agents: ReturnType<typeof agentsPill> | undefined;
 
   const show = (data: AnalysisData, restore?: ViewerViewState) => {
     viewer?.destroy();
+    agents?.destroy();
     const events = new Map<string, TraceEvent>((data.events ?? []).map((e) => [e.id, e]));
     viewer = new Viewer({
       live: false,
@@ -99,9 +99,8 @@ export function mountStatic(root: HTMLElement, page: EmbeddedPage) {
     }
     const s = data.summary;
     const displayTitle = top?.subagentLabel ?? s.title ?? s.id;
-    const strip = agentStrip(s);
-    const compactAgentsInTop = !multi && strip && strip.childElementCount <= 2;
-    topAgents.replaceChildren(compactAgentsInTop ? strip : '');
+    agents = agentsPill();
+    agents.show(s);
     main.replaceChildren(
       h(
         'div',
@@ -115,8 +114,8 @@ export function mountStatic(root: HTMLElement, page: EmbeddedPage) {
           { class: 'muted' },
           `${s.batches} batches · ${s.goals} goals · ${s.analyzedActions} actions`,
         ),
+        agents.element,
       ),
-      !compactAgentsInTop && strip ? strip : '',
       viewer.element,
     );
     viewer.load({

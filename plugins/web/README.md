@@ -91,7 +91,8 @@ otherwise after the log has been quiet for a minute. A failed or stopped analysi
 
 An analysis page has the same session buttons in its header: **Follow**, **Re-analyze** and,
 while the session was written in the last 10 minutes, **Watch live**. Re-analyze and Watch live
-are hidden while an analysis of the session runs.
+are hidden while an analysis of the session runs. The agents and models of the analysis are one
+pill beside its title, such as `Claude · sonnet-4-5 +1`, which opens to the stages each ran.
 
 Watch live on a session that already has a tree keeps it: the analysis shown, or in Sessions
 the latest one, goes on as a live analysis from its last committed batch, and **Finish**

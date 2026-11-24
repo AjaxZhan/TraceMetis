@@ -16,7 +16,7 @@ import { icon, iconic } from '../icons.js';
 import { FORMAT_LOGOS, logo } from '../logos.js';
 import { notifyToggle } from '../notify.js';
 import { Viewer, type ViewerViewState } from '../viewer/viewer.js';
-import { agentStrip } from '../agents.js';
+import { agentsPill } from '../agents.js';
 import {
   STATE_LABEL,
   analysisButtons,
@@ -136,7 +136,7 @@ export const analysisPage: Page = (container, ctx, id) => {
   const meta = h('span', { class: 'muted' });
   const badge = h('span');
   const buttons = h('span', { class: 'buttons' });
-  const agents = h('div', { class: 'analysis-agents' });
+  const agents = agentsPill();
   const runs = h('nav', { class: 'analysis-runs', hidden: true });
   let all: readonly AnalysisSummary[] = [];
   let current: AnalysisSummary | undefined;
@@ -236,11 +236,11 @@ export const analysisPage: Page = (container, ctx, id) => {
       title,
       badge,
       meta,
+      agents.element,
       h('span', { class: 'grow' }),
       buttons,
     ),
     runs,
-    agents,
     viewer.element,
   );
 
@@ -355,9 +355,7 @@ export const analysisPage: Page = (container, ctx, id) => {
     }
     badge.replaceChildren(stateBadge(summary));
     meta.textContent = describe(summary);
-    const strip = agentStrip(summary);
-    agents.replaceChildren(...(strip ? [strip] : []));
-    agents.hidden = !strip;
+    agents.show(summary);
     showButtons();
     viewer.setSummary(summary);
     if (first) loadSession();
@@ -418,6 +416,7 @@ export const analysisPage: Page = (container, ctx, id) => {
   viewer.element.focus();
   return () => {
     offEvents();
+    agents.destroy();
     clearTimeout(reload);
     closeStream?.();
     viewer.destroy();

@@ -5,6 +5,7 @@ import {
   type AnalysisSummary,
 } from '../shared/protocol.js';
 import { h } from './dom.js';
+import { icon } from './icons.js';
 
 const CLIENTS: Readonly<Record<string, string>> = {
   claude: 'Claude',
@@ -29,15 +30,65 @@ export function agentText(u: AgentUsage): string {
   return `${CLIENTS[u.client] ?? u.client} · ${model}${reported}${extra ? ` (${extra})` : ''}`;
 }
 
-/** Stages that share an agent and model are listed together. */
-export function agentStrip(s: AnalysisSummary): HTMLElement | null {
-  const usage = s.agents ?? [];
-  if (!usage.length) return null;
+/** The stages of each distinct agent and model, in the order the stages run. */
+function agentGroups(s: AnalysisSummary): Map<string, AgentUsage[]> {
   const groups = new Map<string, AgentUsage[]>();
-  for (const u of usage) {
+  for (const u of s.agents ?? []) {
     const key = agentText(u);
     groups.set(key, [...(groups.get(key) ?? []), u]);
   }
+  return groups;
+}
+
+/** The first agent and model, and how many others: `Claude · sonnet-4-5 +2`. */
+export function agentSummary(s: AnalysisSummary): string | undefined {
+  const groups = [...agentGroups(s).keys()];
+  if (!groups.length) return undefined;
+  return groups.length === 1 ? groups[0]! : `${groups[0]!} +${groups.length - 1}`;
+}
+
+/**
+ * The agents and models of an analysis as one pill for a page header, which unfolds the
+ * stages of each. Hidden while the analysis names none; `destroy` stops it listening.
+ */
+export function agentsPill() {
+  const label = h('span', { class: 'agents-pill-label' });
+  const panel = h('div', { class: 'agents-pill-panel' });
+  const summary = h(
+    'summary',
+    { title: 'The agents and models of each stage' },
+    icon('robot'),
+    label,
+    icon('chevron-down'),
+  );
+  const element = h('details', { class: 'agents-pill', hidden: true }, summary, panel);
+  const outside = (event: Event) => {
+    if (element.open && !element.contains(event.target as Node)) element.open = false;
+  };
+  document.addEventListener('pointerdown', outside);
+  element.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !element.open) return;
+    event.stopPropagation();
+    element.open = false;
+    summary.focus();
+  });
+  return {
+    element,
+    show(s: AnalysisSummary) {
+      const strip = agentStrip(s);
+      label.textContent = agentSummary(s) ?? '';
+      panel.replaceChildren(...(strip ? [strip] : []));
+      element.hidden = !strip;
+      if (!strip) element.open = false;
+    },
+    destroy: () => document.removeEventListener('pointerdown', outside),
+  };
+}
+
+/** Stages that share an agent and model are listed together. */
+export function agentStrip(s: AnalysisSummary): HTMLElement | null {
+  const groups = agentGroups(s);
+  if (!groups.size) return null;
   const single = groups.size === 1;
   return h(
     'div',
