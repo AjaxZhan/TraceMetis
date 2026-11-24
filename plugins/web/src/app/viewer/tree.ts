@@ -86,24 +86,7 @@ function syncBranchedUnit(group: PendingWireGroup): void {
   unitEl.style.width = `${layout.width}px`;
   unitEl.style.height = `${layout.height}px`;
 
-  if (!unit.edges.length) return;
-  const boxes = new Map<number, { left: number; right: number; y: number }>();
-  for (const s of unit.slots) {
-    const pos = layout.positions.get(s)!;
-    const m = measured.get(s)!;
-    boxes.set(s, { left: pos.x, right: pos.x + m.w, y: pos.y + m.anchorY });
-  }
-
-  const outDeg = new Map<number, number>();
-  const inDeg = new Map<number, number>();
-  const minTargetLeft = new Map<number, number>();
-  for (const [u, v] of unit.edges) {
-    outDeg.set(u, (outDeg.get(u) ?? 0) + 1);
-    inDeg.set(v, (inDeg.get(v) ?? 0) + 1);
-    const vLeft = boxes.get(v)!.left;
-    const prev = minTargetLeft.get(u);
-    minTargetLeft.set(u, prev === undefined ? vLeft : Math.min(prev, vLeft));
-  }
+  if (!layout.routes.length) return;
 
   const lines = document.createElementNS(SVG_NS, 'g');
   lines.setAttribute('fill', 'none');
@@ -115,23 +98,15 @@ function syncBranchedUnit(group: PendingWireGroup): void {
   const heads = document.createElementNS(SVG_NS, 'g');
   heads.setAttribute('fill', 'var(--flow-line)');
 
-  const headTargets = new Set<number>();
-  for (const [u, v] of unit.edges) {
-    const ub = boxes.get(u)!;
-    const vb = boxes.get(v)!;
-    const xStart = ub.right + 2;
-    const xTip = vb.left - 1;
+  const headTargets = new Map<string, { xTip: number; y: number }>();
+  for (const route of layout.routes) {
+    const { xStart, y1, xRail, y2, xTip, v } = route;
     const xEnd = Math.max(xStart + 1, xTip - 4.5);
-    const y1 = ub.y;
-    const y2 = vb.y;
     const dy = y2 - y1;
     let d: string;
     if (Math.abs(dy) < 1) {
       d = `M ${xStart} ${y1} L ${xEnd} ${y1}`;
     } else {
-      const pureFork = (outDeg.get(u) ?? 0) > 1 && (inDeg.get(v) ?? 0) === 1;
-      const rawRail = pureFork ? minTargetLeft.get(u)! - 14 : vb.left - 14;
-      const xRail = Math.max(xStart + 2, Math.min(xEnd - 2, Math.round(rawRail)));
       const s = dy > 0 ? 1 : -1;
       const r = Math.max(0, Math.min(6, Math.abs(dy) / 2, xRail - xStart - 1, xEnd - xRail - 1));
       d =
@@ -142,13 +117,10 @@ function syncBranchedUnit(group: PendingWireGroup): void {
     const path = document.createElementNS(SVG_NS, 'path');
     path.setAttribute('d', d);
     lines.append(path);
-    headTargets.add(v);
+    headTargets.set(`${v}:${Math.round(y2)}`, { xTip, y: y2 });
   }
 
-  for (const v of headTargets) {
-    const vb = boxes.get(v)!;
-    const xTip = vb.left - 1;
-    const y = vb.y;
+  for (const { xTip, y } of headTargets.values()) {
     const tip = document.createElementNS(SVG_NS, 'path');
     tip.setAttribute('d', `M ${xTip - 5.5} ${y - 4} L ${xTip} ${y} L ${xTip - 5.5} ${y + 4} Z`);
     heads.append(tip);

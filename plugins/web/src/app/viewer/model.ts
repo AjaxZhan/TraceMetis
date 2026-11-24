@@ -68,6 +68,8 @@ export interface TreeModel {
   readonly ordered: ReadonlySet<string>;
   /** Grouping tag per goal key so collapsed list stubs never mix ordered chains with unrelated items. */
   readonly unitGroup: ReadonlyMap<string, string>;
+  /** Goal keys belonging to a non-linear branched flow component (fork / merge) of size <= 8. */
+  readonly branchedUnitMembers: ReadonlySet<string>;
 }
 
 export const goalKey = (id: string) => `g:${id}`;
@@ -187,16 +189,31 @@ export function buildModel(
   };
   const ordered = new Set<string>();
   const unitGroup = new Map<string, string>();
+  const branchedUnitMembers = new Set<string>();
   const assignUnits = (parentTag: string, ids: readonly string[]) => {
     const reduced = reduceSiblingDag(ids, firstOf, edges);
-    for (const [a, b] of reduced.edges) ordered.add(`${a}>${b}`);
+    const outDeg = new Map<string, number>();
+    const inDeg = new Map<string, number>();
+    for (const [a, b] of reduced.edges) {
+      ordered.add(`${a}>${b}`);
+      outDeg.set(a, (outDeg.get(a) ?? 0) + 1);
+      inDeg.set(b, (inDeg.get(b) ?? 0) + 1);
+    }
     const counts = new Map<number, number>();
-    for (const comp of reduced.componentOf.values()) counts.set(comp, (counts.get(comp) ?? 0) + 1);
+    const branchedComps = new Set<number>();
     for (const [id, comp] of reduced.componentOf) {
-      unitGroup.set(
-        goalKey(id),
-        (counts.get(comp) ?? 0) > 1 ? `${parentTag}:c${comp}` : `${parentTag}:standalone`,
-      );
+      counts.set(comp, (counts.get(comp) ?? 0) + 1);
+      if ((outDeg.get(id) ?? 0) > 1 || (inDeg.get(id) ?? 0) > 1) {
+        branchedComps.add(comp);
+      }
+    }
+    for (const [id, comp] of reduced.componentOf) {
+      const len = counts.get(comp) ?? 0;
+      const gk = goalKey(id);
+      unitGroup.set(gk, len > 1 ? `${parentTag}:c${comp}` : `${parentTag}:standalone`);
+      if (branchedComps.has(comp) && len <= 8) {
+        branchedUnitMembers.add(gk);
+      }
     }
     return reduced.orderedIds;
   };
@@ -264,6 +281,7 @@ export function buildModel(
     subagents: visibleSubagents,
     ordered,
     unitGroup,
+    branchedUnitMembers,
   };
 }
 
