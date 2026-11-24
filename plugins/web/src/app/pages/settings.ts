@@ -249,7 +249,7 @@ function problems(
   return errors;
 }
 
-/** `theme` is the saved one: Save keeps it, and the page header changes it. */
+/** `theme` is the saved one: saving keeps it, and the page header changes it. */
 function preview(draft: Draft, view: ConfigView, theme: Theme): string {
   const input = inputOf(draft, view);
   const out: Record<string, unknown> = {};
@@ -315,6 +315,9 @@ const isDefault = (d: Draft) =>
   !d.scan.moreActionsThan.trim() &&
   d.scan.agents.length === AGENT_FORMATS.length;
 
+/** How long after the last edit a valid change is saved. */
+const SAVE_DELAY = 500;
+
 /** The settings already open, so a second request only scrolls them. */
 let shown: ((section?: string) => void) | undefined;
 
@@ -330,6 +333,9 @@ export function openSettings(ctx: AppContext, section?: string) {
   /** The draft of the file as last loaded or saved. */
   let saved = '';
   let saving = false;
+  /** The draft the last save failed on, which is not tried again until it changes. */
+  let failure: { draft: string; message: string } | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const providerNames = () => view?.providers.map((p) => p.name) ?? [];
   /** Kept out of the draft, so a discovery never marks it changed. */
   const found = discoveries((name) => {
@@ -337,49 +343,57 @@ export function openSettings(ctx: AppContext, section?: string) {
     return p && savedProviderInput(p);
   });
   const body = h('div', { class: 'settings' }, h('p', { class: 'muted' }, 'Loading…'));
-  const status = h('span', { class: 'save-status' });
-  const pathNote = h('span', { class: 'muted small path-note' });
-  const save = h(
-    'button',
-    {
-      class: 'button primary',
-      title: 'Write every change in these settings to the configuration file',
-      onclick: () => void submit(),
-    },
-    'Save',
+  const banner = h(
+    'div',
+    { class: 'banner', hidden: true },
+    'No configuration file yet. TraceMetis uses each agent’s own login and settings until you change one here.',
   );
-  const discard = h(
+  /** What the file reports wrong outside the providers, which `update` keeps current. */
+  const issues = h('div');
+  let issuesShown = '';
+  const status = h('span', { class: 'save-status', role: 'status' });
+  const pathNote = h('span', { class: 'muted small path-note' });
+  const retry = h(
     'button',
     {
       class: 'button quiet',
-      title: 'Go back to the saved configuration and drop the unsaved edits',
+      hidden: true,
+      title: 'Write these settings to the configuration file again',
       onclick: () => {
-        if (view) draft = draftOf(view);
-        render();
+        failure = undefined;
+        void persist();
       },
     },
-    'Discard changes',
+    'Retry',
   );
+  const RESTORED =
+    'the scan range, the scan and analysis concurrency, what new analyses propose, their language and detail cards, the default and each stage’s agent, provider, model and effort, the budgets and the engine';
+  function restoreDefaults() {
+    if (!draft) return;
+    for (const c of CONCURRENCY_NAMES) draft.concurrency[c] = '';
+    draft.scan = { days: '', moreActionsThan: '', agents: [...AGENT_FORMATS] };
+    draft.engine = '';
+    draft.prefill = '';
+    draft.language = '';
+    draft.details = '';
+    draft.agent = rowOf(undefined);
+    for (const s of STAGES) draft.stages[s] = rowOf(undefined);
+    for (const b of BUDGET_NAMES)
+      for (const f of Object.keys(draft.budgets[b]) as BudgetField[]) draft.budgets[b][f] = '';
+    render();
+  }
   const restore = h(
     'button',
     {
       class: 'button quiet',
-      title:
-        'Clear the scan range, the scan and analysis concurrency, what new analyses propose, their language and detail cards, the default and each stage’s agent, provider, model and effort, the budgets and the engine. Providers stay. Save to apply.',
-      onclick: () => {
-        if (!draft) return;
-        for (const c of CONCURRENCY_NAMES) draft.concurrency[c] = '';
-        draft.scan = { days: '', moreActionsThan: '', agents: [...AGENT_FORMATS] };
-        draft.engine = '';
-        draft.prefill = '';
-        draft.language = '';
-        draft.details = '';
-        draft.agent = rowOf(undefined);
-        for (const s of STAGES) draft.stages[s] = rowOf(undefined);
-        for (const b of BUDGET_NAMES)
-          for (const f of Object.keys(draft.budgets[b]) as BudgetField[]) draft.budgets[b][f] = '';
-        render();
-      },
+      title: `Clear ${RESTORED}. Providers stay.`,
+      onclick: () =>
+        confirmFirst(
+          'Restore the defaults?',
+          `This clears ${RESTORED}, and saves at once. Providers stay.`,
+          'Restore defaults',
+          restoreDefaults,
+        ),
     },
     'Restore defaults',
   );
@@ -389,7 +403,7 @@ export function openSettings(ctx: AppContext, section?: string) {
     'button',
     {
       class: 'button quiet',
-      title: 'Show what Save writes to the configuration file',
+      title: 'Show what these settings write to the configuration file',
       onclick: () => {
         if (!draft || !view) return;
         const pre = h(
@@ -405,7 +419,7 @@ export function openSettings(ctx: AppContext, section?: string) {
             h(
               'p',
               { class: 'muted small' },
-              'What Save writes to the configuration file. Stored keys are hidden here.',
+              'What these settings write to the configuration file. Stored keys are hidden here.',
             ),
             pre,
           ),
@@ -498,6 +512,9 @@ export function openSettings(ctx: AppContext, section?: string) {
   );
 
   const dirty = () => !!draft && JSON.stringify(draft) !== saved;
+  const failed = () =>
+    failure && draft && failure.draft === JSON.stringify(draft) ? failure.message : undefined;
+  const invalid = () => !!draft && !!view && problems(draft, providerNames(), view).size > 0;
 
   function loaded(next: ConfigView) {
     view = next;
@@ -531,17 +548,46 @@ export function openSettings(ctx: AppContext, section?: string) {
     }
   }
 
-  async function submit() {
-    if (!draft || !view || saving) return;
+  /**
+   * Writes the draft once it is valid. The inputs stay as they are, so typing goes on while it
+   * saves; edits made meanwhile save after it.
+   */
+  async function persist() {
+    clearTimeout(timer);
+    timer = undefined;
+    if (!draft || !view || saving || !dirty() || invalid() || failed()) return;
+    const sent = JSON.stringify(draft);
     saving = true;
     update();
     try {
-      loaded(await api.put<ConfigView>('/api/config', inputOf(draft, view)));
-      toast('Settings saved');
+      view = await api.put<ConfigView>('/api/config', inputOf(draft, view));
+      saved = sent;
+      failure = undefined;
     } catch (error) {
-      toast((error as Error).message, 'error');
+      failure = { draft: sent, message: (error as Error).message };
+      toast('Settings not saved: ' + failure.message, 'error');
     } finally {
       saving = false;
+      update();
+    }
+  }
+
+  /**
+   * The file changed: a save of this dialog only refreshes what the file reports, and another
+   * change replaces the settings unless they wait to be saved.
+   */
+  async function refresh() {
+    if (!draft || !view || saving || dirty()) return;
+    const next = await api.get<ConfigView>('/api/config').catch(() => undefined);
+    if (!next || !draft || saving || dirty()) return;
+    const same =
+      JSON.stringify(next.providers) === JSON.stringify(view.providers) &&
+      JSON.stringify(inputOf(draftOf(next), next)) === JSON.stringify(inputOf(draft, next));
+    if (same) {
+      view = next;
+      update();
+    } else {
+      loaded(next);
       render();
     }
   }
@@ -579,7 +625,10 @@ export function openSettings(ctx: AppContext, section?: string) {
     if (view) replace(providerGrid, providerTiles(view, ctx.state.health, providerSaved));
   };
 
-  /** Refreshes the save bar, preview and labels without rebuilding inputs. */
+  /**
+   * Refreshes the save bar, preview, labels and file notes without rebuilding inputs, and
+   * saves a valid change shortly after the last edit.
+   */
   function update() {
     if (!draft || !view) return;
     const errors = problems(draft, providerNames(), view);
@@ -589,17 +638,30 @@ export function openSettings(ctx: AppContext, section?: string) {
         'has-error',
         keys.some((k) => prefixes.some((p) => k.startsWith(p))),
       );
-    save.disabled = saving || !dirty() || errors.size > 0;
-    discard.disabled = saving || !dirty();
-    restore.disabled = saving || isDefault(draft);
-    status.textContent = saving
-      ? 'Saving…'
-      : dirty()
-        ? 'Unsaved changes'
-        : view.exists
-          ? 'Saved'
-          : 'Using defaults';
-    status.className = `save-status${dirty() ? ' dirty' : ''}`;
+    const changed = dirty();
+    const failedWith = failed();
+    if (changed && !saving && !errors.size && !failedWith) {
+      clearTimeout(timer);
+      timer = setTimeout(() => void persist(), SAVE_DELAY);
+    }
+    restore.disabled = isDefault(draft);
+    retry.hidden = !failedWith;
+    status.textContent = failedWith
+      ? 'Not saved: ' + failedWith
+      : changed && errors.size
+        ? 'Not saved until the marked fields are fixed'
+        : saving || changed
+          ? 'Saving…'
+          : view.exists
+            ? 'All changes saved'
+            : 'Using defaults';
+    status.className = `save-status${failedWith || (changed && errors.size) ? ' dirty' : ''}`;
+    banner.hidden = view.exists;
+    const fileIssues = view.issues.filter((i) => !i.field.startsWith('providers.'));
+    if (JSON.stringify(fileIssues) !== issuesShown) {
+      issuesShown = JSON.stringify(fileIssues);
+      replace(issues, issueList(fileIssues));
+    }
     for (const element of body.querySelectorAll<HTMLElement>('[data-error]')) {
       const message = errors.get(element.dataset.error!);
       element.textContent = message ?? '';
@@ -749,7 +811,6 @@ export function openSettings(ctx: AppContext, section?: string) {
     if (!draft || !view) return;
     const d = draft;
     const v = view;
-    const topIssues = v.issues.filter((i) => !i.field.startsWith('providers.'));
     const opened = (selector: string) => !!body.querySelector<HTMLDetailsElement>(selector)?.open;
     pathNote.textContent = v.path;
     agentsHolder = h('div');
@@ -757,13 +818,8 @@ export function openSettings(ctx: AppContext, section?: string) {
     renderProviders();
     replace(
       body,
-      !v.exists &&
-        h(
-          'div',
-          { class: 'banner' },
-          'No configuration file yet. TraceMetis uses each agent’s own login and settings until you save changes here.',
-        ),
-      issueList(topIssues),
+      banner,
+      issues,
       h(
         'section',
         { class: 'card', id: 'settings-general', 'data-nav': 'General' },
@@ -889,12 +945,12 @@ export function openSettings(ctx: AppContext, section?: string) {
     update();
   }
 
-  function confirmDiscard() {
+  function confirmFirst(title: string, message: string, action: string, run: () => void) {
     const ask = modal(
       h(
         'div',
         { class: 'confirm' },
-        h('p', null, 'The changes in Settings are not saved yet. Providers are saved already.'),
+        h('p', null, message),
         h(
           'div',
           { class: 'modal-actions' },
@@ -907,18 +963,38 @@ export function openSettings(ctx: AppContext, section?: string) {
             'button',
             {
               class: 'button danger',
-              title: 'Close Settings and drop the unsaved changes',
               onclick: () => {
                 ask.close();
-                dialog.close();
+                run();
               },
             },
-            'Discard changes',
+            action,
           ),
         ),
       ),
-      { title: 'Discard unsaved changes?' },
+      { title },
     );
+  }
+
+  /** A valid change waiting for its save is written now; one that cannot be is confirmed. */
+  function canClose(): boolean {
+    if (!dirty() || saving) return true;
+    const reason = failed()
+      ? `The last change could not be saved: ${failed()}`
+      : invalid()
+        ? 'Some fields are not valid, so the changes since the last save are not saved.'
+        : undefined;
+    if (!reason) {
+      void persist();
+      return true;
+    }
+    confirmFirst(
+      'Close without the last changes?',
+      `${reason} Providers and everything before are saved already.`,
+      'Close without them',
+      () => dialog.close(),
+    );
+    return false;
   }
 
   const beforeUnload = (event: BeforeUnloadEvent) => {
@@ -926,7 +1002,7 @@ export function openSettings(ctx: AppContext, section?: string) {
   };
   window.addEventListener('beforeunload', beforeUnload);
   const off = ctx.on((event) => {
-    if (event.type === 'config' && !dirty() && !saving) void load();
+    if (event.type === 'config') void refresh();
     if (event.type === 'health') renderProviders();
     if (event.type === 'state') update();
   });
@@ -937,24 +1013,20 @@ export function openSettings(ctx: AppContext, section?: string) {
         'div',
         { class: 'save-bar' },
         status,
+        retry,
         pathNote,
         h('span', { class: 'grow' }),
         filePreview,
         restore,
-        discard,
-        save,
       ),
     ],
     {
       title: 'Settings',
       className: 'settings-modal',
-      canClose: () => {
-        if (!dirty()) return true;
-        confirmDiscard();
-        return false;
-      },
+      canClose,
       onClose: () => {
         shown = undefined;
+        if (timer) void persist();
         off();
         window.removeEventListener('beforeunload', beforeUnload);
         cancelAnimationFrame(frame);

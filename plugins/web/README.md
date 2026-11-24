@@ -22,12 +22,14 @@ tracemetis serve --open     # also opens the browser
 | Analyses | Every analysis the service or the command line started, with its state and log; a search and a state filter narrow the list                          |
 | Analysis | The tree as it is built (new boxes green, updated blue), progress, the agents and models used, details, actions with raw events, replay, HTML export |
 
-The first visit opens Home, and so do its tab and the TraceMetis name in the header. Sessions opens Home
-too while no session has been scanned or added, and Analyses while there is also no analysis.
-**Settings**, the gear at the right of the header, opens over the page: what new analyses
-propose, each stage's agent, provider, model (with **Discover models**) and effort, the
-providers and the budgets in `~/.tracemetis/config.json`. API keys never reach the browser.
-Closing it with unsaved changes asks first.
+The first visit opens Home, and so do its tab and the TraceMetis name in the header. Sessions
+opens Home too while no session has been scanned or added, and Analyses while there is also no
+analysis. **Settings**, the gear at the right of the header, opens over the page: what new
+analyses propose, each stage's agent, provider, model (with **Discover models**) and effort,
+the providers and the budgets in `~/.tracemetis/config.json`. API keys never reach the browser. Every change saves
+by itself half a second after the last edit, and the bottom bar says when it is saved; a field
+that is not valid is marked and holds the save back. Closing Settings saves what waits, and
+asks first only when a change cannot be saved.
 
 Home lists the agents analyses can run on and the providers in the configuration file, each
 with a light: green when the agent is logged in or the provider answers, red when not, hollow
@@ -109,9 +111,9 @@ Choosing a provider asks it for its models, once per provider until it is edited
 **Discover models** asks again; the model field then lists them and still takes any typed name,
 and every row on that provider offers the same list.
 
-Adding, editing or removing a provider in Settings saves it at once and leaves the other unsaved
-edits pending; the bottom bar saves everything else. **Restore defaults** clears the agents
-table, the language and detail-card defaults, the budgets and the engine, and keeps providers.
+Adding, editing or removing a provider in Settings saves it on its own, from the provider's
+dialog. **Restore defaults** asks first, then clears the agents table, the language and
+detail-card defaults, the budgets and the engine, and keeps providers.
 
 Sessions are grouped by the working directory the agent ran in, the directory with the
 latest session first. A directory folds from its header, whose checkbox selects its sessions;
