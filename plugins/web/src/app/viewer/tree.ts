@@ -176,6 +176,11 @@ interface PlannedChildren {
 
 const MAX_TROUBLE_PEEK = 2;
 
+/** What a drag starting on it must leave alone: text to select, and controls. */
+const SOLID =
+  '.head, .result, .node-constraints, .pill, .stub, .fold, .strip, .band-label, [data-act], button, a, input, textarea, select';
+const PAN_SLOP = 4;
+
 export class TreeView {
   readonly element: HTMLElement;
   private readonly sizer: HTMLElement;
@@ -189,6 +194,9 @@ export class TreeView {
   private pendingWires: PendingWireGroup[] = [];
   private wireObservers: ResizeObserver[] = [];
   private last: TreeRender | undefined;
+  private pan:
+    { id: number; x: number; y: number; left: number; top: number; moved: boolean } | undefined;
+  private panned = false;
 
   constructor(private readonly handlers: TreeHandlers) {
     this.layer = h('div', { class: 'tree-layer' });
@@ -206,11 +214,73 @@ export class TreeView {
       getSelection()?.removeAllRanges();
       handlers.focus(key);
     });
+    // A press on the background keeps the focus here and starts no text selection.
+    this.element.addEventListener('mousedown', (event) => {
+      if (event.button !== 0 || !this.panStart(event)) return;
+      event.preventDefault();
+      this.element.focus({ preventScroll: true });
+    });
+    this.element.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || event.pointerType === 'touch' || !this.panStart(event)) return;
+      this.pan = {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        left: this.element.scrollLeft,
+        top: this.element.scrollTop,
+        moved: false,
+      };
+    });
+    this.element.addEventListener('pointermove', (event) => this.panMove(event));
+    this.element.addEventListener('pointerup', (event) => this.panEnd(event));
+    this.element.addEventListener('pointercancel', (event) => this.panEnd(event));
     new ResizeObserver(() => this.fitSizer()).observe(this.content);
     new ResizeObserver(() => this.fitSizer()).observe(this.element);
   }
 
+  /** Whether a press here may drag the view: the background or a block's empty part. */
+  private panStart(event: MouseEvent): boolean {
+    const target = event.target;
+    if (!(target instanceof Element) || target.closest(SOLID)) return false;
+    // The scrollbars belong to the canvas too, and keep their own dragging.
+    const rect = this.element.getBoundingClientRect();
+    const view = this.element;
+    return (
+      event.clientX - rect.left < view.clientLeft + view.clientWidth &&
+      event.clientY - rect.top < view.clientTop + view.clientHeight
+    );
+  }
+
+  private panMove(event: PointerEvent) {
+    const pan = this.pan;
+    if (!pan || event.pointerId !== pan.id) return;
+    const dx = event.clientX - pan.x;
+    const dy = event.clientY - pan.y;
+    if (!pan.moved) {
+      if (Math.hypot(dx, dy) < PAN_SLOP) return;
+      pan.moved = true;
+      this.element.setPointerCapture(event.pointerId);
+      this.element.classList.add('panning');
+    }
+    this.element.scrollLeft = pan.left - dx;
+    this.element.scrollTop = pan.top - dy;
+  }
+
+  private panEnd(event: PointerEvent) {
+    const pan = this.pan;
+    if (!pan || event.pointerId !== pan.id) return;
+    this.pan = undefined;
+    if (!pan.moved) return;
+    this.element.classList.remove('panning');
+    if (this.element.hasPointerCapture(event.pointerId))
+      this.element.releasePointerCapture(event.pointerId);
+    // The click that ends a drag must not select the block it was released on.
+    this.panned = true;
+    setTimeout(() => (this.panned = false), 0);
+  }
+
   private click(event: MouseEvent) {
+    if (this.panned) return;
     const target = event.target as Element;
     const action = target.closest<HTMLElement>('[data-act]');
     if (action) {

@@ -203,6 +203,8 @@ you folded it yourself.
   subtree; the back button by the breadcrumb (`Esc`) and the breadcrumb lead back out.
 - `Find a block` (`/`) searches goal titles and results and constraint text, and opens the
   paths to the matches.
+- Dragging the canvas, or the empty inside of a box, pans the tree; text, buttons and box
+  headers keep their clicks.
 
 ### Change effects
 

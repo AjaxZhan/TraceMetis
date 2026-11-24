@@ -3718,6 +3718,13 @@ html:has(dialog.modal[open]) {
     transparent 1px
   );
   background-size: 18px 18px;
+  cursor: grab;
+}
+
+.tree-canvas.panning,
+.tree-canvas.panning * {
+  cursor: grabbing !important;
+  user-select: none;
 }
 
 .tree-sizer {
