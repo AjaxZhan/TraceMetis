@@ -664,7 +664,7 @@ export async function runAnalysis(
       JSON.parse(await readFile(presentation, 'utf8')) as unknown,
       snapshot,
     );
-    await writeAnalysisPage(directory);
+    await writeAnalysisPage(directory, undefined, {}, config.theme);
     const hashes: Record<string, string> = {};
     for (const path of [goals, actions, events, presentation, html])
       hashes[basename(path)] = digest(await readFile(path));

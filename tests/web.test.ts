@@ -17,6 +17,7 @@ import {
   layoutFlowUnit,
   looksLikeMarkdown,
   parseViewerLayout,
+  parseWebExportOptions,
   reduceSiblingDag,
   renderStaticPage,
   solveOrientLayout,
@@ -119,6 +120,17 @@ test('static pages are self-contained and cannot be broken out of by recorded te
   assert.match(html, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'/);
   assert.ok(html.includes('<title>A &lt;b&gt;title&lt;/b&gt;</title>'));
   assert.match(html, /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/);
+  assert.match(html, /<html lang="en"><head>/, 'without a theme the system decides');
+  assert.ok(html.includes('localStorage.getItem("tracemetis.theme")'), 'the reader’s pick wins');
+  const dark = await renderStaticPage({
+    title: 't',
+    generatedAt: '2026-01-01T00:00:00.000Z',
+    analyses: [],
+    theme: 'dark',
+  });
+  assert.match(dark, /<html lang="en" data-theme="dark"><head>/);
+  assert.deepEqual(parseWebExportOptions({ theme: 'light' }), { theme: 'light' });
+  assert.throws(() => parseWebExportOptions({ theme: 'sepia' }), /theme must be/);
   const hostile = await renderStaticPage({
     title: 't',
     generatedAt: '2026-01-01T00:00:00.000Z',

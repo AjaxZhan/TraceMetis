@@ -1,9 +1,15 @@
 import type { TraceEvent } from '@tracemetis/core';
-import { AGENT_NAMES, type AnalysisData, type SubagentSummary } from '../shared/protocol.js';
+import {
+  AGENT_NAMES,
+  OFFLINE_THEME_KEY,
+  type AnalysisData,
+  type SubagentSummary,
+} from '../shared/protocol.js';
 import { decodeFrames } from '../shared/timeline.js';
 import { agentsPill } from './agents.js';
 import { h, stamp } from './dom.js';
 import { icon } from './icons.js';
+import { pageTheme, themeButton } from './theme.js';
 import { Viewer, type ViewerViewState } from './viewer/viewer.js';
 
 export interface EmbeddedPage {
@@ -31,6 +37,15 @@ export function mountStatic(root: HTMLElement, page: EmbeddedPage) {
         ),
       )
     : null;
+  const theme = themeButton((next) => {
+    try {
+      localStorage.setItem(OFFLINE_THEME_KEY, next);
+    } catch {
+      // Browsers may keep no storage for pages opened from disk; the choice then lasts the visit.
+    }
+    theme.show(next);
+  });
+  theme.show(pageTheme());
   root.replaceChildren(
     h(
       'header',
@@ -44,6 +59,7 @@ export function mountStatic(root: HTMLElement, page: EmbeddedPage) {
         { class: 'note', title: stamp(page.generatedAt) },
         `Exported ${stamp(page.generatedAt)}`,
       ),
+      h('span', { class: 'top-actions' }, theme.element),
     ),
     main,
   );

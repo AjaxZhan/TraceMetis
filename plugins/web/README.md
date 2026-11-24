@@ -50,7 +50,8 @@ tiles.
 
 The button with the half sun and half moon in the header switches the colors from Auto, which
 follows the system, to Light and to Dark. The choice is `theme` in the configuration file, so
-every open page and the next visit use it; Settings keeps it when saving.
+every open page and the next visit use it; Settings keeps it when saving. Exported pages open
+in that theme and have the same button, whose choice the browser keeps for offline pages.
 
 Select one or more sessions and choose **Analyze** (a completed log) or **Watch live**
 (a log that is still being written). The start dialog shows the agent, provider, model and
@@ -242,7 +243,9 @@ network; its CSP is `default-src 'none'` plus inline script, inline style and `d
 Frames are stored as deltas
 (`encodeFrames` / `decodeFrames`): each frame carries only the goals, constraints and labels
 that differ from the previous one, so replay data stays close to the size of one tree. The
-same analysis renders the same bytes.
+same analysis and theme render the same bytes. The page opens in the `theme` of the
+configuration file (`renderStaticPage({ theme })`, or the exporter's `theme` option), and its
+header button switches it for the reader, who keeps the choice in the browser.
 
 ```ts
 import { renderExport } from '@tracemetis/web';

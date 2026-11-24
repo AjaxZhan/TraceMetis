@@ -1,4 +1,4 @@
-import type { ServiceEvent, ServiceState, Theme } from '../shared/protocol.js';
+import type { ServiceEvent, ServiceState } from '../shared/protocol.js';
 import { api, ApiError, listen, onUnauthorized, type Connection } from './api.js';
 import { h, toast } from './dom.js';
 import { overallStatus, recheckAll, statusTooltip } from './health.js';
@@ -11,6 +11,7 @@ import { homePage } from './pages/home.js';
 import { sessionsPage } from './pages/sessions.js';
 import { openSettings } from './pages/settings.js';
 import { mountStatic, type EmbeddedPage } from './static.js';
+import { themeButton } from './theme.js';
 
 export interface AppContext {
   state: ServiceState;
@@ -26,15 +27,6 @@ export type Page = (
   ctx: AppContext,
   param: string | undefined,
 ) => (() => void) | void;
-
-const THEMES = ['auto', 'light', 'dark'] as const satisfies readonly Theme[];
-const THEME_LABELS: Record<Theme, string> = {
-  auto: 'Auto (follows the system)',
-  light: 'Light',
-  dark: 'Dark',
-};
-const THEME_ICONS: Record<Theme, IconName> = { auto: 'sun-moon', light: 'sun', dark: 'moon' };
-const nextTheme = (theme: Theme): Theme => THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]!;
 
 const pages: Record<string, Page> = {
   home: homePage,
@@ -179,35 +171,16 @@ async function mountService(root: HTMLElement) {
   };
   renderHealth();
   onUnauthorized(() => setReach('unauthorized'));
-  const themeButton = h('button', {
-    type: 'button',
-    class: 'icon-button round',
-    onclick: () => void cycleTheme(),
-  });
-  const renderTheme = () => {
-    const theme = ctx.state.theme;
-    const label = `Theme: ${THEME_LABELS[theme]}; click for ${THEME_LABELS[nextTheme(theme)]}`;
-    if (theme === 'auto') delete document.documentElement.dataset.theme;
-    else document.documentElement.dataset.theme = theme;
-    themeButton.replaceChildren(icon(THEME_ICONS[theme]));
-    themeButton.title = label;
-    themeButton.setAttribute('aria-label', label);
-  };
-  async function cycleTheme() {
-    themeButton.disabled = true;
+  const theme = themeButton(async (next) => {
     try {
-      ctx.state = await api.put<ServiceState>('/api/theme', {
-        theme: nextTheme(ctx.state.theme),
-      });
+      ctx.state = await api.put<ServiceState>('/api/theme', { theme: next });
       renderHealth();
-      renderTheme();
+      theme.show(ctx.state.theme);
     } catch (error) {
       toast((error as Error).message, 'error');
-    } finally {
-      themeButton.disabled = false;
     }
-  }
-  renderTheme();
+  });
+  theme.show(ctx.state.theme);
   const header = h(
     'header',
     { class: 'top' },
@@ -233,7 +206,7 @@ async function mountService(root: HTMLElement) {
     h(
       'span',
       { class: 'top-actions' },
-      themeButton,
+      theme.element,
       !viewer &&
         h(
           'button',
@@ -261,7 +234,7 @@ async function mountService(root: HTMLElement) {
       if (event.type === 'analyses')
         ctx.state = { ...ctx.state, analysisCount: event.analyses.length };
       if (event.type === 'state' || event.type === 'health') renderHealth();
-      if (event.type === 'state') renderTheme();
+      if (event.type === 'state') theme.show(ctx.state.theme);
       for (const listener of listeners) listener(event);
     },
     setReach,

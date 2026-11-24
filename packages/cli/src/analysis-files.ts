@@ -22,6 +22,7 @@ import {
   type AnalysisStage,
   type AnalysisSummary,
   type SubagentSummary,
+  type Theme,
 } from '@tracemetis/web';
 import { RunReader } from './frames.js';
 import { writeText } from './goal-run.js';
@@ -310,8 +311,9 @@ export async function analysisView(directory: string, reader?: RunReader): Promi
 }
 
 /**
- * The same analysis always renders the same bytes, so a resumed run reproduces its page and
- * the report hash. Pages are meant to be shared: they carry no local directory or log path.
+ * The same analysis and theme always render the same bytes, so a resumed run reproduces its
+ * page and the report hash. Pages are meant to be shared: they carry no local directory or
+ * log path.
  */
 export async function renderAnalysisPage(
   directory: string,
@@ -320,6 +322,7 @@ export async function renderAnalysisPage(
   extra?: {
     readonly subagents?: readonly SubagentSummary[];
     readonly childAnalyses?: readonly AnalysisData[];
+    readonly theme?: Theme | undefined;
   },
 ): Promise<string> {
   const view = await analysisView(directory, reader);
@@ -373,6 +376,7 @@ export async function renderAnalysisPage(
       ),
       ...(extra?.childAnalyses ?? []),
     ],
+    theme: extra?.theme,
   });
 }
 
@@ -380,7 +384,8 @@ export async function writeAnalysisPage(
   directory: string,
   out = analysisPaths(directory).page,
   summary: Partial<AnalysisSummary> = {},
+  theme?: Theme,
 ): Promise<string> {
-  await writeText(out, await renderAnalysisPage(directory, summary));
+  await writeText(out, await renderAnalysisPage(directory, summary, undefined, { theme }));
   return out;
 }

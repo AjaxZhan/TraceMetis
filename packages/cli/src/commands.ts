@@ -239,7 +239,8 @@ export async function runExport(args: readonly string[], output: CliOutput): Pro
     const source = resolve(directory);
     const out = resolve(v.out ?? analysisPaths(source).page);
     await mkdir(dirname(out), { recursive: true });
-    await writeAnalysisPage(source, out, v.title ? { title: v.title } : {});
+    const { theme } = await readConfig().catch(() => ({ theme: undefined }));
+    await writeAnalysisPage(source, out, v.title ? { title: v.title } : {}, theme);
     output.stdout(out + '\n');
     return 0;
   } catch (error) {

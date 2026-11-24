@@ -1694,9 +1694,11 @@ export class Workbench implements WebHost {
       const visited = new Set<string>([id]);
       const childAnalyses: AnalysisData[] = [];
       const exportedSubagents = await this.collectExportedSubagents(t, visited, childAnalyses);
+      const config = await readConfig(this.options.configPath).catch(() => undefined);
       const html = await renderAnalysisPage(t.record.directory, t.summary ?? {}, t.reader, {
         subagents: exportedSubagents,
         childAnalyses,
+        theme: config?.theme,
       });
       return { filename: slug(t.summary?.title ?? t.record.id) + '.html', html };
     } catch (error) {

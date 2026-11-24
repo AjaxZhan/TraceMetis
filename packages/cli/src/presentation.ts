@@ -293,7 +293,10 @@ export async function runPresentation(
     await writeJson(out, presentation);
     if (html) {
       await mkdir(dirname(html), { recursive: true });
-      await writeText(html, await renderExport({ sessions: [view] }));
+      await writeText(
+        html,
+        await renderExport({ sessions: [view] }, config.theme ? { theme: config.theme } : {}),
+      );
     }
     // Sum durable responses, including interrupted/repair attempts, so resume cannot hide costs.
     const responses: {

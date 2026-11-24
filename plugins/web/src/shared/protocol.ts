@@ -376,6 +376,9 @@ export type DetailsSetting = 'all' | 'none';
 /** The colors of the pages: `auto` follows the system. */
 export type Theme = 'auto' | 'light' | 'dark';
 
+/** Where an offline page keeps the theme its reader picked; it wins over the embedded one. */
+export const OFFLINE_THEME_KEY = 'tracemetis.theme';
+
 /** `watch` resumes a started analysis live, keeping its tree, also when it was complete. */
 export type AnalysisControl = 'cancel' | 'resume' | 'finish' | 'watch';
 
