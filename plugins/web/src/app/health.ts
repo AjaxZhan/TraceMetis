@@ -1,5 +1,5 @@
 import type { HealthEntry, HealthTarget } from '../shared/protocol.js';
-import { api } from './api.js';
+import { api, type Connection } from './api.js';
 import { h, relative, toast, type Child } from './dom.js';
 
 const AGENT_LABELS: Readonly<Record<string, string>> = {
@@ -54,10 +54,11 @@ export type Status = { readonly label: string; readonly light: string };
  * Without `entries`, as in the temporary viewer, only the service counts.
  */
 export function overallStatus(
-  connected: boolean,
+  connection: Connection,
   entries: readonly HealthEntry[] | undefined,
 ): Status {
-  if (!connected) return { label: 'Disconnected', light: 'down' };
+  if (connection === 'unauthorized') return { label: 'Access expired', light: 'down' };
+  if (connection === 'offline') return { label: 'Disconnected', light: 'down' };
   if (!entries || entries.some((e) => e.state === 'ok')) return { label: 'Connected', light: 'ok' };
   if (!entries.length || entries.some((e) => e.state === 'checking'))
     return { label: 'Checking…', light: 'checking' };
@@ -66,9 +67,10 @@ export function overallStatus(
 
 /** The header status's tooltip: the service, then each agent login and provider. */
 export function statusTooltip(
-  connected: boolean,
+  connection: Connection,
   entries: readonly HealthEntry[] | undefined,
 ): Child[] {
+  const connected = connection === 'open';
   const row = (name: string, state: string, light: string) =>
     h(
       'div',
@@ -88,7 +90,7 @@ export function statusTooltip(
       ]
     );
   };
-  const status = overallStatus(connected, entries);
+  const status = overallStatus(connection, entries);
   return [
     h('b', null, status.label),
     h(
@@ -96,7 +98,11 @@ export function statusTooltip(
       { class: 'tip-rows' },
       row(
         'TraceMetis service',
-        connected ? 'connected' : 'not reachable',
+        connected
+          ? 'connected'
+          : connection === 'unauthorized'
+            ? 'access expired'
+            : 'not reachable',
         connected ? 'ok' : 'down',
       ),
       connected && group('agent', 'Agent logins'),
@@ -105,13 +111,15 @@ export function statusTooltip(
     h(
       'span',
       null,
-      !connected
-        ? 'The service may have stopped; run tracemetis serve again.'
-        : !entries
-          ? 'This viewer stops when its analysis ends.'
-          : status.light === 'warn'
-            ? 'Sign in to an agent, or add a provider on the home page or in Settings. Click to check again.'
-            : 'Click to check again.',
+      connection === 'unauthorized'
+        ? 'The service no longer accepts this page’s access token. Open the address that tracemetis serve printed in your terminal again.'
+        : connection === 'offline'
+          ? 'The service may have stopped, or the network is down; run tracemetis serve again.'
+          : !entries
+            ? 'This viewer stops when its analysis ends.'
+            : status.light === 'warn'
+              ? 'Sign in to an agent, or add a provider on the home page or in Settings. Click to check again.'
+              : 'Click to check again.',
     ),
   ];
 }

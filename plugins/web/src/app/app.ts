@@ -1,5 +1,5 @@
 import type { ServiceEvent, ServiceState, Theme } from '../shared/protocol.js';
-import { api, ApiError, listen } from './api.js';
+import { api, ApiError, listen, onUnauthorized, type Connection } from './api.js';
 import { h, toast } from './dom.js';
 import { overallStatus, recheckAll, statusTooltip } from './health.js';
 import { icon, type IconName } from './icons.js';
@@ -75,8 +75,8 @@ async function mountService(root: HTMLElement) {
         root,
         'Open the link from your terminal',
         'This local service needs the access link that tracemetis printed when it started. ' +
-          'The link contains a one-time token that keeps other websites out.',
-        'Run "tracemetis serve" again if you no longer have it.',
+          'The link carries an access token that keeps other websites out.',
+        'Run "tracemetis serve" again if you no longer have it; while the service runs, it prints the link again.',
       );
     else screen(root, 'The service is not reachable', (error as Error).message);
     return;
@@ -118,21 +118,61 @@ async function mountService(root: HTMLElement) {
       ),
     ],
   );
-  let connected = true;
+  let reach: Connection = 'open';
   // The temporary viewer checks no logins, so only the service counts there.
   const health = () => (viewer ? undefined : ctx.state.health);
   const connection = h('button', {
     type: 'button',
     class: 'health-item conn',
     'aria-live': 'polite',
-    onclick: () => viewer || recheckAll(),
+    onclick: () => viewer || reach !== 'open' || recheckAll(),
   });
-  tooltipContent(connection, () => statusTooltip(connected, health()));
+  tooltipContent(connection, () => statusTooltip(reach, health()));
+  const notice = h('div', { class: 'conn-notice', role: 'alert', hidden: true });
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  const renderNotice = () => {
+    clearTimeout(noticeTimer);
+    if (reach === 'open') {
+      notice.hidden = true;
+      return;
+    }
+    notice.dataset.kind = reach;
+    notice.replaceChildren(
+      ...(reach === 'unauthorized'
+        ? [
+            h('b', null, 'Access expired'),
+            h(
+              'span',
+              null,
+              'The service no longer accepts this page’s access token, as after "tracemetis serve --rotate_token". ' +
+                'Open the address it printed in your terminal; this page reconnects once that address is open.',
+            ),
+          ]
+        : [
+            h('b', null, 'Service not reachable'),
+            h(
+              'span',
+              null,
+              'Reconnecting… If TraceMetis stopped, run "tracemetis serve" again; nothing you started is lost.',
+            ),
+          ]),
+    );
+    // A dropped connection that comes back at once, as during a restart, is not worth a notice.
+    if (reach === 'unauthorized') notice.hidden = false;
+    else noticeTimer = setTimeout(() => (notice.hidden = false), 2500);
+  };
+  const setReach = (next: Connection) => {
+    if (next === reach) return;
+    reach = next;
+    renderHealth();
+    renderNotice();
+  };
   const renderHealth = () => {
-    const status = overallStatus(connected, health());
+    const status = overallStatus(reach, health());
     connection.replaceChildren(status.label, h('span', { class: `light ${status.light}` }));
   };
   renderHealth();
+  onUnauthorized(() => setReach('unauthorized'));
   const themeButton = h('button', {
     type: 'button',
     class: 'icon-button round',
@@ -203,7 +243,7 @@ async function mountService(root: HTMLElement) {
     ),
   );
   const main = h('main', { class: 'page' });
-  root.replaceChildren(header, main);
+  root.replaceChildren(header, notice, main);
 
   listen<ServiceEvent>(
     '/api/events',
@@ -218,10 +258,7 @@ async function mountService(root: HTMLElement) {
       if (event.type === 'state') renderTheme();
       for (const listener of listeners) listener(event);
     },
-    (open) => {
-      connected = open;
-      renderHealth();
-    },
+    setReach,
   );
 
   /** Nothing was ever scanned or added, so the lists have nothing to show yet. */

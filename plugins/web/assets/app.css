@@ -840,6 +840,31 @@ a.chip.run:hover {
   margin-left: -8px;
 }
 
+/* Why the page lost the service: its access token was turned down, or nothing answers. */
+.conn-notice {
+  position: fixed;
+  top: 62px;
+  left: 50%;
+  z-index: 30;
+  display: grid;
+  gap: 2px;
+  width: min(560px, calc(100vw - 32px));
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border));
+  border-radius: 10px;
+  background: var(--warn-soft);
+  color: color-mix(in srgb, var(--warn) 55%, var(--text));
+  box-shadow: var(--shadow-lg);
+  font-size: 13px;
+  translate: -50% 0;
+}
+
+.conn-notice[data-kind='unauthorized'] {
+  border-color: color-mix(in srgb, var(--bad) 45%, var(--border));
+  background: var(--bad-soft);
+  color: color-mix(in srgb, var(--bad) 55%, var(--text));
+}
+
 .icon-button.round {
   display: inline-grid;
   place-items: center;

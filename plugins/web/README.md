@@ -255,7 +255,12 @@ The service is for one person on one computer.
   which defeats DNS rebinding.
 - Every API request needs the random token printed at start. `?token=` is exchanged once
   for an `HttpOnly`, `SameSite=Strict` cookie named after the port; `Authorization: Bearer`
-  works for scripts. `service.json` holding the token is mode 0600.
+  works for scripts. The token is kept in `<work>/web-token` (mode 0600, as is `service.json`),
+  so the printed address and open pages keep working when the service restarts;
+  `tracemetis serve --rotate_token` replaces it. A page whose token the service turns down
+  (401) says its access expired and asks to open the address from the terminal again, and
+  reconnects once that address is open in the browser; a service that does not answer is
+  shown as disconnected and retried.
 - Requests that change state must come from the app's own origin (403).
 - Pages are served with a strict CSP, `X-Frame-Options: DENY` and no referrer.
 - The configuration API returns API keys as "stored (…last four)" or the name of an
