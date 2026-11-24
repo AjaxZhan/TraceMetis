@@ -181,6 +181,18 @@ export async function sourceDirectory(directory: string): Promise<string | undef
   return typeof checkpoint?.sourceDirectory === 'string' ? checkpoint.sourceDirectory : undefined;
 }
 
+/** How many bytes of the log copy the goal stage has read and committed; 0 before its first batch. */
+export async function goalReadOffset(directory: string): Promise<number> {
+  const checkpoint = await optional<{ cursor?: unknown }>(
+    join(analysisPaths(directory).run, 'checkpoint.json'),
+  );
+  if (typeof checkpoint?.cursor !== 'string') return 0;
+  const offset = (JSON.parse(checkpoint.cursor) as { offset?: unknown }).offset;
+  if (!Number.isSafeInteger(offset) || (offset as number) < 0)
+    throw new Error('The goal checkpoint has no valid read position');
+  return offset as number;
+}
+
 export interface PresentationState {
   readonly presentation?: Presentation;
   /** Targets whose detail card is asked for and not written yet. */

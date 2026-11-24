@@ -26,7 +26,7 @@ import { agentIdentity, resolveAgents, serviceBindings } from './agents.js';
 import { runPresentation } from './presentation.js';
 import { readStandards } from './standards.js';
 import { writeJson, writeText } from './goal-run.js';
-import { sourceDirectory, writeAnalysisPage } from './analysis-files.js';
+import { goalReadOffset, sourceDirectory, writeAnalysisPage } from './analysis-files.js';
 import type { CliOutput } from './index.js';
 import { FORMAT_USAGE, isFormat } from './trajectory.js';
 
@@ -125,15 +125,16 @@ const splitLines = (bytes: Buffer): Buffer[] => {
 };
 
 /**
- * Where the original's new lines start when it holds the copy's lines in order, apart from
- * lines repeated back to back and records the format calls incidental, which may be
- * dropped or moved. Undefined when anything the copy held changed.
+ * How far the original holds the copy's lines in order, apart from lines repeated back to
+ * back and records the format calls incidental, which may be dropped or moved: the first
+ * `matched` lines of the copy are there, and the original goes on from its line `from`.
+ * `matched` is short of the copy's length when a line the copy holds changed or went away.
  */
 function continuation(
   kept: readonly Buffer[],
   now: readonly Buffer[],
   incidental: (line: string) => boolean,
-): number | undefined {
+): { matched: number; from: number } {
   const minor = (line: Buffer) => incidental(line.toString('utf8'));
   let j = 0;
   for (const [i, line] of kept.entries()) {
@@ -141,24 +142,29 @@ function continuation(
     else if (i > 0 && kept[i - 1]!.equals(line)) continue;
     else if (minor(line)) continue;
     else {
-      while (j < now.length && !now[j]!.equals(line) && minor(now[j]!)) j++;
-      if (j === now.length || !now[j]!.equals(line)) return undefined;
-      j++;
+      let k = j;
+      while (k < now.length && !now[k]!.equals(line) && minor(now[k]!)) k++;
+      if (k === now.length || !now[k]!.equals(line)) return { matched: i, from: j };
+      j = k + 1;
     }
   }
-  return j;
+  return { matched: kept.length, from: j };
 }
 
 /**
- * Brings the analysis's copy of a log up to the original. Whole lines are appended in
+ * Brings the analysis's copy of a log up to the original. The copy is only ever changed in
  * place: the goal reader's cursor records the file's identity and a hash of what it read.
  * An original rewritten without changing what the copy holds, as Cursor does, contributes
- * only its lines past the copy's last one. Returns whether the copy grew.
+ * only its lines past the copy's last one. When it changed lines the copy holds, as Cursor
+ * does when a checkpoint is restored, the copy follows it from the first changed line only if
+ * that line starts at or past `rebaseAfter`, the bytes nothing may change. Returns whether the
+ * copy changed.
  */
 export async function syncSnapshot(
   original: string,
   copy: string,
   incidental: (line: string) => boolean = () => false,
+  rebaseAfter?: number,
 ): Promise<boolean> {
   const kept = await readFile(copy).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return undefined;
@@ -178,19 +184,25 @@ export async function syncSnapshot(
     let end = bytes.lastIndexOf(0x0a) + 1;
     if (end < size && complete(bytes.subarray(end))) end = size;
     let added: Buffer;
+    // Where the copy is cut before `added` is written; undefined appends.
+    let cut: number | undefined;
     if (!kept || (size >= have && bytes.subarray(0, have).equals(kept)))
       added = bytes.subarray(have, Math.max(end, have));
     else {
+      const lines = splitLines(kept);
       const now = splitLines(bytes.subarray(0, end));
-      const from = continuation(splitLines(kept), now, incidental);
-      if (from === undefined)
-        throw new Error(
-          'The log was changed, not only extended, since this analysis copied it; start a new analysis of it',
-        );
+      const { matched, from } = continuation(lines, now, incidental);
+      if (matched < lines.length) {
+        cut = lines.slice(0, matched).reduce((at, line) => at + line.length + 1, 0);
+        if (rebaseAfter === undefined || cut < rebaseAfter)
+          throw new Error(
+            'The log was changed, not only extended, since this analysis copied it; start a new analysis of it',
+          );
+      }
       const rest = now.slice(from);
       added = rest.length
         ? Buffer.concat([
-            Buffer.from(kept.at(-1) === 0x0a ? '' : '\n'),
+            Buffer.from(cut !== undefined || kept.at(-1) === 0x0a ? '' : '\n'),
             ...rest.flatMap((line) => [line, Buffer.from('\n')]),
           ])
         : Buffer.alloc(0);
@@ -201,16 +213,20 @@ export async function syncSnapshot(
       await mkdir(dirname(copy), { recursive: true });
       await writeJson(origin, { source: original });
     }
-    if (!added.length && kept) return false;
+    if (!added.length && kept && cut === undefined) return false;
     await mkdir(dirname(copy), { recursive: true });
-    const target = await open(copy, 'a', 0o600);
+    const target = await open(copy, cut === undefined ? 'a' : 'r+', 0o600);
     try {
-      await target.writeFile(added);
+      if (cut === undefined) await target.writeFile(added);
+      else {
+        await target.truncate(cut);
+        await target.write(added, 0, added.length, cut);
+      }
       await target.sync();
     } finally {
       await target.close();
     }
-    return added.length > 0;
+    return added.length > 0 || cut !== undefined;
   } finally {
     await source.close();
   }
@@ -437,8 +453,15 @@ export async function runAnalysis(
     const snapshotPath = join(directory, SNAPSHOT);
     // Live analyses started before live runs kept a copy still follow the original.
     const copied = !live || !v.resume || (await exists(snapshotPath));
-    const refresh = () =>
-      syncSnapshot(inputPath, snapshotPath, format === 'cursor' ? cursorIncidental : undefined);
+    // Only Cursor rewrites its logs. While the goal stage runs it may hold lines past its
+    // checkpoint, so only a resume lets the copy follow a history changed after them.
+    const refresh = (rebaseAfter?: number) =>
+      syncSnapshot(
+        inputPath,
+        snapshotPath,
+        format === 'cursor' ? cursorIncidental : undefined,
+        rebaseAfter,
+      );
     if (v.resume) {
       const saved = JSON.parse(await readFile(manifestPath, 'utf8')) as typeof manifest;
       if (saved.version !== manifest.version)
@@ -483,7 +506,8 @@ export async function runAnalysis(
       const mode = watching ? 'live' : saved.mode;
       if (mode !== saved.mode || JSON.stringify(details) !== JSON.stringify(before))
         await writeJson(manifestPath, { ...saved, ...(mode ? { mode } : {}), details });
-      if (copied && !v.details_only) await refresh();
+      if (copied && !v.details_only)
+        await refresh(format === 'cursor' ? await goalReadOffset(directory) : undefined);
     } else {
       for (const [name, bytes] of Object.entries(inputs)) {
         const path = join(directory, name);
@@ -561,7 +585,7 @@ export async function runAnalysis(
           signal,
           agents,
           configuration: config,
-          ...(copied ? { refreshInput: refresh } : {}),
+          ...(copied ? { refreshInput: () => refresh() } : {}),
         },
       );
       if (exitCode !== 0)

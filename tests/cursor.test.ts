@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -323,6 +323,41 @@ test('an analysis copy follows a transcript Cursor rewrote, but not a changed hi
 
   await writeFile(parent, (await readFile(parent, 'utf8')).replace('Fixed.', 'Broke it.'));
   await assert.rejects(syncSnapshot(parent, copy, cursorIncidental), /changed, not only extended/);
+});
+
+test('an analysis copy follows a history changed past what the analysis read, in place', async (t) => {
+  const { parent, root } = await home(t);
+  const first = [user(query('5:25 PM', 'Fix the parser')), assistant(say('Fixed.')), ended];
+  const undone = [user(query('5:30 PM', 'Swap the icon')), assistant(say('Swapped.')), ended];
+  const later = [user(query('5:35 PM', 'Commit it')), assistant(say('Nothing to commit.')), ended];
+  await writeFile(parent, jsonl(first));
+  const copy = join(root, 'analysis', 'inputs', 'session.jsonl');
+  await syncSnapshot(parent, copy, cursorIncidental);
+  const { cursor } = await read(copy);
+  const offset = (JSON.parse(cursor) as { offset: number }).offset;
+  await appendFile(parent, jsonl([...undone, ...later]));
+  await syncSnapshot(parent, copy, cursorIncidental);
+  const kept = await readFile(copy);
+  const { ino } = await stat(copy);
+
+  // Restoring the checkpoint before "Swap the icon" drops that turn from the transcript.
+  await writeFile(parent, jsonl([...first, ...later]));
+  await assert.rejects(syncSnapshot(parent, copy, cursorIncidental), /changed, not only extended/);
+  await assert.rejects(
+    syncSnapshot(parent, copy, cursorIncidental, kept.length),
+    /changed, not only extended/,
+  );
+  assert.equal(await syncSnapshot(parent, copy, cursorIncidental, offset), true);
+  assert.equal((await stat(copy)).ino, ino);
+  assert.equal(await readFile(copy, 'utf8'), await readFile(parent, 'utf8'));
+  assert.deepEqual(
+    (await read(copy, cursor)).events.map((e) => [e.kind, e.text]),
+    [
+      ['user-message', 'Commit it'],
+      ['assistant-message', 'Nothing to commit.'],
+    ],
+  );
+  assert.equal(await syncSnapshot(parent, copy, cursorIncidental, offset), false);
 });
 
 test('a converted transcript that was rewritten in place is converted afresh', async (t) => {
