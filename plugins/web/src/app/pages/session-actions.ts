@@ -23,6 +23,7 @@ import {
 import { icon, type IconName } from '../icons.js';
 import { eventListView } from '../viewer/detail.js';
 import { inlineMarkdown } from '../viewer/markdown.js';
+import { hostChip } from './ssh.js';
 import { isActive } from './start.js';
 
 const PAGE = 300;
@@ -241,6 +242,7 @@ function openActionsModal(options: ActionsModalOptions) {
         'div',
         { class: 'sa-facts' },
         h('span', { class: `chip agent ${session.format}` }, AGENT_NAMES[session.format]),
+        session.remote && hostChip(session.remote.target),
         (session.parentSession || options.subagentRole) && h('span', { class: 'chip' }, 'subagent'),
         options.subagentRole &&
           h('span', { class: 'chip sub-role' }, icon('robot'), options.subagentRole),
@@ -253,7 +255,9 @@ function openActionsModal(options: ActionsModalOptions) {
         session.updatedAt &&
           h('span', { title: stamp(session.updatedAt) }, `Updated ${relative(session.updatedAt)}`),
       ),
-      session.path && pathLine(session.path),
+      session.remote
+        ? pathLine(`${session.remote.target}:${session.remote.path}`)
+        : session.path && pathLine(session.path),
     );
     reload.hidden = !(options.allowReload?.(session) ?? false);
   }

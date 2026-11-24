@@ -10,6 +10,7 @@ export {
   claudeHead,
   codexHead,
   codexRoots,
+  cursorChatTitle,
   cursorHead,
   cursorRoots,
   workbuddyHead,

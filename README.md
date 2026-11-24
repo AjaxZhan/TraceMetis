@@ -103,6 +103,23 @@ reminders, task notices and compaction summaries sent as user messages are kept 
 context, and a tool counts as failed when it reports an error or a nonzero exit code.
 Subagent logs under `<id>/subagents/` are not listed; import one by path to see it alone.
 
+Sessions on another computer are read over SSH. **Scan an SSH host** on the home page, or
+the location next to **Rescan** on the Sessions page, lists the hosts that `~/.ssh/config`
+names (following `Include`; wildcard patterns are left out). The location is a search field:
+typing filters the hosts by alias and by `user@hostname`, fuzzily, so a long list stays
+usable. A scan of a host lists the same
+agent folders there, honoring that host's `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and
+`WORKBUDDY_CONFIG_DIR`, copies the logs to `~/.tracemetis/remote/<host>/<path on the host>`
+and converts them here, so their actions, analyses and live follow work as for local logs.
+A rescan copies only what was appended, after checking that the bytes before it are
+unchanged; a log rewritten in place is copied again. In **Add a session file**, the list
+before the path chooses **Local** or a host, and the path completes on that host. ssh runs
+without prompts, so the host must accept your key or SSH agent and be in `known_hosts`; a
+configuration with `ControlMaster`/`ControlPath` shares its connections, so a login made in a
+terminal serves TraceMetis too. The host needs only a POSIX shell and the usual file tools;
+nothing on it changes. Cursor keeps the names of remote chats in the app on this computer,
+and the workspace is found on the host.
+
 Select one, several or all sessions, then choose **Analyze** for completed logs or
 **Watch live** for an agent that is still running; a session that already has a tree goes on
 from it instead of starting over. Each block appears when its batch
@@ -118,7 +135,9 @@ The same operations are available on the command line:
 
 ```sh
 tracemetis sessions scan                       # running it grants the scan consent
+tracemetis sessions scan --ssh <host>          # a host of ~/.ssh/config, copied and converted here
 tracemetis sessions import <session.jsonl>     # one log; --format claude-code|codex|cursor
+tracemetis sessions import --ssh <host> '~/…/session.jsonl'
 tracemetis sessions follow <session-id>        # continue its analysis by itself; unfollow stops
 tracemetis sessions list [--json]
 tracemetis export <analysis-directory> [--out page.html] [--title <title>]

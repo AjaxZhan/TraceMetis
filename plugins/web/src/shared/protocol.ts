@@ -24,6 +24,23 @@ export interface PathEntry {
   readonly modified?: string;
 }
 
+/** A host of the user's SSH configuration, whose session logs can be scanned or added. */
+export interface SshTarget {
+  /** The `Host` alias, as typed after `ssh`. */
+  readonly name: string;
+  readonly hostname?: string;
+  readonly user?: string;
+  readonly port?: string;
+}
+
+/** Where a session log read over SSH lives; the entry's `path` is its copy on this computer. */
+export interface RemoteSource {
+  /** The SSH host alias it was read from. */
+  readonly target: string;
+  /** Its path on that host. */
+  readonly path: string;
+}
+
 /** What a partly typed path can continue with: folders, then session logs, newest first. */
 export interface PathCompletion {
   /** The typed text up to its last slash; an entry completes it as `base + name`. */
@@ -62,6 +79,8 @@ export interface SessionEntry {
   readonly sizeBytes?: number;
   readonly parentSession?: string;
   readonly origin: 'scan' | 'import';
+  /** Read from another computer over SSH; a rescan of that host copies what was appended. */
+  readonly remote?: RemoteSource;
   readonly conversion?: ConversionSummary;
   readonly error?: string;
   /** Analyses of this session, newest first. */
@@ -78,7 +97,18 @@ export interface ConsentState {
 }
 
 export interface ScanProgress {
-  readonly state: 'idle' | 'discovering' | 'converting' | 'done' | 'failed' | 'cancelled';
+  /** `copying` lists an SSH host's session logs and copies what is new to this computer. */
+  readonly state:
+    'idle' | 'copying' | 'discovering' | 'converting' | 'done' | 'failed' | 'cancelled';
+  /** The SSH host the scan reads; absent for this computer. */
+  readonly target?: string;
+  /** Logs copied so far while `copying`; absent while the host is still being listed. */
+  readonly copy?: {
+    readonly files: number;
+    readonly total: number;
+    readonly bytes: number;
+    readonly totalBytes: number;
+  };
   readonly found: number;
   readonly converted: number;
   readonly failed: number;
@@ -89,6 +119,12 @@ export interface ScanProgress {
   readonly finishedAt?: string;
   readonly error?: string;
 }
+
+/** A scan is under way and another cannot start. */
+export const scanBusy = (progress: ScanProgress) =>
+  progress.state === 'copying' ||
+  progress.state === 'discovering' ||
+  progress.state === 'converting';
 
 export interface ServiceState {
   readonly version: string;
@@ -433,6 +469,17 @@ export type Budgets = Readonly<
 export type ConcurrencyName = 'scan' | 'analyses';
 export type Concurrency = Readonly<Partial<Record<ConcurrencyName, number>>>;
 
+/**
+ * Which sessions a scan converts: logs written in the last `days` days by one of `agents`.
+ * Sessions with no more actions than `moreActionsThan` are not listed.
+ */
+export interface ScanRange {
+  readonly days?: number;
+  readonly moreActionsThan?: number;
+  /** Unset reads every agent. */
+  readonly agents?: readonly AgentFormat[];
+}
+
 export interface ConfigView {
   readonly path: string;
   readonly exists: boolean;
@@ -453,6 +500,8 @@ export interface ConfigView {
   readonly budgets: Budgets;
   /** The numbers the file sets; the rest use `options.concurrency.defaults`. */
   readonly concurrency: Concurrency;
+  /** The range the file sets; the rest use `options.scan`. */
+  readonly scan: ScanRange;
   readonly issues: readonly ConfigIssue[];
   readonly options: {
     /** The default limits; a field a budget lacks does not apply to it. */
@@ -460,6 +509,11 @@ export interface ConfigView {
     readonly concurrency: {
       readonly defaults: Readonly<Record<ConcurrencyName, number>>;
       readonly max: Readonly<Record<ConcurrencyName, number>>;
+    };
+    readonly scan: {
+      readonly days: number;
+      readonly maxDays: number;
+      readonly moreActionsThan: number;
     };
     readonly engines: readonly ConfigOption[];
     readonly agents: readonly ConfigOption[];
@@ -491,6 +545,8 @@ export interface ConfigInput {
   readonly budgets?: Budgets;
   /** Replaces the file's numbers; omitted keeps them. */
   readonly concurrency?: Concurrency;
+  /** Replaces the file's scan range; omitted keeps it. */
+  readonly scan?: ScanRange;
 }
 
 /**

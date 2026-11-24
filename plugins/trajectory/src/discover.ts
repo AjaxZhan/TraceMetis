@@ -211,7 +211,19 @@ async function cursorName(path: string, chat: string): Promise<string | undefine
   const parts = path.split(sep);
   const at = parts.findLastIndex((part, i) => part === '.cursor' && parts[i + 1] === 'projects');
   if (at < 0) return undefined;
-  const home = parts.slice(0, at).join(sep) || sep;
+  return cursorAppName(chat, parts.slice(0, at).join(sep) || sep);
+}
+
+/**
+ * The title a Cursor app below `home` keeps for a chat. A chat in a remote workspace keeps its
+ * transcript on that host and its name in the app on this computer.
+ */
+export async function cursorChatTitle(chat: string, home = homedir()): Promise<string | undefined> {
+  const name = await cursorAppName(chat, home);
+  return name && clip(name);
+}
+
+async function cursorAppName(chat: string, home: string): Promise<string | undefined> {
   for (const database of await cursorStates(home)) {
     let db: DatabaseSync | undefined;
     try {

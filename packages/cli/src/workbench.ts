@@ -37,6 +37,7 @@ import {
   type ServiceState,
   type SessionActions,
   type SessionEntry,
+  type SshTarget,
   type StartAnalysesRequest,
   type SubagentSummary,
   type Theme,
@@ -64,6 +65,7 @@ import {
   inlineModel,
   readConfig,
   readLegacyModels,
+  scanOf,
   setConfigValue,
   writeConfig,
   type AgentSetting as SavedAgent,
@@ -105,6 +107,7 @@ export interface WorkbenchOptions {
   /** A viewer shows the analyses a command runs; it has no library and starts nothing. */
   readonly mode: 'service' | 'viewer';
   readonly roots?: LibraryOptions['roots'];
+  readonly ssh?: LibraryOptions['ssh'];
   readonly pollMs?: number;
   /**
    * How often followed sessions are checked, and how long a log must stay unchanged before a
@@ -315,7 +318,9 @@ export class Workbench implements WebHost {
       workbench.library = await SessionLibrary.open({
         workDirectory: options.workDirectory,
         ...(options.roots ? { roots: options.roots } : {}),
+        ...(options.ssh ? { ssh: options.ssh } : {}),
         concurrency: async () => concurrencyOf(await readConfig(options.configPath)).scan,
+        scope: async () => scanOf(await readConfig(options.configPath)),
         onChange: (change) => workbench.libraryChanged(change),
       });
       workbench.limitFrom(await readConfig(options.configPath).catch(() => undefined));
@@ -549,20 +554,26 @@ export class Workbench implements WebHost {
   }
 
   async sessions(): Promise<readonly SessionEntry[]> {
-    return this.library?.list() ?? [];
+    return this.library?.visible() ?? [];
   }
 
-  async scan(): Promise<ScanProgress> {
-    return this.requireLibrary().scan();
+  async scan(target?: string): Promise<ScanProgress> {
+    const library = this.requireLibrary();
+    if (target) await library.checkTarget(target);
+    return library.scan(target);
   }
 
-  importSession(path: string, format?: AgentFormat): Promise<SessionEntry> {
-    return this.requireLibrary().import(path, format);
+  importSession(path: string, format?: AgentFormat, target?: string): Promise<SessionEntry> {
+    return this.requireLibrary().import(path, format, target);
   }
 
-  completePath(path: string): Promise<PathCompletion> {
-    this.requireLibrary();
-    return completePath(path);
+  completePath(path: string, target?: string): Promise<PathCompletion> {
+    const library = this.requireLibrary();
+    return target ? library.completeRemote(path, target) : completePath(path);
+  }
+
+  sshTargets(): Promise<readonly SshTarget[]> {
+    return this.requireLibrary().targets();
   }
 
   async followSession(id: string, follow: boolean): Promise<SessionEntry> {
@@ -645,6 +656,7 @@ export class Workbench implements WebHost {
     const before = (await readConfig(this.options.configPath)).providers;
     const view = await saveConfigView(this.options.configPath, input);
     this.limitFrom(await readConfig(this.options.configPath));
+    await this.library?.rescope();
     this.emit({ type: 'config' });
     if (this.options.health) {
       const after = (await readConfig(this.options.configPath)).providers;

@@ -1,13 +1,17 @@
-import type {
-  BudgetField,
-  BudgetName,
-  Budgets,
-  Concurrency,
-  ConcurrencyName,
-  ConfigInput,
-  ConfigOption,
-  ConfigView,
-  Theme,
+import {
+  AGENT_FORMATS,
+  AGENT_NAMES,
+  type AgentFormat,
+  type BudgetField,
+  type BudgetName,
+  type Budgets,
+  type Concurrency,
+  type ConcurrencyName,
+  type ConfigInput,
+  type ConfigOption,
+  type ConfigView,
+  type ScanRange,
+  type Theme,
 } from '../../shared/protocol.js';
 import {
   BUILT_IN,
@@ -27,6 +31,7 @@ import {
 import { api } from '../api.js';
 import type { AppContext } from '../app.js';
 import { h, modal, replace, toast, type Child } from '../dom.js';
+import { FORMAT_LOGOS, logo } from '../logos.js';
 import { helpTip } from '../tooltip.js';
 import { providerTiles } from './providers.js';
 import { LANGUAGE_OPTIONS } from './start.js';
@@ -44,6 +49,8 @@ interface Draft extends AgentRows {
   budgets: Record<BudgetName, Partial<Record<BudgetField, string>>>;
   /** As typed; empty means the default. */
   concurrency: Record<ConcurrencyName, string>;
+  /** Days and actions as typed, empty for the default; the agents a scan reads. */
+  scan: { days: string; moreActionsThan: string; agents: AgentFormat[] };
 }
 
 const rowsIn = (d: AgentRows): AgentRow[] => [d.agent, ...STAGES.map((s) => d.stages[s])];
@@ -119,7 +126,7 @@ const CONCURRENCY_FIELDS: Record<ConcurrencyName, { label: string; help: string 
 };
 /** The problem keys each section's fields report, so its link can show a problem. */
 const SECTION_ERRORS: Record<string, readonly string[]> = {
-  'settings-general': ['concurrency.'],
+  'settings-general': ['concurrency.', 'scan.'],
   'settings-agents': ['agent.', 'stage.'],
   'settings-budgets': ['budget.'],
 };
@@ -160,6 +167,21 @@ function draftOf(view: ConfigView): Draft {
     concurrency: Object.fromEntries(
       CONCURRENCY_NAMES.map((c) => [c, String(view.concurrency[c] ?? '')]),
     ) as Draft['concurrency'],
+    scan: {
+      days: String(view.scan.days ?? ''),
+      moreActionsThan: String(view.scan.moreActionsThan ?? ''),
+      agents: AGENT_FORMATS.filter((f) => !view.scan.agents || view.scan.agents.includes(f)),
+    },
+  };
+}
+
+/** Every agent is the default, which the file leaves out. */
+function scanOf(draft: Draft): ScanRange {
+  const { days, moreActionsThan, agents } = draft.scan;
+  return {
+    ...(days.trim() ? { days: Number(days.trim()) } : {}),
+    ...(moreActionsThan.trim() ? { moreActionsThan: Number(moreActionsThan.trim()) } : {}),
+    ...(agents.length < AGENT_FORMATS.length ? { agents } : {}),
   };
 }
 
@@ -192,6 +214,7 @@ function inputOf(draft: Draft, view: ConfigView): ConfigInput {
     providers: view.providers.map(savedProviderInput),
     budgets: budgetsOf(draft),
     concurrency: concurrencyOf(draft),
+    scan: scanOf(draft),
   };
 }
 
@@ -207,6 +230,14 @@ function problems(
     if (text && (!/^\d+$/.test(text) || +text < 1 || +text > most))
       errors.set('concurrency.' + c, `A whole number from 1 to ${most}`);
   }
+  const { days, moreActionsThan, agents } = draft.scan;
+  const most = view.options.scan.maxDays;
+  if (days.trim() && (!/^\d+$/.test(days.trim()) || +days < 1 || +days > most))
+    errors.set('scan.days', `A whole number from 1 to ${most}`);
+  const fewest = moreActionsThan.trim();
+  if (fewest && (!/^\d+$/.test(fewest) || !Number.isSafeInteger(Number(fewest))))
+    errors.set('scan.moreActionsThan', 'A whole number of at least 0');
+  if (!agents.length) errors.set('scan.agents', 'Choose at least one agent');
   for (const b of BUDGET_NAMES)
     for (const [f, value] of Object.entries(draft.budgets[b])) {
       const least = f === 'maxRepairRounds' ? 0 : 1;
@@ -228,6 +259,7 @@ function preview(draft: Draft, view: ConfigView, theme: Theme): string {
   if (theme !== 'auto') out.theme = theme;
   if (input.concurrency && Object.keys(input.concurrency).length)
     out.concurrency = input.concurrency;
+  if (input.scan && Object.keys(input.scan).length) out.scan = input.scan;
   if (Object.keys(input.agent).length) out.agent = input.agent;
   if (Object.keys(input.stages).length) out.stages = input.stages;
   if (view.providers.length)
@@ -277,7 +309,10 @@ const isDefault = (d: Draft) =>
   !d.details &&
   rowsIn(d).every(isEmpty) &&
   BUDGET_NAMES.every((b) => Object.values(d.budgets[b]).every((v) => !v.trim())) &&
-  CONCURRENCY_NAMES.every((c) => !d.concurrency[c].trim());
+  CONCURRENCY_NAMES.every((c) => !d.concurrency[c].trim()) &&
+  !d.scan.days.trim() &&
+  !d.scan.moreActionsThan.trim() &&
+  d.scan.agents.length === AGENT_FORMATS.length;
 
 /** The settings already open, so a second request only scrolls them. */
 let shown: ((section?: string) => void) | undefined;
@@ -329,10 +364,11 @@ export function openSettings(ctx: AppContext, section?: string) {
     {
       class: 'button quiet',
       title:
-        'Clear the scan and analysis concurrency, what new analyses propose, their language and detail cards, the default and each stage’s agent, provider, model and effort, the budgets and the engine. Providers stay. Save to apply.',
+        'Clear the scan range, the scan and analysis concurrency, what new analyses propose, their language and detail cards, the default and each stage’s agent, provider, model and effort, the budgets and the engine. Providers stay. Save to apply.',
       onclick: () => {
         if (!draft) return;
         for (const c of CONCURRENCY_NAMES) draft.concurrency[c] = '';
+        draft.scan = { days: '', moreActionsThan: '', agents: [...AGENT_FORMATS] };
         draft.engine = '';
         draft.prefill = '';
         draft.language = '';
@@ -625,6 +661,33 @@ export function openSettings(ctx: AppContext, section?: string) {
       ),
     );
 
+  /** One toggle per agent; the draft lists the agents switched on in their usual order. */
+  const agentToggles = (d: Draft) =>
+    h(
+      'div',
+      { class: 'agent-toggles', role: 'group', 'aria-label': 'Agents to scan' },
+      AGENT_FORMATS.map((f) => {
+        const on = d.scan.agents.includes(f);
+        return h(
+          'button',
+          {
+            type: 'button',
+            class: `agent-toggle${on ? ' on' : ''}`,
+            'aria-pressed': String(on),
+            title: `${on ? 'Stop scanning' : 'Scan'} ${AGENT_NAMES[f]} sessions`,
+            onclick: () => {
+              d.scan.agents = AGENT_FORMATS.filter((a) =>
+                a === f ? !on : d.scan.agents.includes(a),
+              );
+              render();
+            },
+          },
+          logo(FORMAT_LOGOS[f]),
+          AGENT_NAMES[f],
+        );
+      }),
+    );
+
   const issueList = (list: readonly { message: string }[]) =>
     list.length > 0 &&
     h(
@@ -720,6 +783,48 @@ export function openSettings(ctx: AppContext, section?: string) {
             ],
           );
         }),
+        field(
+          'Scan range',
+          `A scan converts the session logs written in the last this many days. Sessions you added by path or follow stay up to date whatever their age. From 1 to ${v.options.scan.maxDays}; empty uses the default.`,
+          [
+            h(
+              'div',
+              { class: 'inline-field' },
+              text(d.scan.days, (x) => (d.scan.days = x), {
+                class: 'count-input',
+                inputmode: 'numeric',
+                placeholder: String(v.options.scan.days),
+                'aria-label': 'Days a scan reaches back',
+              }),
+              h('span', { class: 'muted' }, 'days'),
+            ),
+            error('scan.days'),
+          ],
+        ),
+        field(
+          'Short sessions',
+          'Sessions with no more actions than this are converted but not listed, unless you added them by path, follow them or analyzed them. Empty uses the default.',
+          [
+            h(
+              'div',
+              { class: 'inline-field' },
+              h('span', { class: 'muted' }, 'List sessions with more than'),
+              text(d.scan.moreActionsThan, (x) => (d.scan.moreActionsThan = x), {
+                class: 'count-input',
+                inputmode: 'numeric',
+                placeholder: String(v.options.scan.moreActionsThan),
+                'aria-label': 'Actions a listed session has more than',
+              }),
+              h('span', { class: 'muted' }, 'actions'),
+            ),
+            error('scan.moreActionsThan'),
+          ],
+        ),
+        field(
+          'Agents to scan',
+          'A scan reads the sessions of these agents only. Sessions already listed stay.',
+          [agentToggles(d), error('scan.agents')],
+        ),
       ),
       h(
         'section',

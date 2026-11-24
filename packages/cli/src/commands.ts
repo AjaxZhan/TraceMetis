@@ -3,26 +3,29 @@ import { dirname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   AGENT_NAMES,
+  scanBusy,
   type AgentFormat,
   type ScanProgress,
   type ServiceState,
   type SessionEntry,
 } from '@tracemetis/web';
 import { analysisPaths, writeAnalysisPage } from './analysis-files.js';
-import { concurrencyOf, readConfig } from './config.js';
+import { concurrencyOf, readConfig, scanOf } from './config.js';
 import type { CliOutput } from './index.js';
 import { SessionLibrary } from './library.js';
 import { readService, type ServiceFile } from './service.js';
 import { FORMAT_USAGE, defaultWorkDirectory } from './trajectory.js';
 
 const sessionsUsage = `Usage: tracemetis sessions list [--json] [--work_dir <directory>]
-       tracemetis sessions scan [--work_dir <directory>]
-       tracemetis sessions import <file.jsonl> [--format ${FORMAT_USAGE}] [--work_dir <directory>]
+       tracemetis sessions scan [--ssh <host>] [--work_dir <directory>]
+       tracemetis sessions import <file.jsonl> [--ssh <host>] [--format ${FORMAT_USAGE}] [--work_dir <directory>]
        tracemetis sessions follow|unfollow <session-id> [--work_dir <directory>]
 
 scan finds the Claude Code, Codex, Cursor and WorkBuddy sessions on this computer and converts them into
 TraceMetis events and actions under the work directory; nothing is uploaded. import converts
-one log only. A running "tracemetis serve" does the work, so its web app shows the result.
+one log only. With --ssh, they read a host of your SSH configuration instead: its logs are
+copied to the work directory and converted here, and a later scan of the host copies only what
+was appended. A running "tracemetis serve" does the work, so its web app shows the result.
 follow makes the service continue a session's latest complete analysis by itself when the log
 gains new actions; unfollow stops that.
 `;
@@ -42,9 +45,13 @@ async function call<T>(service: ServiceFile, method: string, path: string, body?
 }
 
 const scanLine = (p: ScanProgress) =>
-  p.state === 'discovering'
-    ? `Looking for sessions… ${p.found} found`
-    : `Converting ${p.converted + p.failed} of ${p.pending}${p.failed ? ` (${p.failed} failed)` : ''}`;
+  p.state === 'copying'
+    ? p.copy
+      ? `Copying from ${p.target}… ${p.copy.files} of ${p.copy.total} logs`
+      : `Listing the sessions on ${p.target}…`
+    : p.state === 'discovering'
+      ? `Looking for sessions… ${p.found} found`
+      : `Converting ${p.converted + p.failed} of ${p.pending}${p.failed ? ` (${p.failed} failed)` : ''}`;
 
 function table(entries: readonly SessionEntry[]): string {
   const rows = entries.map((e) => [
@@ -73,6 +80,7 @@ export async function runSessions(args: readonly string[], output: CliOutput): P
       options: {
         json: { type: 'boolean' },
         format: { type: 'string' },
+        ssh: { type: 'string' },
         work_dir: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
@@ -92,6 +100,7 @@ export async function runSessions(args: readonly string[], output: CliOutput): P
     extra.length ||
     ['import', 'follow', 'unfollow'].includes(command!) !== !!file ||
     (v.format !== undefined && (command !== 'import' || !(v.format in AGENT_NAMES))) ||
+    (v.ssh !== undefined && (!v.ssh || (command !== 'scan' && command !== 'import'))) ||
     (v.json && command !== 'list')
   ) {
     output.stderr(sessionsUsage);
@@ -106,12 +115,13 @@ export async function runSessions(args: readonly string[], output: CliOutput): P
       library = await SessionLibrary.open({
         workDirectory,
         concurrency: async () => concurrencyOf(await readConfig()).scan,
+        scope: async () => scanOf(await readConfig()),
         onChange: () => {},
       });
     if (command === 'list') {
       const entries = service
         ? await call<SessionEntry[]>(service, 'GET', 'sessions')
-        : library!.list();
+        : library!.visible();
       if (v.json) output.stdout(JSON.stringify(entries, null, 2) + '\n');
       else if (!entries.length)
         output.stdout('No sessions yet. Run "tracemetis sessions scan" or import a log.\n');
@@ -121,10 +131,11 @@ export async function runSessions(args: readonly string[], output: CliOutput): P
     if (command === 'import') {
       const entry = service
         ? await call<SessionEntry>(service, 'POST', 'sessions/import', {
-            path: resolve(file!),
+            path: v.ssh ? file! : resolve(file!),
             ...(format ? { format } : {}),
+            ...(v.ssh ? { target: v.ssh } : {}),
           })
-        : await library!.import(file!, format);
+        : await library!.import(file!, format, v.ssh);
       if (entry.error) throw new Error(entry.error);
       output.stdout(
         `Imported ${AGENT_NAMES[entry.format]} session ${entry.id}: ${entry.conversion?.actions ?? 0} actions.\n`,
@@ -153,15 +164,23 @@ export async function runSessions(args: readonly string[], output: CliOutput): P
     if (service) {
       const state = await call<ServiceState>(service, 'GET', 'state');
       if (!state.consent.granted) await call(service, 'POST', 'consent', { granted: true });
-      progress = await call<ScanProgress>(service, 'POST', 'sessions/scan');
-      while (['discovering', 'converting'].includes(progress.state)) {
+      progress = await call<ScanProgress>(
+        service,
+        'POST',
+        'sessions/scan',
+        v.ssh ? { target: v.ssh } : {},
+      );
+      while (scanBusy(progress)) {
         output.stderr('\r' + scanLine(progress) + '   ');
         await new Promise((r) => setTimeout(r, 500));
         progress = (await call<ServiceState>(service, 'GET', 'state')).scan;
       }
     } else {
       if (!library!.consent.granted) await library!.setConsent(true);
-      progress = await library!.scanAndWait((p) => output.stderr('\r' + scanLine(p) + '   '));
+      progress = await library!.scanAndWait(
+        (p) => output.stderr('\r' + scanLine(p) + '   '),
+        v.ssh,
+      );
     }
     output.stderr('\n');
     if (progress.state !== 'done')

@@ -193,6 +193,11 @@ const ICONS = {
     '0 0 24 24',
     '<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></g>',
   ],
+  // From Lucide.
+  server: [
+    '0 0 24 24',
+    '<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/></g>',
+  ],
   // Drawn after the layout icons of Codicons: a window with its right panel shown, then hidden.
   'panel-right': [
     '0 0 16 16',

@@ -150,6 +150,39 @@ test('the numbers of sessions scanned and analyzed at once are bounded whole num
   assert.equal((await config('list')).code, 1);
 });
 
+test('the scan range is days, an action threshold and agents over the defaults', async (t) => {
+  const { config, file } = await sandbox(t);
+  const { scanOf, readConfig } = await import('../packages/cli/dist/config.js');
+  assert.deepEqual(scanOf(await readConfig(file)), {
+    days: 30,
+    moreActionsThan: 1,
+    agents: ['claude-code', 'codex', 'cursor', 'workbuddy'],
+  });
+  assert.equal((await config('scan.days', '7')).code, 0);
+  assert.equal((await config('scan.moreActionsThan', '0')).code, 0);
+  assert.equal((await config('scan.agents', 'codex, claude-code')).code, 0);
+  for (const [key, value] of [
+    ['scan.days', '0'],
+    ['scan.days', '3651'],
+    ['scan.moreActionsThan', '-1'],
+    ['scan.agents', ''],
+    ['scan.agents', 'codex,vim'],
+    ['scan.weeks', '2'],
+  ])
+    assert.equal((await config(key!, value!)).code, 1, `${key} ${value}`);
+  assert.equal((await config('scan.agents')).stdout, 'claude-code,codex\n');
+  assert.match((await config('list')).stdout, /^scan\.days=7$/m);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).scan, {
+    days: 7,
+    moreActionsThan: 0,
+    agents: ['claude-code', 'codex'],
+  });
+  assert.equal((await config('unset', 'scan.agents')).code, 0);
+  assert.equal(scanOf(await readConfig(file)).agents.length, 4);
+  await writeFile(file, '{"scan":{"agents":["emacs"]}}');
+  assert.equal((await config('list')).code, 1);
+});
+
 test('failed, interrupted and competing edits preserve the config and do not print its secrets', async (t) => {
   const { file, config } = await sandbox(t);
   await mkdir(dirname(file));

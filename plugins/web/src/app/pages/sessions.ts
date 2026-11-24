@@ -1,6 +1,7 @@
 import {
   AGENT_FORMATS,
   AGENT_NAMES,
+  scanBusy,
   type AgentFormat,
   type AnalysisSummary,
   type ConfigView,
@@ -14,11 +15,13 @@ import { bytes, compact, h, plural, relative, replace, stamp, toast } from '../d
 import { icon, iconic } from '../icons.js';
 import { FORMAT_LOGOS, logo } from '../logos.js';
 import { addSession } from './add-session.js';
+import { hostChip, saveScanTarget, savedScanTarget, scanHost, targetSelect } from './ssh.js';
 import {
   STATE_LABEL,
   active,
   continueButton,
   errorBlock,
+  projectKey,
   runsBySession,
   sessionRunsHref,
 } from './common.js';
@@ -38,8 +41,14 @@ import {
 const PAGE = 200;
 
 const COLLAPSED_KEY = 'tracemetis.sessions.collapsed';
-/** Sessions are grouped by the working directory the agent ran in. */
-const groupKey = (s: SessionEntry) => s.directory ?? '';
+const groupKey = projectKey;
+/** The location filter: every session, this computer's, or one host's as `ssh:<host>`. */
+type Location = 'all' | 'local' | `ssh:${string}`;
+
+const LOCAL_SCAN =
+  'Look again for Claude Code, Codex, Cursor and WorkBuddy sessions on this computer and convert new or grown logs; no model is called';
+const remoteScan = (host: string) =>
+  `Look again for sessions on ${host}, copy new and grown logs to this computer and convert them here; no model is called`;
 
 export const sessionsPage: Page = (container, ctx) => {
   let sessions: readonly SessionEntry[] = [];
@@ -58,20 +67,32 @@ export const sessionsPage: Page = (container, ctx) => {
   let concurrency = { saved: 2, max: 8 };
   /** The bar's choice for the current selection; the saved number until one is made. */
   let parallel: number | undefined;
-  const filter = { q: '', agent: 'all' as 'all' | AgentFormat, subagents: false, active: false };
+  const filter = {
+    q: '',
+    agent: 'all' as 'all' | AgentFormat,
+    where: 'all' as Location,
+    subagents: false,
+    active: false,
+  };
 
   const count = h('span', { class: 'count' });
   const scanStatus = h('div', { class: 'scan-status' });
+  /** The SSH host Rescan reads; this computer when unset. */
+  let scanTarget: string | undefined;
   const scanButton = h(
     'button',
-    {
-      class: 'button',
-      title:
-        'Look again for Claude Code, Codex, Cursor and WorkBuddy sessions on this computer and convert new or grown logs; no model is called',
-      onclick: () => void scan(),
-    },
+    { class: 'button', title: LOCAL_SCAN, onclick: () => void scan(scanTarget) },
     'Rescan',
   );
+  const scanWhere = targetSelect({
+    label: 'Where Rescan looks for sessions',
+    value: savedScanTarget(),
+    onchange: (target) => {
+      scanTarget = target;
+      saveScanTarget(target);
+      scanButton.title = target ? remoteScan(target) : LOCAL_SCAN;
+    },
+  });
   const consentBox = h('div');
   const listBox = h('div', { class: 'session-list' });
   // A click anywhere in a checkbox's cell toggles it.
@@ -119,6 +140,30 @@ export const sessionsPage: Page = (container, ctx) => {
     h('option', { value: 'all' }, 'All agents'),
     AGENT_FORMATS.map((f) => h('option', { value: f }, AGENT_NAMES[f])),
   );
+  /** Shown once sessions come from SSH hosts; lists the hosts they come from. */
+  const hostFilter = h('select', {
+    'aria-label': 'Location',
+    title: 'Sessions of this computer or of one SSH host',
+    hidden: true,
+    onchange: () => {
+      filter.where = hostFilter.value as Location;
+      limit = PAGE;
+      renderList();
+    },
+  });
+  const renderLocations = () => {
+    const hosts = [...new Set(sessions.flatMap((s) => (s.remote ? [s.remote.target] : [])))].sort();
+    hostFilter.hidden = !hosts.length;
+    if (filter.where.startsWith('ssh:') && !hosts.includes(filter.where.slice(4)))
+      filter.where = 'all';
+    replace(
+      hostFilter,
+      h('option', { value: 'all' }, 'All locations'),
+      h('option', { value: 'local' }, 'Local'),
+      hosts.map((host) => h('option', { value: `ssh:${host}` }, host)),
+    );
+    hostFilter.value = filter.where;
+  };
   const toggle = (label: string, key: 'subagents' | 'active', title: string) => {
     const input = h('input', {
       type: 'checkbox',
@@ -160,6 +205,7 @@ export const sessionsPage: Page = (container, ctx) => {
     { class: 'filters' },
     search,
     agent,
+    hostFilter,
     toggle('Active now', 'active', 'Sessions written to in the last 10 minutes'),
     toggle('Subagent sessions', 'subagents', 'Include sessions that another agent started'),
     h('span', { class: 'grow' }),
@@ -193,7 +239,7 @@ export const sessionsPage: Page = (container, ctx) => {
       h('span', { class: 'grow' }),
       scanStatus,
       addButton,
-      scanButton,
+      h('span', { class: 'scan-control' }, scanWhere.element, scanButton),
     ),
     consentBox,
     h('div', { class: 'library' }, filters, listBox),
@@ -206,12 +252,15 @@ export const sessionsPage: Page = (container, ctx) => {
     renderConsent();
   };
 
-  async function scan() {
+  const scanned = (progress: ScanProgress) => {
+    ctx.state = { ...ctx.state, scan: progress };
+    renderScan();
+  };
+
+  async function scan(target: string | undefined) {
     try {
       if (!ctx.state.consent.granted) await setConsent(true);
-      const progress = await api.post<ScanProgress>('/api/sessions/scan');
-      ctx.state = { ...ctx.state, scan: progress };
-      renderScan();
+      scanned(await api.post<ScanProgress>('/api/sessions/scan', target ? { target } : {}));
     } catch (error) {
       toast((error as Error).message, 'error');
     }
@@ -219,7 +268,7 @@ export const sessionsPage: Page = (container, ctx) => {
 
   function renderConsent() {
     const consent = ctx.state.consent;
-    scanButton.hidden = !consent.granted;
+    scanButton.parentElement!.hidden = !consent.granted;
     if (!consent.granted) {
       consentBox.replaceChildren(
         h(
@@ -231,11 +280,22 @@ export const sessionsPage: Page = (container, ctx) => {
             {
               class: 'link',
               title: 'Turn scanning on and look for sessions now',
-              onclick: () => void scan(),
+              onclick: () => void scan(undefined),
             },
             'scan this computer',
           ),
-          ' for agent sessions (read locally, nothing is uploaded).',
+          ' for agent sessions (read locally, nothing is uploaded), or ',
+          h(
+            'button',
+            {
+              class: 'link',
+              title:
+                'Copy the session logs of a host in your SSH configuration and convert them here',
+              onclick: () => scanHost(ctx, scanned),
+            },
+            'an SSH host',
+          ),
+          '.',
         ),
       );
     } else consentBox.replaceChildren();
@@ -244,13 +304,33 @@ export const sessionsPage: Page = (container, ctx) => {
 
   function renderScan() {
     const s = ctx.state.scan;
-    const busy = s.state === 'discovering' || s.state === 'converting';
-    scanButton.disabled = busy;
+    const busy = scanBusy(s);
+    scanButton.disabled = scanWhere.disabled = busy;
     scanStatus.classList.toggle('busy', busy);
-    if (s.state === 'discovering')
+    const on = s.target ? ` on ${s.target}` : '';
+    if (s.state === 'copying')
+      replace(
+        scanStatus,
+        h('span', { class: 'spinner' }),
+        s.copy
+          ? `Copying from ${s.target}: ${s.copy.files} of ${plural(s.copy.total, 'log')}`
+          : `Listing the sessions on ${s.target}…`,
+        s.copy &&
+          h(
+            'div',
+            {
+              class: 'progress',
+              title: `${bytes(s.copy.bytes)} of ${bytes(s.copy.totalBytes)}`,
+            },
+            h('span', {
+              style: `width:${s.copy.totalBytes ? Math.round((s.copy.bytes / s.copy.totalBytes) * 100) : 0}%`,
+            }),
+          ),
+      );
+    else if (s.state === 'discovering')
       scanStatus.replaceChildren(
         h('span', { class: 'spinner' }),
-        `Looking for sessions… ${s.found} found`,
+        `Looking for sessions${on}… ${s.found} found`,
       );
     else if (s.state === 'converting')
       scanStatus.replaceChildren(
@@ -269,12 +349,16 @@ export const sessionsPage: Page = (container, ctx) => {
         h(
           'span',
           { title: stamp(s.finishedAt) },
-          `Scanned ${relative(s.finishedAt)} · ${plural(s.found, 'session')}${s.failed ? ` · ${s.failed} could not be read` : ''}`,
+          `Scanned${s.target ? ' ' + s.target : ''} ${relative(s.finishedAt)} · ${plural(s.found, 'session')}${s.failed ? ` · ${s.failed} could not be read` : ''}`,
         ),
       );
     else if (s.state === 'failed')
       scanStatus.replaceChildren(
-        h('span', { class: 'warn' }, `Scan failed: ${s.error ?? 'unknown error'}`),
+        h(
+          'span',
+          { class: 'warn', title: s.error ?? '' },
+          `Scan${on} failed: ${s.error ?? 'unknown error'}`,
+        ),
       );
     else scanStatus.replaceChildren();
   }
@@ -282,11 +366,17 @@ export const sessionsPage: Page = (container, ctx) => {
   function visible(): SessionEntry[] {
     return sessions.filter((s) => {
       if (filter.agent !== 'all' && s.format !== filter.agent) return false;
+      if (
+        filter.where === 'local'
+          ? !!s.remote
+          : filter.where !== 'all' && filter.where !== `ssh:${s.remote?.target}`
+      )
+        return false;
       if (!filter.subagents && s.parentSession) return false;
       if (filter.active && !isActive(s)) return false;
       if (filter.q) {
         const text =
-          `${s.title ?? ''} ${s.request ?? ''} ${s.directory ?? ''} ${s.path}`.toLowerCase();
+          `${s.title ?? ''} ${s.request ?? ''} ${s.directory ?? ''} ${s.path} ${s.remote ? `${s.remote.target}:${s.remote.path}` : ''}`.toLowerCase();
         if (!text.includes(filter.q)) return false;
       }
       return true;
@@ -305,17 +395,15 @@ export const sessionsPage: Page = (container, ctx) => {
       return;
     }
     if (!list.length) {
-      const scanning =
-        ctx.state.scan.state === 'discovering' || ctx.state.scan.state === 'converting';
       listBox.replaceChildren(
         h(
           'div',
           { class: 'empty' },
           sessions.length
             ? 'No sessions match the filters.'
-            : scanning
+            : scanBusy(ctx.state.scan)
               ? 'Looking for sessions…'
-              : 'No sessions yet. Scan this computer or add a session file.',
+              : 'No sessions yet. Scan this computer or an SSH host, or add a session file.',
         ),
       );
       renderBar();
@@ -394,6 +482,8 @@ export const sessionsPage: Page = (container, ctx) => {
   }
 
   function groupRow(key: string, items: readonly SessionEntry[], folded: boolean): HTMLElement {
+    const directory = items[0]?.directory;
+    const host = items[0]?.remote?.target;
     const selectable = items.filter(startable);
     const check = h('input', {
       type: 'checkbox',
@@ -435,8 +525,14 @@ export const sessionsPage: Page = (container, ctx) => {
           },
           icon(folded ? 'chevron-right' : 'chevron-down'),
           icon(folded ? 'folder' : 'folder-opened'),
-          h('b', null, key ? basename(key) : 'No working directory'),
-          key && h('span', { class: 'dir-path', title: key }, key),
+          h('b', null, directory ? basename(directory) : 'No working directory'),
+          host && hostChip(host, `Sessions copied from ${host} over SSH`),
+          directory &&
+            h(
+              'span',
+              { class: 'dir-path', title: host ? `${host}:${directory}` : directory },
+              directory,
+            ),
           h('span', { class: 'muted small' }, plural(items.length, 'session')),
           live > 0 &&
             h(
@@ -537,7 +633,16 @@ export const sessionsPage: Page = (container, ctx) => {
         h(
           'div',
           { class: 'sub' },
-          h('span', { class: 'path', title: s.path }, basename(s.path)),
+          s.remote
+            ? h(
+                'span',
+                {
+                  class: 'path',
+                  title: `${s.remote.target}:${s.remote.path}\nCopied to ${s.path}`,
+                },
+                basename(s.remote.path),
+              )
+            : h('span', { class: 'path', title: s.path }, basename(s.path)),
           s.parentSession && h('span', { class: 'chip' }, 'subagent'),
           s.origin === 'import' && h('span', { class: 'chip' }, 'added'),
         ),
@@ -717,6 +822,7 @@ export const sessionsPage: Page = (container, ctx) => {
       sessions = list;
       runs = runsBySession(analyses);
       loaded = true;
+      renderLocations();
       for (const id of [...selected]) if (!sessions.some((s) => s.id === id)) selected.delete(id);
       renderList();
     } catch (error) {

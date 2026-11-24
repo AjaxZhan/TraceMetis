@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, resolve, sep } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { DiscoveredTrace } from '@tracemetis/runtime';
 import {
@@ -11,6 +11,7 @@ import {
   codexHead,
   codexRoots,
   codexSource,
+  cursorChatTitle,
   cursorHead,
   cursorRoots,
   cursorSource,
@@ -27,12 +28,30 @@ import {
   type AgentFormat,
   type ConsentState,
   type ConversionSummary,
+  type PathCompletion,
+  type RemoteSource,
   type ScanProgress,
   type SessionCounts,
   type SessionEntry,
+  type SshTarget,
 } from '@tracemetis/web';
 import { writeJson } from './goal-run.js';
 import { expandHome } from './paths.js';
+import {
+  completeRemotePath,
+  cursorWorkspaces,
+  filesInScope,
+  listRemote,
+  mirrorFiles,
+  mirrorName,
+  mirrorPath,
+  ownAgentsDirectory,
+  pruneOwnClaudeProjects,
+  remotePathOf,
+  sshTargets,
+  statRemote,
+  type SshOptions,
+} from './ssh.js';
 import { convertTrajectory, type Conversion } from './trajectory.js';
 
 const sources = {
@@ -61,8 +80,28 @@ export interface LibraryOptions {
   readonly roots?: Partial<Record<AgentFormat, readonly string[]>>;
   /** Sessions a scan converts at once, asked when a scan starts; 8 when omitted. */
   readonly concurrency?: () => Promise<number>;
+  /** Which sessions a scan converts and lists, asked when the library opens and a scan starts. */
+  readonly scope?: () => Promise<ScanScope>;
+  /** How SSH hosts are reached; the user's ssh and configuration when omitted. */
+  readonly ssh?: SshOptions;
   readonly onChange: (change: 'sessions' | 'scan' | 'consent') => void;
 }
+
+/**
+ * A scan converts the logs of `agents` written in the last `days` days. Sessions with no more
+ * actions than `moreActionsThan` are not listed, unless they were added by path, are followed
+ * or have analyses.
+ */
+export interface ScanScope {
+  readonly days: number;
+  readonly moreActionsThan: number;
+  readonly agents: readonly AgentFormat[];
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Without a scope, every log is converted and every session listed. */
+const UNSCOPED: ScanScope = { days: Infinity, moreActionsThan: -1, agents: AGENT_FORMATS };
 
 /** What a session's log converts to, in log order across the sessions the file holds. */
 export interface SessionTrajectory {
@@ -121,13 +160,24 @@ export function blocked(entry: SessionEntry): string | undefined {
   return undefined;
 }
 
+/** The Cursor project folder a transcript path on a host is in. */
+function cursorProject(path: string): string | undefined {
+  const parts = path.split('/');
+  const at = parts.lastIndexOf('agent-transcripts');
+  return at > 0 ? parts[at - 1] : undefined;
+}
+
 /**
  * The local list of agent sessions. Scanning needs the user's consent; it reads logs on this
- * machine only and stores converted copies in the work directory.
+ * machine, or on an SSH host the user picks, and stores converted copies in the work directory.
+ * A host's logs are copied to `<work>/remote/<host>` first, so they convert, and later analyze
+ * and follow, like local ones.
  */
 export class SessionLibrary {
   private readonly entries = new Map<string, SessionEntry>();
   private readonly directory: string;
+  /** Workspaces of Cursor projects on SSH hosts, by `<host>\0<project folder>`. */
+  private readonly workspaces = new Map<string, string>();
   private progress: ScanProgress = { state: 'idle', found: 0, converted: 0, failed: 0, pending: 0 };
   private consentState: ConsentState = { decided: false, granted: false };
   private job: Promise<void> | undefined;
@@ -140,6 +190,7 @@ export class SessionLibrary {
   private opened:
     | (Omit<SessionTrajectory, 'entry'> & { readonly id: string; readonly sizeBytes: number })
     | undefined;
+  private range: ScanScope = UNSCOPED;
 
   private constructor(private readonly options: LibraryOptions) {
     this.directory = join(options.workDirectory, 'sessions');
@@ -166,7 +217,33 @@ export class SessionLibrary {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
+    library.range = (await options.scope?.().catch(() => undefined)) ?? UNSCOPED;
     return library;
+  }
+
+  /** Reads the scope again; the sessions listed follow its action threshold at once. */
+  async rescope(): Promise<ScanScope> {
+    const range = (await this.options.scope?.().catch(() => undefined)) ?? this.range;
+    const listed = range.moreActionsThan !== this.range.moreActionsThan;
+    this.range = range;
+    if (listed) this.options.onChange('sessions');
+    return range;
+  }
+
+  /** Converted sessions that are too short are kept, so a scan does not convert them again. */
+  private listed(entry: SessionEntry): boolean {
+    return (
+      entry.origin === 'import' ||
+      !!entry.follow ||
+      entry.analyses.length > 0 ||
+      !entry.conversion ||
+      entry.conversion.actions > this.range.moreActionsThan
+    );
+  }
+
+  /** The sessions to show, newest first: those the scope's action threshold lets through. */
+  visible(): SessionEntry[] {
+    return this.list().filter((entry) => this.listed(entry));
   }
 
   get consent(): ConsentState {
@@ -198,7 +275,7 @@ export class SessionLibrary {
   get counts(): SessionCounts {
     const counts: Partial<Record<AgentFormat, number>> = {};
     for (const entry of this.entries.values())
-      counts[entry.format] = (counts[entry.format] ?? 0) + 1;
+      if (this.listed(entry)) counts[entry.format] = (counts[entry.format] ?? 0) + 1;
     return counts;
   }
 
@@ -213,26 +290,58 @@ export class SessionLibrary {
     return this.consentState;
   }
 
-  /** Starts a scan in the background, or returns the one in progress. */
-  scan(): ScanProgress {
+  private get ssh(): SshOptions {
+    return this.options.ssh ?? {};
+  }
+
+  /** The hosts of the user's SSH configuration. */
+  targets(): Promise<SshTarget[]> {
+    return sshTargets(this.ssh);
+  }
+
+  /** Only hosts the user's SSH configuration names are reached. */
+  async checkTarget(target: string): Promise<void> {
+    if (!(await this.targets()).some((t) => t.name === target))
+      throw new HostError(`${target} is not a host in your SSH configuration`, 404);
+  }
+
+  private mirror(target: string): string {
+    return join(this.options.workDirectory, 'remote', mirrorName(target));
+  }
+
+  /**
+   * Starts a scan in the background, of this computer or of the SSH host `target`, or returns
+   * the one in progress. Check `target` with `checkTarget` first.
+   */
+  scan(target?: string): ScanProgress {
     if (!this.consentState.granted)
       throw new HostError('Allow scanning first; nothing is read without your consent.', 403);
-    this.job ??= this.runScan().finally(() => {
+    this.job ??= this.runScan(target).finally(() => {
       this.job = undefined;
     });
     return this.progress;
   }
 
   /** Scans and waits, for the command line. */
-  async scanAndWait(onProgress?: (progress: ScanProgress) => void): Promise<ScanProgress> {
+  async scanAndWait(
+    onProgress?: (progress: ScanProgress) => void,
+    target?: string,
+  ): Promise<ScanProgress> {
+    if (target) await this.checkTarget(target);
     if (onProgress) this.watchers.add(onProgress);
     try {
-      this.scan();
+      this.scan(target);
       await this.job;
     } finally {
       if (onProgress) this.watchers.delete(onProgress);
     }
     return this.progress;
+  }
+
+  /** The folders and session logs a partly typed path on an SSH host can continue with. */
+  async completeRemote(path: string, target: string): Promise<PathCompletion> {
+    await this.checkTarget(target);
+    return completeRemotePath(target, path, this.ssh, this.abort.signal);
   }
 
   async close(): Promise<void> {
@@ -266,10 +375,11 @@ export class SessionLibrary {
     return this.saving;
   }
 
-  private async runScan(): Promise<void> {
+  private async runScan(target?: string): Promise<void> {
     const signal = this.abort.signal;
     this.progress = {
-      state: 'discovering',
+      state: target ? 'copying' : 'discovering',
+      ...(target ? { target, current: target } : {}),
       found: 0,
       converted: 0,
       failed: 0,
@@ -278,18 +388,10 @@ export class SessionLibrary {
     };
     this.report({}, true);
     try {
-      const todo: SessionEntry[] = [];
-      let found = 0;
-      for (const format of formats) {
-        const roots = this.options.roots?.[format]?.map((root) => pathToFileURL(root).href);
-        for await (const trace of sources[format].discover!(roots ? { roots } : {}, { signal })) {
-          if (this.own(trace.directory)) continue;
-          const entry = this.merge(format, trace, 'scan');
-          found++;
-          if (this.stale(entry)) todo.push(entry);
-          this.report({ found, current: entry.title ?? entry.path });
-        }
-      }
+      const range = await this.rescope();
+      const todo = target
+        ? await this.discoverRemote(target, range, signal)
+        : await this.discoverLocal(range, signal);
       await this.save();
       this.options.onChange('sessions');
       this.report({ state: 'converting', pending: todo.length }, true);
@@ -337,6 +439,161 @@ export class SessionLibrary {
   }
 
   /**
+   * Whether a scan takes a log: one of the scope's agents wrote it within its days. Logs added
+   * by path or followed are kept up to date whatever their age.
+   */
+  private inScope(format: AgentFormat, trace: DiscoveredTrace, range: ScanScope): boolean {
+    const old = this.entries.get(sessionId(format, fileURLToPath(trace.source.uri)));
+    if (old?.origin === 'import' || old?.follow) return true;
+    const written = Date.parse(trace.updatedAt ?? '');
+    return !(written < Date.now() - range.days * DAY_MS);
+  }
+
+  /** Lists the sessions on this computer; returns those to convert. */
+  private async discoverLocal(range: ScanScope, signal: AbortSignal): Promise<SessionEntry[]> {
+    const todo: SessionEntry[] = [];
+    let found = 0;
+    for (const format of formats) {
+      if (!range.agents.includes(format)) continue;
+      const roots = this.options.roots?.[format]?.map((root) => pathToFileURL(root).href);
+      for await (const trace of sources[format].discover!(roots ? { roots } : {}, { signal })) {
+        if (this.own(trace.directory) || !this.inScope(format, trace, range)) continue;
+        const entry = this.merge(format, trace, 'scan');
+        found++;
+        if (this.stale(entry)) todo.push(entry);
+        this.report({ found, current: entry.title ?? entry.path });
+      }
+    }
+    return todo;
+  }
+
+  /**
+   * Lists the session logs on an SSH host, copies what is new, and finds the sessions among
+   * the copies as a local scan finds them. Logs added from the host by path are copied again
+   * too, wherever they are. Returns the sessions to convert.
+   */
+  private async discoverRemote(
+    target: string,
+    range: ScanScope,
+    signal: AbortSignal,
+  ): Promise<SessionEntry[]> {
+    const mirror = this.mirror(target);
+    const listing = await listRemote(target, this.ssh, signal);
+    await pruneOwnClaudeProjects(mirror, listing.roots['claude-code'], listing.home);
+    const added = this.list().filter(
+      (e) => e.remote?.target === target && (e.origin === 'import' || e.follow),
+    );
+    const files = filesInScope(listing, range.agents, Date.now() - range.days * DAY_MS);
+    const listed = new Set(files.map((f) => f.path));
+    for (const entry of added) {
+      if (listed.has(entry.remote!.path)) continue;
+      const log = await statRemote(target, entry.remote!.path, this.ssh, signal).catch(
+        (error: unknown) => {
+          if (signal.aborted) throw error;
+          return undefined;
+        },
+      );
+      if (log) files.push(log.file, ...log.related);
+    }
+    await mirrorFiles(target, files, mirror, this.ssh, signal, ({ current, ...copy }) =>
+      this.report({ copy, ...(current ? { current } : {}) }),
+    );
+    this.report({ state: 'discovering', current: target }, true);
+
+    const own = ownAgentsDirectory(listing.home);
+    const todo: SessionEntry[] = [];
+    const seen = new Set<string>();
+    const cursor = new Map<string, string[]>();
+    let found = 0;
+    for (const format of formats) {
+      const roots = listing.roots[format].map(
+        (root) => pathToFileURL(mirrorPath(mirror, root)).href,
+      );
+      if (!roots.length || !range.agents.includes(format)) continue;
+      for await (const trace of sources[format].discover!({ roots }, { signal })) {
+        const path = remotePathOf(mirror, fileURLToPath(trace.source.uri));
+        if (!path || !this.inScope(format, trace, range)) continue;
+        if (trace.directory === own || trace.directory?.startsWith(own + '/')) continue;
+        const project = format === 'cursor' ? cursorProject(path) : undefined;
+        const entry = this.merge(
+          format,
+          format === 'cursor' ? await this.cursorDetails(target, trace, path) : trace,
+          'scan',
+          { target, path },
+        );
+        if (project) cursor.set(project, [...(cursor.get(project) ?? []), entry.id]);
+        seen.add(entry.id);
+        found++;
+        if (this.stale(entry)) todo.push(entry);
+        this.report({ found, current: entry.title ?? path });
+      }
+    }
+    await this.resolveWorkspaces(target, [...cursor.keys()], signal);
+    for (const [project, ids] of cursor) {
+      const directory = this.workspaces.get(target + '\0' + project);
+      if (!directory) continue;
+      for (const id of ids) {
+        const entry = this.entries.get(id);
+        if (entry && entry.directory !== directory) this.entries.set(id, { ...entry, directory });
+      }
+    }
+    for (const entry of added) {
+      if (seen.has(entry.id)) continue;
+      const info = await stat(entry.path).catch(() => undefined);
+      if (!info) continue;
+      const kept = this.entries.get(entry.id) ?? entry;
+      const next: SessionEntry = {
+        ...without(kept, 'error'),
+        ...(kept.error && kept.sizeBytes === info.size ? { error: kept.error } : {}),
+        sizeBytes: info.size,
+        updatedAt: info.mtime.toISOString(),
+      };
+      this.entries.set(entry.id, next);
+      found++;
+      if (this.stale(next)) todo.push(next);
+      this.report({ found });
+    }
+    return todo;
+  }
+
+  /**
+   * The app on this computer keeps the name of a chat in a remote workspace; the host keeps
+   * the workspace, found once per project folder.
+   */
+  private async cursorDetails(
+    target: string,
+    trace: DiscoveredTrace,
+    path: string,
+  ): Promise<DiscoveredTrace> {
+    const title = await cursorChatTitle(basename(path, '.jsonl')).catch(() => undefined);
+    const project = cursorProject(path);
+    const directory = project && this.workspaces.get(target + '\0' + project);
+    return {
+      ...trace,
+      ...(title && title !== trace.title
+        ? { title, ...(trace.title ? { request: trace.title } : {}) }
+        : {}),
+      ...(directory ? { directory } : {}),
+    };
+  }
+
+  /** A host that cannot be searched leaves the workspaces as the copies tell them. */
+  private async resolveWorkspaces(
+    target: string,
+    projects: readonly string[],
+    signal: AbortSignal,
+  ) {
+    const unknown = projects.filter((p) => !this.workspaces.has(target + '\0' + p));
+    if (!unknown.length) return;
+    try {
+      for (const [project, directory] of await cursorWorkspaces(target, unknown, this.ssh, signal))
+        this.workspaces.set(target + '\0' + project, directory);
+    } catch (error) {
+      if (signal.aborted) throw error;
+    }
+  }
+
+  /**
    * A changed size means the log grew; the conversion reads only the appended part. A failure
    * is kept only while the size is unchanged, so an unchanged broken log is not retried.
    */
@@ -345,7 +602,12 @@ export class SessionLibrary {
     return entry.conversion?.sizeBytes !== entry.sizeBytes;
   }
 
-  private merge(format: AgentFormat, trace: DiscoveredTrace, origin: SessionEntry['origin']) {
+  private merge(
+    format: AgentFormat,
+    trace: DiscoveredTrace,
+    origin: SessionEntry['origin'],
+    remote?: RemoteSource,
+  ) {
     const path = fileURLToPath(trace.source.uri);
     const id = sessionId(format, path);
     const old = this.entries.get(id);
@@ -354,6 +616,7 @@ export class SessionLibrary {
       format,
       path,
       origin: old?.origin ?? origin,
+      ...(remote ? { remote } : {}),
       analyses: old?.analyses ?? [],
       ...(old?.follow ? { follow: true } : {}),
       ...(old?.conversion ? { conversion: old.conversion } : {}),
@@ -399,9 +662,23 @@ export class SessionLibrary {
     return { entry: merged, ...(conversion ? { conversion } : {}) };
   }
 
-  /** Adds one log without scanning anything else; the format is detected when omitted. */
-  async import(file: string, format?: AgentFormat): Promise<SessionEntry> {
-    const path = resolve(expandHome(file));
+  /**
+   * Adds one log without scanning anything else; the format is detected when omitted. A log on
+   * the SSH host `target` is copied first, with the child-agent logs beside it.
+   */
+  async import(file: string, format?: AgentFormat, target?: string): Promise<SessionEntry> {
+    if (!target) return this.add(resolve(expandHome(file)), format);
+    await this.checkTarget(target);
+    const signal = this.abort.signal;
+    const log = await statRemote(target, file, this.ssh, signal);
+    const mirror = this.mirror(target);
+    await mirrorFiles(target, [log.file, ...log.related], mirror, this.ssh, signal);
+    const project = cursorProject(log.file.path);
+    if (project) await this.resolveWorkspaces(target, [project], signal);
+    return this.add(mirrorPath(mirror, log.file.path), format, { target, path: log.file.path });
+  }
+
+  private async add(path: string, format?: AgentFormat, remote?: RemoteSource) {
     let info;
     try {
       info = await stat(path);
@@ -427,19 +704,23 @@ export class SessionLibrary {
               .replace(/, ([^,]+)$/, ' or $1')} session log.`,
       );
     const { head } = detected;
+    const trace: DiscoveredTrace = {
+      source: { uri: pathToFileURL(path).href, locator: 'file' },
+      ...(head.title ? { title: head.title } : {}),
+      ...(head.request ? { request: head.request } : {}),
+      ...(head.startedAt ? { startedAt: head.startedAt } : {}),
+      ...(head.directory ? { directory: head.directory } : {}),
+      ...(head.parentSession ? { parentSession: head.parentSession } : {}),
+      updatedAt: info.mtime.toISOString(),
+      sizeBytes: info.size,
+    };
     const entry = this.merge(
       detected.format,
-      {
-        source: { uri: pathToFileURL(path).href, locator: 'file' },
-        ...(head.title ? { title: head.title } : {}),
-        ...(head.request ? { request: head.request } : {}),
-        ...(head.startedAt ? { startedAt: head.startedAt } : {}),
-        ...(head.directory ? { directory: head.directory } : {}),
-        ...(head.parentSession ? { parentSession: head.parentSession } : {}),
-        updatedAt: info.mtime.toISOString(),
-        sizeBytes: info.size,
-      },
+      remote && detected.format === 'cursor'
+        ? await this.cursorDetails(remote.target, trace, remote.path)
+        : trace,
       'import',
+      remote,
     );
     this.options.onChange('sessions');
     const converted = (await this.convert(entry, signal)).entry;

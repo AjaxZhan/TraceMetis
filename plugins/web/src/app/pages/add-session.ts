@@ -8,6 +8,7 @@ import {
 import { api } from '../api.js';
 import { h, modal, relative, replace, stamp, toast } from '../dom.js';
 import { icon } from '../icons.js';
+import { targetSelect } from './ssh.js';
 import { basename } from './start.js';
 
 const LIST_GAP = 4;
@@ -17,8 +18,12 @@ const LIST_MAX = 264;
 /**
  * A path input that lists the folders and session logs the typed path can continue with, as an
  * editor's file picker does: arrows move, Tab or Enter takes an entry, Escape closes the list.
+ * The path is on this computer, or on the SSH host `target` names; `answered` gets each answer
+ * of the host, with the error of one that failed. While the host is asked a spinner turns in the
+ * field, which keeps the dialog's size as the user types.
  */
-function pathField() {
+function pathField(target: () => string | undefined, answered: (error?: string) => void) {
+  const wait = h('span', { class: 'spinner path-wait', hidden: true });
   const list = h('ul', { class: 'path-suggestions', id: 'path-suggestions', role: 'listbox' });
   const input = h('input', {
     type: 'text',
@@ -56,8 +61,14 @@ function pathField() {
     list.style.bottom = up ? `${innerHeight - box.top + LIST_GAP}px` : '';
   };
 
+  const waiting = (host: string | undefined) => {
+    wait.hidden = !host;
+    wait.title = host ? `Reading the folders on ${host}…` : '';
+  };
+
   const close = () => {
     asked++;
+    waiting(undefined);
     clearTimeout(timer);
     removeEventListener('resize', place);
     document.removeEventListener('scroll', place, true);
@@ -121,16 +132,25 @@ function pathField() {
   async function suggest() {
     clearTimeout(timer);
     const ask = ++asked;
+    const host = target();
+    waiting(host);
     try {
       const found = await api.get<PathCompletion>(
-        '/api/sessions/complete?path=' + encodeURIComponent(input.value),
+        '/api/sessions/complete?path=' +
+          encodeURIComponent(input.value) +
+          (host ? '&target=' + encodeURIComponent(host) : ''),
       );
-      if (ask !== asked || document.activeElement !== input) return;
+      if (ask !== asked) return;
+      waiting(undefined);
+      if (host) answered();
+      if (document.activeElement !== input) return;
       base = found.base;
       entries = found.entries;
       render(found.more);
-    } catch {
-      if (ask === asked) close();
+    } catch (error) {
+      if (ask !== asked) return;
+      close();
+      if (host) answered((error as Error).message);
     }
   }
 
@@ -173,18 +193,44 @@ function pathField() {
   });
 
   return {
-    element: h('div', { class: 'path-field' }, input, list),
+    element: h('div', { class: 'path-field' }, input, wait, list),
     input,
     close,
+    /** Lists again for what is typed; focusing the input asks by itself. */
+    refresh: () => {
+      close();
+      if (document.activeElement === input) void suggest();
+      else input.focus();
+    },
   };
 }
 
+const LOCAL_HELP =
+  'Start with ~/ for your home folder. Folders and .jsonl files are suggested as you type; ↑ ↓ choose one and Tab or Enter fills it in.';
+
+const remoteHelp = (host: string) =>
+  `The path is on ${host}; start with ~/ for its home folder. The log and the child-agent logs beside it are copied to this computer and converted here, and each rescan of ${host} copies what was added.`;
+
 /**
- * Adds one session log by its path, without scanning anything else. TraceMetis reads the log
- * where it is, so a session still being written keeps up. `added` runs with the converted session.
+ * Adds one session log by its path, without scanning anything else. TraceMetis reads a log on
+ * this computer where it is, so a session still being written keeps up; a log on an SSH host is
+ * copied first. `added` runs with the converted session.
  */
 export function addSession(added: (entry: SessionEntry) => void) {
-  const field = pathField();
+  const help = h('p', { class: 'muted small' }, LOCAL_HELP);
+  const showHelp = (error?: string) => {
+    const host = where.value;
+    help.classList.toggle('warn', !!error);
+    help.textContent = error ?? (host ? remoteHelp(host) : LOCAL_HELP);
+  };
+  const where = targetSelect({
+    label: 'Where the session log is',
+    onchange: () => {
+      showHelp();
+      field.refresh();
+    },
+  });
+  const field = pathField(() => where.value || undefined, showHelp);
   const path = field.input;
   const format = h(
     'select',
@@ -208,19 +254,28 @@ export function addSession(added: (entry: SessionEntry) => void) {
       path.focus();
       return;
     }
+    const host = where.value || undefined;
     field.close();
-    path.disabled = format.disabled = submit.disabled = true;
-    replace(submit, h('span', { class: 'spinner' }), `Converting ${basename(file)}…`);
+    path.disabled = where.disabled = format.disabled = submit.disabled = true;
+    replace(
+      submit,
+      h('span', { class: 'spinner' }),
+      host ? `Copying ${basename(file)} from ${host}…` : `Converting ${basename(file)}…`,
+    );
     try {
       const entry = await api.post<SessionEntry>('/api/sessions/import', {
         path: file,
         ...(format.value ? { format: format.value } : {}),
+        ...(host ? { target: host } : {}),
       });
       dialog.close();
-      toast(`Added “${entry.title ?? basename(entry.path)}”`);
+      toast(
+        `Added “${entry.title ?? basename(entry.path)}”` +
+          (entry.remote ? ` from ${entry.remote.target}` : ''),
+      );
       added(entry);
     } catch (error) {
-      path.disabled = format.disabled = submit.disabled = false;
+      path.disabled = where.disabled = format.disabled = submit.disabled = false;
       replace(submit, 'Add session');
       toast((error as Error).message, 'error');
     }
@@ -236,12 +291,8 @@ export function addSession(added: (entry: SessionEntry) => void) {
           void importPath();
         },
       },
-      h('div', { class: 'import-row' }, field.element, format),
-      h(
-        'p',
-        { class: 'muted small' },
-        'Start with ~/ for your home folder. Folders and .jsonl files are suggested as you type; ↑ ↓ choose one and Tab or Enter fills it in.',
-      ),
+      h('div', { class: 'import-row' }, where.element, field.element, format),
+      help,
       submit,
     ),
     { title: 'Add a session file', className: 'add-session-dialog', onClose: field.close },

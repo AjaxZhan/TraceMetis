@@ -109,6 +109,14 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+/** An SSH host alias, or undefined for this computer. */
+function target(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value !== 'string' || value.length > 255)
+    throw new HostError('target must name an SSH host');
+  return value;
+}
+
 function sse(res: ServerResponse) {
   res.writeHead(200, {
     ...security,
@@ -341,8 +349,10 @@ export async function startWebServer(
       }
       case 'GET sessions':
         return json(res, 200, await host.sessions());
-      case 'POST sessions/scan':
-        return json(res, 202, await host.scan());
+      case 'POST sessions/scan': {
+        const input = record((await body(req)) ?? {});
+        return json(res, 202, await host.scan(target(input.target)));
+      }
       case 'POST sessions/import': {
         const input = record(await body(req));
         if (typeof input.path !== 'string' || !input.path.trim())
@@ -352,14 +362,20 @@ export async function startWebServer(
         return json(
           res,
           200,
-          await host.importSession(input.path.trim(), input.format as AgentFormat | undefined),
+          await host.importSession(
+            input.path.trim(),
+            input.format as AgentFormat | undefined,
+            target(input.target),
+          ),
         );
       }
       case 'GET sessions/complete': {
         const typed = query.get('path') ?? '';
         if (typed.length > 4096) throw new HostError('path is too long');
-        return json(res, 200, await host.completePath(typed));
+        return json(res, 200, await host.completePath(typed, target(query.get('target'))));
       }
+      case 'GET ssh/targets':
+        return json(res, 200, await host.sshTargets());
       case 'POST sessions/:id/follow': {
         const { follow } = record(await body(req));
         if (typeof follow !== 'boolean') throw new HostError('follow must be a boolean');

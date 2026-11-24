@@ -1,6 +1,7 @@
 import {
   AGENT_FORMATS,
   AGENT_NAMES,
+  scanBusy,
   type AgentFormat,
   type ConfigOption,
   type ConfigView,
@@ -16,6 +17,7 @@ import { icon } from '../icons.js';
 import { FORMAT_LOGOS, logo, type LogoName } from '../logos.js';
 import { addSession } from './add-session.js';
 import { providerRows } from './providers.js';
+import { scanHost } from './ssh.js';
 
 const SOURCES: Readonly<Record<AgentFormat, { readonly what: string; readonly reads: string }>> = {
   'claude-code': {
@@ -92,6 +94,8 @@ function showScope(ctx: AppContext, formats: readonly AgentFormat[]) {
         ]),
         h('dt', null, 'Converted sessions are kept in'),
         h('dd', null, h('code', null, `${ctx.state.workDirectory}/sessions`)),
+        h('dt', null, 'Logs copied from SSH hosts are kept in'),
+        h('dd', null, h('code', null, `${ctx.state.workDirectory}/remote/<host>`)),
       ),
       one &&
         count > 0 &&
@@ -267,6 +271,23 @@ export const homePage: Page = (container, ctx) => {
     icon('scan-line'),
     'Scan this computer',
   );
+  const hostButton = h(
+    'button',
+    {
+      type: 'button',
+      class: 'hero-link',
+      title:
+        'Copy the session logs of a host in your SSH configuration to this computer and convert them here; no model is called',
+      onclick: () =>
+        scanHost(ctx, (progress) => {
+          scanning = true;
+          ctx.state = { ...ctx.state, scan: progress };
+          renderStatus();
+        }),
+    },
+    icon('server'),
+    'Scan an SSH host',
+  );
   const status = h('div', { class: 'hero-status', 'aria-live': 'polite' });
   const sourceGrid = h('div', { class: 'tiles' });
   const engineList = h('div', { class: 'engine-list' });
@@ -303,6 +324,7 @@ export const homePage: Page = (container, ctx) => {
             'Import a single file',
           ),
         ),
+        h('div', { class: 'hero-alt' }, 'Sessions on a server? ', hostButton),
         status,
       ),
       illustration(),
@@ -416,14 +438,26 @@ export const homePage: Page = (container, ctx) => {
 
   function renderStatus() {
     const s = ctx.state.scan;
-    scanButton.disabled = s.state === 'discovering' || s.state === 'converting';
+    scanButton.disabled = hostButton.disabled = scanBusy(s);
     const open = h(
       'a',
       { href: '#/sessions', title: 'Go to the list of sessions' },
       'Open Sessions',
     );
-    if (s.state === 'discovering')
-      replace(status, h('span', { class: 'spinner' }), `Looking for sessions… ${s.found} found`);
+    if (s.state === 'copying')
+      replace(
+        status,
+        h('span', { class: 'spinner' }),
+        s.copy
+          ? `Copying from ${s.target}: ${s.copy.files} of ${plural(s.copy.total, 'log')}`
+          : `Listing the sessions on ${s.target}…`,
+      );
+    else if (s.state === 'discovering')
+      replace(
+        status,
+        h('span', { class: 'spinner' }),
+        `Looking for sessions${s.target ? ' on ' + s.target : ''}… ${s.found} found`,
+      );
     else if (s.state === 'converting')
       replace(
         status,
@@ -438,7 +472,14 @@ export const homePage: Page = (container, ctx) => {
         ),
       );
     else if (s.state === 'failed')
-      replace(status, h('span', { class: 'warn' }, `Scan failed: ${s.error ?? 'unknown error'}`));
+      replace(
+        status,
+        h(
+          'span',
+          { class: 'warn' },
+          `Scan${s.target ? ' of ' + s.target : ''} failed: ${s.error ?? 'unknown error'}`,
+        ),
+      );
     else if (total())
       replace(
         status,

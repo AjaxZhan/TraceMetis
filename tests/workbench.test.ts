@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { test, type TestContext } from 'node:test';
 import type { DiscoveredTrace } from '@tracemetis/core';
 import { claudeCodeSource, codexSource } from '@tracemetis/trajectory';
+import type { AgentFormat, SessionEntry } from '@tracemetis/web';
 import { SessionLibrary } from '../packages/cli/dist/library.js';
 import { completePath, expandHome } from '../packages/cli/dist/paths.js';
 import {
@@ -298,6 +299,56 @@ test('the session library scans only with consent, skips its own agents and conv
   assert.ok(updated.conversion!.events > app.conversion!.events);
 });
 
+test('a scan converts the recent logs of the chosen agents and lists the sessions with enough actions', async (t) => {
+  const root = await temporary(t);
+  const workDirectory = join(root, 'work');
+  const { claude, codex } = await homes(root, workDirectory);
+  const old = join(claude, '-work-app', 'c2.jsonl');
+  await writeFile(old, jsonl(claudeRows('c2', '/work/app', 'Last month')));
+  const past = new Date(Date.now() - 40 * 86_400_000);
+  await utimes(old, past, past);
+  await writeFile(
+    join(codex, '2026', '01', '02', 'rollout-s.jsonl'),
+    jsonl(codexRows('s1', 'Hello').slice(0, 3)),
+  );
+  let scope = { days: 30, moreActionsThan: 1, agents: ['claude-code', 'codex'] as AgentFormat[] };
+  const changes: string[] = [];
+  const library = await SessionLibrary.open({
+    workDirectory,
+    roots: { 'claude-code': [claude], codex: [codex] },
+    scope: async () => scope,
+    onChange: (change) => changes.push(change),
+  });
+  t.after(() => library.close());
+  await library.setConsent(true);
+  assert.equal((await library.scanAndWait()).state, 'done');
+  const titles = (entries: readonly SessionEntry[]) => entries.map((e) => e.title).sort();
+  assert.deepEqual(
+    titles(library.list()),
+    ['Add tests for the parser', 'Fix the login bug', 'Hello'],
+    'the log older than the range is not read',
+  );
+  assert.equal(library.list().find((e) => e.title === 'Hello')!.conversion!.actions, 1);
+  assert.deepEqual(titles(library.visible()), ['Add tests for the parser', 'Fix the login bug']);
+  assert.deepEqual(library.counts, { 'claude-code': 1, codex: 1 });
+
+  scope = { ...scope, moreActionsThan: 0 };
+  changes.length = 0;
+  await library.rescope();
+  assert.equal(library.visible().length, 3);
+  assert.deepEqual(changes, ['sessions'], 'the list follows a new threshold at once');
+
+  scope = { days: 60, moreActionsThan: 0, agents: ['codex'] };
+  assert.equal((await library.scanAndWait()).found, 2, 'only Codex is read');
+  assert.ok(!library.list().some((e) => e.title === 'Last month'));
+  scope = { ...scope, agents: ['claude-code'] };
+  await library.scanAndWait();
+  assert.ok(
+    library.list().some((e) => e.title === 'Last month'),
+    'a longer range reaches it',
+  );
+});
+
 test('importing one log detects its format and rejects files that are not agent logs', async (t) => {
   const root = await temporary(t);
   const library = await SessionLibrary.open({
@@ -561,9 +612,15 @@ test('the configuration editor shows, replaces and clears budgets and the detail
 
   view = await saveConfigView(path, { ...form, concurrency: { analyses: 3 } });
   assert.deepEqual(view.concurrency, { analyses: 3 });
-  view = await saveConfigView(path, { ...form, budgets: {}, concurrency: {} });
+  view = await saveConfigView(path, { ...form, scan: { days: 14, agents: ['codex'] } });
+  assert.deepEqual(view.scan, { days: 14, agents: ['codex'] });
+  view = await saveConfigView(path, form);
+  assert.deepEqual(view.scan, { days: 14, agents: ['codex'] }, 'a form without it keeps it');
+  await assert.rejects(saveConfigView(path, { ...form, scan: { days: 0 } }), /scan\.days/);
+  view = await saveConfigView(path, { ...form, budgets: {}, concurrency: {}, scan: {} });
   assert.deepEqual(view.budgets, {});
   assert.deepEqual(view.concurrency, {});
+  assert.deepEqual(view.scan, {});
   assert.equal(view.details, undefined, 'the form replaces every setting it shows');
   assert.equal(JSON.parse(await readFile(path, 'utf8')).budgets, undefined);
   assert.equal(JSON.parse(await readFile(path, 'utf8')).theme, 'dark', 'the header sets it');

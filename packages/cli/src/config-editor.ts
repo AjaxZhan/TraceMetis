@@ -16,7 +16,9 @@ import {
   CONFIG_NAME,
   DEFAULT_BUDGETS,
   DEFAULT_CONCURRENCY,
+  DEFAULT_SCAN,
   MAX_CONCURRENCY,
+  MAX_SCAN_DAYS,
   STAGES,
   emptyConfig,
   readConfig,
@@ -30,6 +32,7 @@ import {
 const options: ConfigView['options'] = {
   budgets: DEFAULT_BUDGETS,
   concurrency: { defaults: DEFAULT_CONCURRENCY, max: MAX_CONCURRENCY },
+  scan: { ...DEFAULT_SCAN, maxDays: MAX_SCAN_DAYS },
   agents: [
     {
       id: 'claude',
@@ -184,6 +187,7 @@ export async function configView(path: string): Promise<ConfigView> {
       BUDGETS.flatMap((b) => (config.budgets[b] ? [[b, { ...config.budgets[b] }]] : [])),
     ),
     concurrency: { ...config.concurrency },
+    scan: { ...config.scan },
     issues: issues(config),
     options,
   };
@@ -229,6 +233,12 @@ export async function saveConfigView(path: string, input: ConfigInput): Promise<
     else
       for (const [name, value] of Object.entries(input.concurrency))
         apply(config, 'concurrency.' + name, value);
+    if (input.scan === undefined) config.scan = old.scan;
+    else if (!input.scan || typeof input.scan !== 'object')
+      throw new HostError('scan: expected an object of scan settings');
+    else
+      for (const [name, value] of Object.entries(input.scan))
+        if (value !== undefined) apply(config, 'scan.' + name, value);
     if (input.engine) apply(config, 'engine', input.engine);
     if (input.prefill) apply(config, 'prefill', input.prefill);
     if (input.language) apply(config, 'language', input.language);

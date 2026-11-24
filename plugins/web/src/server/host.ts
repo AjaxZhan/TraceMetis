@@ -21,6 +21,7 @@ import type {
   ServiceState,
   SessionActions,
   SessionEntry,
+  SshTarget,
   StartAnalysesRequest,
   Theme,
 } from '../shared/protocol.js';
@@ -48,11 +49,17 @@ export interface WebHost {
   /** Saves the colors of the pages in the configuration file. */
   setTheme(theme: Theme): Promise<ServiceState>;
   sessions(): Promise<readonly SessionEntry[]>;
-  /** Starts a scan of the default agent locations and returns at once. */
-  scan(): Promise<ScanProgress>;
-  importSession(path: string, format?: AgentFormat): Promise<SessionEntry>;
-  /** The folders and session logs a partly typed path can continue with. */
-  completePath(path: string): Promise<PathCompletion>;
+  /**
+   * Starts a scan of the default agent locations and returns at once: on this computer, or on
+   * `target`, an SSH host whose logs are copied here and converted.
+   */
+  scan(target?: string): Promise<ScanProgress>;
+  /** Adds one log of this computer, or of the SSH host `target`. */
+  importSession(path: string, format?: AgentFormat, target?: string): Promise<SessionEntry>;
+  /** The folders and session logs a partly typed path can continue with, here or on `target`. */
+  completePath(path: string, target?: string): Promise<PathCompletion>;
+  /** The hosts of the user's SSH configuration. */
+  sshTargets(): Promise<readonly SshTarget[]>;
   /** A followed session's latest complete analysis continues by itself when its log grows. */
   followSession(id: string, follow: boolean): Promise<SessionEntry>;
   /** The converted actions of a session; a log that has grown is converted again first. */

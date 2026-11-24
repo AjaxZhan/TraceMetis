@@ -1169,6 +1169,46 @@ button.health-state:hover {
   background: rgb(255 255 255 / 12%);
 }
 
+.hero-alt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 14px;
+  color: rgb(222 240 230 / 70%);
+  font-size: 13px;
+}
+
+.hero-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #dff3e7;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: rgb(223 243 231 / 40%);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.hero-link:hover:not(:disabled) {
+  text-decoration-color: currentColor;
+}
+
+.hero-link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.hero-link .icon {
+  width: 14px;
+  height: 14px;
+}
+
 .hero-status {
   display: flex;
   flex-wrap: wrap;
@@ -1926,6 +1966,66 @@ button.tile:hover {
   width: 120px;
 }
 
+.scan-control {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.scan-control .target-picker {
+  flex: none;
+  width: 180px;
+}
+
+/* The hosts' addresses are longer than the field; the list takes the room they need. */
+.target-picker .combo-list {
+  right: auto;
+  min-width: 100%;
+  width: max-content;
+  max-width: min(480px, calc(100vw - 32px));
+}
+
+.target-picker .combo-list li {
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+
+.chip.remote {
+  background: var(--accent);
+  color: var(--surface);
+}
+
+.chip.remote .icon {
+  width: 11px;
+  height: 11px;
+}
+
+.scan-host {
+  display: grid;
+  gap: 12px;
+}
+
+.scan-host p {
+  margin: 0;
+}
+
+.scan-host-row {
+  display: flex;
+  gap: 8px;
+}
+
+.scan-host-row .target-picker {
+  flex: 1;
+  max-width: none;
+}
+
+.scan-host-row .target-select {
+  height: 38px;
+}
+
+.scan-host-row .button {
+  height: 38px;
+}
+
 .library {
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -2233,17 +2333,44 @@ table.sessions {
   height: 38px;
 }
 
+/* Where the log is, before its path: this computer or an SSH host */
+.modal.add-session-dialog {
+  width: min(680px, calc(100vw - 32px));
+}
+
+.import-row .target-picker {
+  flex: none;
+  width: 160px;
+}
+
+.import-row .target-select {
+  height: 38px;
+}
+
 .path-field {
   position: relative;
   flex: 1;
   min-width: 0;
 }
 
-.path-input {
+input.path-input {
   width: 100%;
   height: 38px;
   font-family: var(--mono);
   font-size: 13px;
+}
+
+/* An SSH host is being asked for the folders of the typed path */
+.path-wait {
+  position: absolute;
+  inset-block: 0;
+  right: 12px;
+  margin-block: auto;
+  color: var(--muted);
+}
+
+.path-field:has(.path-wait:not([hidden])) .path-input {
+  padding-right: 32px;
 }
 
 .path-suggestions {
@@ -2868,6 +2995,77 @@ pre.log {
   color: var(--bad);
   font-size: 12.5px;
 }
+
+.inline-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.agent-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.agent-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 12px 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  font-weight: 550;
+  cursor: pointer;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+
+.agent-toggle .brand-mark {
+  width: 16px;
+  height: 16px;
+  opacity: 0.45;
+  filter: grayscale(1);
+}
+
+.agent-toggle .tile-logo {
+  border-radius: 4px;
+}
+
+.agent-toggle:hover {
+  border-color: var(--accent);
+}
+
+.agent-toggle.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.agent-toggle.on .brand-mark {
+  opacity: 1;
+  filter: none;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 .choices {
   display: grid;

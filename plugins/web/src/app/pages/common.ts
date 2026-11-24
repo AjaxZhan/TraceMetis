@@ -1,4 +1,9 @@
-import type { AnalysisControl, AnalysisState, AnalysisSummary } from '../../shared/protocol.js';
+import type {
+  AnalysisControl,
+  AnalysisState,
+  AnalysisSummary,
+  SessionEntry,
+} from '../../shared/protocol.js';
 import { api } from '../api.js';
 import { analyzingText, detailsText, newActions, pendingActions, totalActions } from '../agents.js';
 import { h, modal, plural, relative, toast } from '../dom.js';
@@ -29,6 +34,10 @@ export function runsBySession(list: readonly AnalysisSummary[]): Map<string, Ana
 }
 
 export const sessionRunsHref = (session: string) => `#/analyses/${encodeURIComponent(session)}`;
+
+/** The project of a session: the working directory the agent ran in, and the host it is on. */
+export const projectKey = (s: SessionEntry) =>
+  s.remote ? `ssh://${s.remote.target}${s.directory ?? ''}` : (s.directory ?? '');
 
 /** "Run 2 of 3" for a session analyzed more than once. */
 export function runChip(s: AnalysisSummary, runs: Map<string, AnalysisSummary[]>) {

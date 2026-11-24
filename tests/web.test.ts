@@ -188,6 +188,8 @@ function fakeHost() {
     theme: Theme;
     actionDetails: [string, number][];
     completed: string[];
+    scanned: (string | undefined)[];
+    imported: [string, string | undefined][];
   } = {
     frames: [],
     consent: false,
@@ -199,6 +201,8 @@ function fakeHost() {
     theme: 'auto',
     actionDetails: [],
     completed: [],
+    scanned: [],
+    imported: [],
   };
   const unsupported = async (): Promise<never> => {
     throw new HostError('not in this test', 501);
@@ -229,11 +233,34 @@ function fakeHost() {
     async sessions() {
       return [];
     },
-    scan: unsupported,
-    importSession: unsupported,
-    async completePath(path) {
-      state.completed.push(path);
+    async scan(target) {
+      state.scanned.push(target);
+      return {
+        state: target ? 'copying' : 'discovering',
+        ...(target ? { target } : {}),
+        found: 0,
+        converted: 0,
+        failed: 0,
+        pending: 0,
+      };
+    },
+    async importSession(path, _format, target) {
+      state.imported.push([path, target]);
+      return {
+        id: 'i1',
+        format: 'codex',
+        path: '/work/remote/box/home/me/s.jsonl',
+        origin: 'import',
+        ...(target ? { remote: { target, path: '/home/me/s.jsonl' } } : {}),
+        analyses: [],
+      };
+    },
+    async completePath(path, target) {
+      state.completed.push(target ? `${target}:${path}` : path);
       return { base: '~/', entries: [{ name: 'logs', directory: true }], more: false };
+    },
+    async sshTargets() {
+      return [{ name: 'box', hostname: 'box.example' }];
     },
     followSession: unsupported,
     async sessionActions(id) {
@@ -476,13 +503,53 @@ test('a typed path reaches the host for completion', async (t) => {
   assert.equal(found.status, 200);
   assert.deepEqual(JSON.parse(found.body).entries, [{ name: 'logs', directory: true }]);
   assert.equal((await get('', auth)).status, 200);
-  assert.deepEqual(state.completed, ['~/my logs/ro', '']);
+  assert.equal((await get('?path=~/&target=box', auth)).status, 200);
+  assert.deepEqual(state.completed, ['~/my logs/ro', '', 'box:~/']);
   const upload = await call(port, '/api/sessions/upload?name=s.jsonl', {
     method: 'POST',
     headers: { host, ...auth, 'content-type': 'application/octet-stream' },
     body: '{}',
   });
   assert.equal(upload.status, 404, 'files are added by their path only');
+});
+
+test('scans, added files and the host list reach the host with the SSH host chosen', async (t) => {
+  const { port, token, state } = await serve(t);
+  const headers = {
+    host: `127.0.0.1:${port}`,
+    authorization: 'Bearer ' + token,
+    'content-type': 'application/json',
+  };
+  const post = (path: string, body?: unknown) =>
+    call(port, path, {
+      method: 'POST',
+      headers,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  const targets = await call(port, '/api/ssh/targets', { headers });
+  assert.equal(targets.status, 200);
+  assert.deepEqual(JSON.parse(targets.body), [{ name: 'box', hostname: 'box.example' }]);
+
+  assert.equal((await post('/api/sessions/scan')).status, 202);
+  assert.equal((await post('/api/sessions/scan', {})).status, 202);
+  const remote = await post('/api/sessions/scan', { target: 'box' });
+  assert.equal(remote.status, 202);
+  assert.equal(JSON.parse(remote.body).target, 'box');
+  assert.equal((await post('/api/sessions/scan', { target: 3 })).status, 400);
+  assert.deepEqual(state.scanned, [undefined, undefined, 'box']);
+
+  const added = await post('/api/sessions/import', { path: '~/s.jsonl', target: 'box' });
+  assert.equal(added.status, 200);
+  assert.deepEqual(JSON.parse(added.body).remote, { target: 'box', path: '/home/me/s.jsonl' });
+  assert.equal(
+    (await post('/api/sessions/import', { path: '/tmp/s.jsonl', target: '' })).status,
+    200,
+  );
+  assert.equal((await post('/api/sessions/import', { path: 's', target: ['box'] })).status, 400);
+  assert.deepEqual(state.imported, [
+    ['~/s.jsonl', 'box'],
+    ['/tmp/s.jsonl', undefined],
+  ]);
 });
 
 test('the saved theme reaches the host and colors the page before its script runs', async (t) => {

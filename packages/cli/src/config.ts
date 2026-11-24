@@ -1,6 +1,7 @@
 import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { AGENT_FORMATS, type AgentFormat } from '@tracemetis/web';
 import type { CliOutput } from './index.js';
 
 export const AGENT_CLIENTS = ['claude', 'codex', 'pi', 'cursor', 'codebuddy'] as const;
@@ -79,6 +80,28 @@ export const concurrencyOf = (config: UserConfig): Record<ConcurrencyName, numbe
   ...config.concurrency,
 });
 
+/**
+ * Which sessions a scan converts: logs written in the last `days` days by one of `agents` (every
+ * agent when unset). A converted session with no more actions than `moreActionsThan` is not
+ * listed, unless it was added by path or analyzed.
+ */
+export const SCAN_FIELDS = ['days', 'moreActionsThan', 'agents'] as const;
+export type ScanField = (typeof SCAN_FIELDS)[number];
+export const SCAN_AGENTS = AGENT_FORMATS;
+export type ScanAgent = AgentFormat;
+export type ScanSetting = { days?: number; moreActionsThan?: number; agents?: ScanAgent[] };
+export const DEFAULT_SCAN = { days: 30, moreActionsThan: 1 } as const;
+export const MAX_SCAN_DAYS = 3650;
+
+/** The configured range over the defaults; `agents` lists every agent when unset. */
+export const scanOf = (
+  config: UserConfig,
+): { days: number; moreActionsThan: number; agents: readonly ScanAgent[] } => ({
+  ...DEFAULT_SCAN,
+  agents: SCAN_AGENTS,
+  ...config.scan,
+});
+
 export const PREFILLS = ['last', 'settings'] as const;
 export type Prefill = (typeof PREFILLS)[number];
 /** Languages of the reader text an analysis writes; `en` when unset. */
@@ -105,6 +128,7 @@ export type UserConfig = {
   providers: Record<string, ProviderConfig>;
   budgets: Partial<Record<BudgetName, BudgetSetting>>;
   concurrency: ConcurrencySetting;
+  scan: ScanSetting;
 };
 
 export const emptyConfig = (): UserConfig => ({
@@ -113,6 +137,7 @@ export const emptyConfig = (): UserConfig => ({
   providers: Object.create(null) as UserConfig['providers'],
   budgets: Object.create(null) as UserConfig['budgets'],
   concurrency: {},
+  scan: {},
 });
 
 /** The configured limits over the defaults. */
@@ -148,6 +173,9 @@ Keys: engine
       budget.presentation.{${budgetFields.join(',')}}
       concurrency.scan                      session logs a scan converts at once (default ${DEFAULT_CONCURRENCY.scan}, up to ${MAX_CONCURRENCY.scan})
       concurrency.analyses                  complete analyses the web service runs at once (default ${DEFAULT_CONCURRENCY.analyses}, up to ${MAX_CONCURRENCY.analyses})
+      scan.days                             a scan converts logs written in the last this many days (default ${DEFAULT_SCAN.days})
+      scan.moreActionsThan                  sessions with no more actions are not listed (default ${DEFAULT_SCAN.moreActionsThan})
+      scan.agents                           agents a scan reads, comma-separated: ${SCAN_AGENTS.join(',')} (default all)
 File: ~/.tracemetis/config.json
 List masks API keys. An explicit get prints the selected value.
 `;
@@ -166,7 +194,8 @@ type Path =
       readonly field: (typeof providerFields)[number];
     }
   | { readonly kind: 'budget'; readonly name: BudgetName; readonly field: BudgetField }
-  | { readonly kind: 'concurrency'; readonly name: ConcurrencyName };
+  | { readonly kind: 'concurrency'; readonly name: ConcurrencyName }
+  | { readonly kind: 'scan'; readonly name: ScanField };
 
 const pick = <T extends string>(list: readonly T[], value: string | undefined) =>
   list.find((f) => f.toLowerCase() === value?.toLowerCase());
@@ -186,6 +215,10 @@ function keyPath(key: string): Path {
   if (parts.length === 2 && section === 'concurrency') {
     const name = pick(CONCURRENCY, parts[1]);
     if (name) return { kind: 'concurrency', name };
+  }
+  if (parts.length === 2 && section === 'scan') {
+    const name = pick(SCAN_FIELDS, parts[1]);
+    if (name) return { kind: 'scan', name };
   }
   if (parts.length === 3) {
     const [, name, last] = parts as [string, string, string];
@@ -224,8 +257,8 @@ const label = (path: Path) =>
       ? `agent.${path.field}`
       : path.kind === 'stage'
         ? `stage.${path.stage}.${path.field}`
-        : path.kind === 'concurrency'
-          ? `concurrency.${path.name}`
+        : path.kind === 'concurrency' || path.kind === 'scan'
+          ? `${path.kind}.${path.name}`
           : `${path.kind}.${path.name}.${path.field}`;
 
 function check(path: Path, value: unknown): asserts value is string {
@@ -239,7 +272,8 @@ function check(path: Path, value: unknown): asserts value is string {
     path.kind === 'details' ||
     path.kind === 'theme' ||
     path.kind === 'budget' ||
-    path.kind === 'concurrency'
+    path.kind === 'concurrency' ||
+    path.kind === 'scan'
       ? path.kind
       : path.field;
   switch (field) {
@@ -316,6 +350,26 @@ function workers(path: Path & { kind: 'concurrency' }, value: unknown): number {
   return n;
 }
 
+/** A scan field, from JSON or from the command line, where agents are separated by commas. */
+function scanValue(path: Path & { kind: 'scan' }, value: unknown): number | ScanAgent[] {
+  if (path.name === 'agents') {
+    const list =
+      typeof value === 'string' ? value.split(',').map((a) => a.trim()) : (value as unknown[]);
+    if (!Array.isArray(list) || !list.length || list.some((a) => !SCAN_AGENTS.some((s) => s === a)))
+      throw new Error(`scan.agents must list one or more of ${SCAN_AGENTS.join(', ')}`);
+    return SCAN_AGENTS.filter((a) => list.includes(a));
+  }
+  const n = whole(value);
+  const [least, most] = path.name === 'days' ? [1, MAX_SCAN_DAYS] : [0, Number.MAX_SAFE_INTEGER];
+  if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < least || n > most)
+    throw new Error(
+      path.name === 'days'
+        ? `scan.days must be a whole number from 1 to ${MAX_SCAN_DAYS}`
+        : `scan.moreActionsThan must be a whole number of at least 0`,
+    );
+  return n;
+}
+
 function setPath(config: UserConfig, path: Path, value: unknown) {
   if (path.kind === 'budget') {
     (config.budgets[path.name] ??= {})[path.field] = limit(path, value);
@@ -323,6 +377,12 @@ function setPath(config: UserConfig, path: Path, value: unknown) {
   }
   if (path.kind === 'concurrency') {
     config.concurrency[path.name] = workers(path, value);
+    return;
+  }
+  if (path.kind === 'scan') {
+    const parsed = scanValue(path, value);
+    if (path.name === 'agents') config.scan.agents = parsed as ScanAgent[];
+    else config.scan[path.name] = parsed as number;
     return;
   }
   check(path, value);
@@ -408,6 +468,8 @@ function unsetPath(config: UserConfig, path: Path): boolean {
     }
     case 'concurrency':
       return drop(config.concurrency, path.name);
+    case 'scan':
+      return drop(config.scan, path.name);
   }
 }
 
@@ -603,6 +665,13 @@ export async function readConfig(path = defaultConfigPath()): Promise<UserConfig
             setPath(config, keyPath('concurrency.' + name), value);
           }
           break;
+        case 'scan':
+          if (!object(v)) throw fail('scan');
+          for (const [name, value] of Object.entries(v)) {
+            if (!SCAN_FIELDS.some((f) => f === name)) throw fail('scan ' + name);
+            setPath(config, keyPath('scan.' + name), value);
+          }
+          break;
         default:
           throw new Error('Unknown top-level key in ' + path);
       }
@@ -641,6 +710,8 @@ export function serializeConfig(config: UserConfig): Record<string, unknown> {
   const concurrency = CONCURRENCY.filter((c) => config.concurrency[c] !== undefined);
   if (concurrency.length)
     out.concurrency = Object.fromEntries(concurrency.map((c) => [c, config.concurrency[c]]));
+  const scan = SCAN_FIELDS.filter((f) => config.scan[f] !== undefined);
+  if (scan.length) out.scan = Object.fromEntries(scan.map((f) => [f, config.scan[f]]));
   return out;
 }
 
@@ -672,6 +743,10 @@ function entries(config: UserConfig) {
   for (const name of CONCURRENCY) {
     const value = config.concurrency[name];
     if (value !== undefined) result.set('concurrency.' + name, String(value));
+  }
+  for (const name of SCAN_FIELDS) {
+    const value = config.scan[name];
+    if (value !== undefined) result.set('scan.' + name, String(value));
   }
   return result;
 }
