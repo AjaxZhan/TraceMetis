@@ -105,6 +105,12 @@ async function mountService(root: HTMLElement) {
     { class: 'tabs' },
     !viewer && [
       link(
+        'home',
+        'home',
+        'Home',
+        'Scan for sessions, see their sources and set up analysis engines',
+      ),
+      link(
         'sessions',
         'comment-discussion',
         'Sessions',

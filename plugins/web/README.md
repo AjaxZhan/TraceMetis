@@ -22,7 +22,7 @@ tracemetis serve --open     # also opens the browser
 | Analyses | Every analysis the service or the command line started, with its state and log; a search and a state filter narrow the list                          |
 | Analysis | The tree as it is built (new boxes green, updated blue), progress, the agents and models used, details, actions with raw events, replay, HTML export |
 
-The first visit opens Home, and so does the TraceMetis name in the header. Sessions opens Home
+The first visit opens Home, and so do its tab and the TraceMetis name in the header. Sessions opens Home
 too while no session has been scanned or added, and Analyses while there is also no analysis.
 **Settings**, the gear at the right of the header, opens over the page: what new analyses
 propose, each stage's agent, provider, model (with **Discover models**) and effort, the
