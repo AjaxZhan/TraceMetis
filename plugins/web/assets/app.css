@@ -6167,11 +6167,48 @@ body.static .page.page-analysis {
   color: var(--accent-text);
 }
 
+.combo-list li .combo-note {
+  margin-left: 8px;
+  font-family: var(--font);
+  color: var(--muted);
+}
+
 .combo-list li.note {
   font-family: var(--font);
   color: var(--muted);
   cursor: default;
   background: none;
+}
+
+/* A row that runs something, such as asking a provider for its models. */
+.combo-list li.combo-action {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font);
+  font-weight: 550;
+  color: var(--accent-text);
+}
+
+.combo-list li.combo-action.after {
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 6px 6px;
+  padding-top: 7px;
+}
+
+.combo-list li.combo-action.busy {
+  color: var(--muted);
+  cursor: progress;
+}
+
+.combo-list li.combo-action.busy:hover {
+  background: none;
+}
+
+.combo-list li.combo-action .spinner {
+  width: 11px;
+  height: 11px;
 }
 
 /* The start dialog */

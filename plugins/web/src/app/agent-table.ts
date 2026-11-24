@@ -349,7 +349,7 @@ export function agentTable(o: AgentTableOptions) {
       ['Provider', provider, 'provider', [providerError]],
       [
         'Model',
-        h('div', { class: 'inline tight' }, combo(model, found?.found ?? []), discover),
+        h('div', { class: 'inline tight' }, combo(model, found?.found ?? []).element, discover),
         'model',
         [discovery, modelError],
       ],
