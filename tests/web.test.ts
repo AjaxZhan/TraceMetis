@@ -838,6 +838,102 @@ test('sibling flow keeps ordered chains whole, reduces transitive edges and deco
       ][s]!,
   );
   assert.ok((diamondLayout.positions.get(3)?.y ?? 0) + 18 > 300);
+
+  // Asymmetric 2 -> 4 bipartite flow (`{0, 1} -> {2, 3, 4, 5}` where `0 -> {2,3,4,5}` and `1 -> 5`):
+  // - When left cards are compact, slot 1 relaxes downward to align directly opposite slot 5, and
+  //   distinct vertical rails prevent slot 1's wire from visually colliding with slot 0's trunk.
+  // - When slot 1 is a tall unfolded card (`600px`), its side exit port slides down to connect
+  //   horizontally (`dy === 0`) to slot 5 with staggered entry tips on slot 5.
+  const bipartite = buildFlowUnits(
+    6,
+    [
+      [0, 2],
+      [0, 3],
+      [0, 4],
+      [0, 5],
+      [1, 5],
+    ],
+    (s) => s,
+  )[0]!;
+  const compactLeft = layoutFlowUnit(
+    bipartite,
+    (s) =>
+      [
+        { w: 332, h: 112 },
+        { w: 332, h: 112 },
+        { w: 332, h: 280 },
+        { w: 332, h: 480 },
+        { w: 332, h: 540 },
+        { w: 332, h: 380 },
+      ][s]!,
+  );
+  assert.equal(compactLeft.positions.get(0)?.y, 0);
+  assert.equal(
+    compactLeft.positions.get(1)?.y,
+    compactLeft.positions.get(5)?.y,
+    'shorter parallel source relaxes downward to align with its bottom target',
+  );
+  const compactRoute05 = compactLeft.routes.find((r) => r.u === 0 && r.v === 5)!;
+  const compactRoute15 = compactLeft.routes.find((r) => r.u === 1 && r.v === 5)!;
+  assert.notEqual(compactRoute05.y2, compactRoute15.y2, 'merged target staggers arrowheads');
+
+  // If slot 1's target is offset so both `0` and `1` need vertical segments, they get distinct xRails.
+  const twoJogLeft = layoutFlowUnit(
+    bipartite,
+    (s) =>
+      [
+        { w: 332, h: 320 },
+        { w: 332, h: 100 },
+        { w: 332, h: 90 },
+        { w: 332, h: 90 },
+        { w: 332, h: 90 },
+        { w: 332, h: 90 },
+      ][s]!,
+  );
+  const jog0 = twoJogLeft.routes.find((r) => r.u === 0 && r.v === 5)!;
+  const jog1 = twoJogLeft.routes.find((r) => r.u === 1 && r.v === 5)!;
+  assert.notEqual(jog0.xRail, jog1.xRail, 'two vertical sources in 2->4 get separate xRail lanes');
+
+  const tallLeft = layoutFlowUnit(
+    bipartite,
+    (s) =>
+      [
+        { w: 332, h: 380 },
+        { w: 332, h: 1400 },
+        { w: 332, h: 280 },
+        { w: 332, h: 480 },
+        { w: 332, h: 112 },
+        { w: 332, h: 112 },
+      ][s]!,
+  );
+  const tallRoute15 = tallLeft.routes.find((r) => r.u === 1 && r.v === 5)!;
+  assert.equal(
+    tallRoute15.y1,
+    tallRoute15.y2,
+    'tall source card slides its side port down to connect horizontally to bottom target',
+  );
+
+  // Co-flipped horizontal swimlanes (`06-aivillage-event` `{ 1028x186, 1712x520 } -> { 4 tall stacks }`):
+  // both single-slot swimlanes left-align at `x = 0` and pack tightly (`y = 0` and `y = 196`)
+  // instead of sliding the lower swimlane down and leaving an empty vertical chasm in the middle.
+  const swimlaneLeft = layoutFlowUnit(
+    bipartite,
+    (s) =>
+      [
+        { w: 1028, h: 186 },
+        { w: 1712, h: 520 },
+        { w: 332, h: 369 },
+        { w: 332, h: 370 },
+        { w: 332, h: 432 },
+        { w: 332, h: 308 },
+      ][s]!,
+  );
+  assert.deepEqual(swimlaneLeft.positions.get(0), { x: 0, y: 0 });
+  assert.deepEqual(
+    swimlaneLeft.positions.get(1),
+    { x: 0, y: 196 },
+    'lower horizontal swimlane packs tightly right below upper swimlane with zero middle void',
+  );
 });
 
 test('dynamic child orientation widens towering sub-goals while guarding flat strips, runner-ups and vertical-wraps-horizontal', () => {
@@ -935,6 +1031,228 @@ test('dynamic child orientation widens towering sub-goals while guarding flat st
   const resEn = solveOrientLayout({ roots: ['enRoot'], nodes: enNodes });
   assert.equal(resEn.boxes.get('e1')?.w, 332, 'English d1 column uses wider Latin card metric');
   assert.equal(resEn.rowGoals.has('wideEn'), true, '7-slot English skyscraper flips horizontally');
+
+  // 5a. Parallel branch area/height efficiency guard (`06-aivillage-event` `2 -> 4` shape):
+  //     when the 4 downstream targets (`r1..r4`) already hold the unit tall (`~1400px`), widening
+  //     `wideEn` next to a narrow peer (`e2`) saves little unit height while bloating bounding-box
+  //     area `> 2x` into an L-shaped void, so `wideEn` stays vertical (`col`).
+  const parallelEnNodes = new Map(enNodes);
+  for (const rk of ['r1', 'r2', 'r3', 'r4']) {
+    const rKids = [`${rk}a`, `${rk}b`, `${rk}c`, `${rk}d`];
+    for (const kk of rKids) parallelEnNodes.set(kk, mkEnNode(kk, []));
+    parallelEnNodes.set(rk, mkEnNode(rk, rKids, true));
+  }
+  const parKids = ['e2', 'wideEn', 'r1', 'r2', 'r3', 'r4'];
+  parallelEnNodes.set('parRoot', {
+    key: 'parRoot',
+    hasChildren: true,
+    open: true,
+    title: 'Host SF in-person event',
+    hasResult: true,
+    constraintCount: 0,
+    slots: parKids.map((ck) => ({ kind: 'goal' as const, key: ck })),
+    units: buildFlowUnits(
+      parKids.length,
+      [
+        [0, 2],
+        [0, 3],
+        [0, 4],
+        [0, 5],
+        [1, 5],
+      ],
+      (i) => i,
+    ),
+  });
+  const resPar = solveOrientLayout({ roots: ['parRoot'], nodes: parallelEnNodes });
+  assert.equal(resPar.rowGoals.has('parRoot'), true);
+  assert.equal(
+    resPar.rowGoals.has('wideEn'),
+    false,
+    'inefficient parallel flip in 2->4 stays vertical instead of carving an L-shaped void',
+  );
+
+  // 5b. Central bottleneck preservation (`11-hf-lvwerra-dna-widgets` `{ 0 -> 1, 2 } -> 3` shape):
+  //     when `wideEn` is the dominant towering hub whose horizontal layout cuts unit height by
+  //     `> 60%` without bounding-box area bloat, it MUST flip to `row` instead of being squashed.
+  const hubKids = ['e1', 'wideEn', 'e2', 'r1'];
+  parallelEnNodes.set('hubRoot', {
+    key: 'hubRoot',
+    hasChildren: true,
+    open: true,
+    title: 'Build interactive widgets page',
+    hasResult: true,
+    constraintCount: 0,
+    slots: hubKids.map((ck) => ({ kind: 'goal' as const, key: ck })),
+    units: buildFlowUnits(
+      hubKids.length,
+      [
+        [0, 1],
+        [1, 3],
+        [2, 3],
+      ],
+      (i) => i,
+    ),
+  });
+  const resHub = solveOrientLayout({ roots: ['hubRoot'], nodes: parallelEnNodes });
+  assert.equal(
+    resHub.rowGoals.has('wideEn'),
+    true,
+    'central multi-widget bottleneck flips horizontally instead of being squashed into a tall narrow strip',
+  );
+
+  // 5c. Guarded parallel buddy co-flip (`{ trackA, trackB } -> mergeStep`):
+  //     when `trackB` (`~680px` tall, 4 open 2-child stages) flips and `trackA` is a slightly
+  //     shorter (`~490px` tall, 3 open 2-child stages) structured parallel peer of comparable
+  //     horizontal width (`1012px` vs `1348px` <= `1.75x`), `trackA` co-flips into matched
+  //     horizontal swimlanes instead of leaving one narrow box above a wide row.
+  const swimNodes = new Map<string, OrientNodeInput>();
+  const trackAParents = ['ta0', 'ta1', 'ta2'];
+  for (const pk of trackAParents) {
+    const kids = [`${pk}a`, `${pk}b`];
+    for (const kk of kids) swimNodes.set(kk, mkEnNode(kk, []));
+    swimNodes.set(pk, mkEnNode(pk, kids, true));
+  }
+  swimNodes.set('trackA', {
+    key: 'trackA',
+    hasChildren: true,
+    open: true,
+    title: 'Build backend service track',
+    hasResult: true,
+    constraintCount: 0,
+    slots: trackAParents.map((ck) => ({ kind: 'goal' as const, key: ck })),
+    units: buildFlowUnits(
+      3,
+      [
+        [0, 1],
+        [1, 2],
+      ],
+      (i) => i,
+    ),
+  });
+
+  const trackBParents = ['tb0', 'tb1', 'tb2', 'tb3'];
+  for (const pk of trackBParents) {
+    const kids = [`${pk}a`, `${pk}b`];
+    for (const kk of kids) swimNodes.set(kk, mkEnNode(kk, []));
+    swimNodes.set(pk, mkEnNode(pk, kids, true));
+  }
+  swimNodes.set('trackB', {
+    key: 'trackB',
+    hasChildren: true,
+    open: true,
+    title: 'Build frontend client track',
+    hasResult: true,
+    constraintCount: 0,
+    slots: trackBParents.map((ck) => ({ kind: 'goal' as const, key: ck })),
+    units: buildFlowUnits(
+      4,
+      [
+        [0, 1],
+        [1, 2],
+        [2, 3],
+      ],
+      (i) => i,
+    ),
+  });
+  swimNodes.set('mergeStep', mkEnNode('mergeStep', []));
+  const swimKids = ['trackA', 'trackB', 'mergeStep'];
+  swimNodes.set('swimRoot', {
+    key: 'swimRoot',
+    hasChildren: true,
+    open: true,
+    title: 'Ship full-stack feature',
+    hasResult: true,
+    constraintCount: 0,
+    slots: swimKids.map((ck) => ({ kind: 'goal' as const, key: ck })),
+    units: buildFlowUnits(
+      3,
+      [
+        [0, 2],
+        [1, 2],
+      ],
+      (i) => i,
+    ),
+  });
+  const resSwim = solveOrientLayout({ roots: ['swimRoot'], nodes: swimNodes });
+  assert.equal(resSwim.rowGoals.has('trackB'), true, 'taller parallel track flips');
+  assert.equal(
+    resSwim.rowGoals.has('trackA'),
+    true,
+    'comparable structured parallel buddy co-flips into matched horizontal swimlanes',
+  );
+
+  // 5d. Twin sequential pillars (`twinA -> twinB`): flipping only one saves zero container height,
+  //     and neither is an outlier over the peer median, yet the joint energy solver flips BOTH.
+  const twinNodes = new Map(swimNodes);
+  const twinBCloneParents = ['tc0', 'tc1', 'tc2', 'tc3'];
+  for (const pk of twinBCloneParents) {
+    const kids = [`${pk}a`, `${pk}b`];
+    for (const kk of kids) twinNodes.set(kk, mkEnNode(kk, []));
+    twinNodes.set(pk, mkEnNode(pk, kids, true));
+  }
+  twinNodes.set('twinB2', {
+    key: 'twinB2',
+    hasChildren: true,
+    open: true,
+    title: 'Deploy and verify production track',
+    hasResult: true,
+    constraintCount: 0,
+    slots: twinBCloneParents.map((ck) => ({ kind: 'goal' as const, key: ck })),
+    units: buildFlowUnits(
+      4,
+      [
+        [0, 1],
+        [1, 2],
+        [2, 3],
+      ],
+      (i) => i,
+    ),
+  });
+  twinNodes.set('twinRoot', {
+    key: 'twinRoot',
+    hasChildren: true,
+    open: true,
+    title: 'End-to-end delivery',
+    hasResult: true,
+    constraintCount: 0,
+    slots: [
+      { kind: 'goal', key: 'trackB' },
+      { kind: 'goal', key: 'twinB2' },
+    ],
+    units: buildFlowUnits(2, [[0, 1]], (i) => i),
+  });
+  const resTwin = solveOrientLayout({ roots: ['twinRoot'], nodes: twinNodes });
+  assert.equal(resTwin.rowGoals.has('trackB'), true, 'first twin pillar flips');
+  assert.equal(resTwin.rowGoals.has('twinB2'), true, 'second twin pillar jointly flips');
+
+  // 5e. Comfort-height guard: when keeping all children vertical already sits below `comfortH`
+  //     (`<= 480px`), a short 3-step child (`~246px`) stays vertical without gratuitous flattening.
+  const compactNodes = new Map<string, OrientNodeInput>();
+  for (const lk of ['c0', 'c1', 'c2', 's0', 's1']) compactNodes.set(lk, mkEnNode(lk, []));
+  compactNodes.set('shortFlow', {
+    key: 'shortFlow',
+    hasChildren: true,
+    open: true,
+    title: 'Publish to shared Space',
+    hasResult: true,
+    constraintCount: 0,
+    slots: ['c0', 'c1', 'c2'].map((ck) => ({ kind: 'goal' as const, key: ck })),
+    units: buildFlowUnits(
+      3,
+      [
+        [0, 1],
+        [1, 2],
+      ],
+      (i) => i,
+    ),
+  });
+  compactNodes.set('compactRoot', mkEnNode('compactRoot', ['s0', 'shortFlow', 's1'], true));
+  const resCompact = solveOrientLayout({ roots: ['compactRoot'], nodes: compactNodes });
+  assert.equal(
+    resCompact.rowGoals.has('shortFlow'),
+    false,
+    'already-comfortable container keeps short 3-leaf flow vertical',
+  );
 });
 
 test('viewer layout bounds clamp corrupt or oversized detail widths and keep canvas space', () => {

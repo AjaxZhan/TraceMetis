@@ -23,8 +23,13 @@ export const LONG_LIST = 8;
 
 /** Number of blocks an open goal adds to the canvas, counting a trimmed list's stubs. */
 function cost(model: TreeModel, key: string): number {
-  const n = model.goals.get(key)?.children.length ?? 0;
-  return n > LONG_LIST ? 7 : n;
+  const children = model.goals.get(key)?.children ?? [];
+  if (children.length <= LONG_LIST) return children.length;
+  let branchedKept = 0;
+  for (let i = 2; i < children.length - 3; i++) {
+    if (model.branchedUnitMembers.has(children[i]!)) branchedKept++;
+  }
+  return Math.min(children.length, 7 + branchedKept);
 }
 
 /**
@@ -113,7 +118,10 @@ export function slots(
 ): Slot[] {
   const children = model.goals.get(key)?.children ?? [];
   if (full || children.length <= LONG_LIST) return children.map((k) => ({ key: k }));
-  const keep = children.map((child, i) => i < 2 || i >= children.length - 3 || important(child));
+  const keep = children.map(
+    (child, i) =>
+      i < 2 || i >= children.length - 3 || model.branchedUnitMembers.has(child) || important(child),
+  );
   const result: Slot[] = [];
   let gap: string[] = [];
   let gapGroup: string | undefined;
