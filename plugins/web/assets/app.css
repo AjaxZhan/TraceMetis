@@ -1408,12 +1408,20 @@ button.health-state:hover {
   filter: grayscale(1);
 }
 
-/* Only the light shows; the state is in its tooltip. */
 .home-side .engine-status .health-state {
-  gap: 0;
   margin: 0;
-  padding: 5px;
-  font-size: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.home-side .engine-status .health-state[data-state='ok'] {
+  color: color-mix(in srgb, var(--ok) 80%, var(--text));
+}
+
+.home-side .engine-status .home-link {
+  padding: 1px 4px;
+  font-size: 11.5px;
 }
 
 .home-side .engine-row.provider {
