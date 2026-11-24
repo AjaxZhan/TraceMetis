@@ -22,6 +22,7 @@ import {
   solveOrientLayout,
   startWebServer,
   toolParts,
+  type AnalysisControl,
   type AnalysisEvent,
   type AnalysisSnapshot,
   type AnalysisSummary,
@@ -182,6 +183,7 @@ function fakeHost() {
     frames: TimelineFrame[];
     consent: boolean;
     started: StartAnalysesRequest[];
+    controlled: [string, AnalysisControl][];
     checked: (HealthTarget | undefined)[];
     listed: string[];
     details: [string, DetailRequest][];
@@ -196,6 +198,7 @@ function fakeHost() {
     frames: [],
     consent: false,
     started: [],
+    controlled: [],
     checked: [],
     listed: [],
     details: [],
@@ -299,7 +302,10 @@ function fakeHost() {
       return [];
     },
     attach: unsupported,
-    control: unsupported,
+    async control(id, action) {
+      state.controlled.push([id, action]);
+      return summary(id);
+    },
     async requestDetails(id, request) {
       state.details.push([id, request]);
       return summary(id, { state: 'queued' });
@@ -603,7 +609,7 @@ test('the saved theme reaches the host and colors the page before its script run
   assert.match(await page(), /<html lang="en">/);
 });
 
-test('start choices, detail requests and health checks reach the host as sent', async (t) => {
+test('start choices, controls, detail requests and health checks reach the host as sent', async (t) => {
   const { port, token, state } = await serve(t);
   const post = (path: string, value: unknown) =>
     call(port, path, {
@@ -619,9 +625,27 @@ test('start choices, detail requests and health checks reach the host as sent', 
     details: false,
   });
   assert.equal(started.status, 202);
-  assert.deepEqual(state.started, [{ sessions: ['s1'], agents, language: 'zh', details: false }]);
+  assert.equal(
+    (await post('/api/analyses', { sessions: ['s1', 's2'], concurrency: 3 })).status,
+    202,
+  );
+  assert.deepEqual(state.started, [
+    { sessions: ['s1'], agents, language: 'zh', details: false },
+    { sessions: ['s1', 's2'], concurrency: 3 },
+  ]);
   assert.equal((await post('/api/analyses', { sessions: ['s1'], agents: 'x' })).status, 400);
   assert.equal((await post('/api/analyses', { sessions: ['s1'], details: 'no' })).status, 400);
+  assert.equal((await post('/api/analyses', { sessions: ['s1'], concurrency: '3' })).status, 400);
+
+  for (const action of ['cancel', 'resume', 'finish', 'watch'])
+    assert.equal((await post(`/api/analyses/x/${action}`, {})).status, 200);
+  assert.equal((await post('/api/analyses/x/pause', {})).status, 404);
+  assert.deepEqual(state.controlled, [
+    ['x', 'cancel'],
+    ['x', 'resume'],
+    ['x', 'finish'],
+    ['x', 'watch'],
+  ]);
 
   assert.equal((await post('/api/analyses/x/details', { targets: 'all' })).status, 202);
   assert.equal((await post('/api/analyses/x/details', { targets: ['s/g2'] })).status, 202);

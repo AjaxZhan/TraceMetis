@@ -424,6 +424,8 @@ export async function startWebServer(
           throw new HostError('language must be a string');
         if (input.details !== undefined && typeof input.details !== 'boolean')
           throw new HostError('details must be a boolean');
+        if (input.concurrency !== undefined && typeof input.concurrency !== 'number')
+          throw new HostError('concurrency must be a number');
         const request: StartAnalysesRequest = {
           sessions: input.sessions as string[],
           ...(input.live !== undefined ? { live: input.live } : {}),
@@ -434,6 +436,7 @@ export async function startWebServer(
             ? { language: input.language as NonNullable<StartAnalysesRequest['language']> }
             : {}),
           ...(input.details !== undefined ? { details: input.details } : {}),
+          ...(input.concurrency !== undefined ? { concurrency: input.concurrency } : {}),
         };
         return json(res, 202, await host.startAnalyses(request));
       }
@@ -471,7 +474,8 @@ export async function startWebServer(
       }
       case 'POST analyses/:id/cancel':
       case 'POST analyses/:id/resume':
-      case 'POST analyses/:id/finish': {
+      case 'POST analyses/:id/finish':
+      case 'POST analyses/:id/watch': {
         await body(req);
         if (!controls.has(sub as AnalysisControl)) break;
         return json(res, 200, await host.control(id!, sub as AnalysisControl));
