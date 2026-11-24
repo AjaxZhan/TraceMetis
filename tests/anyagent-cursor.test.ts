@@ -1,10 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { access, readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import * as sdk from '@grok/agent-sdk';
-import { AnyAgent, CursorAdapter, FileSessionStore, defineTool } from '@tracemetis/anyagent';
+import { AnyAgent, CursorAdapter, FileSessionStore } from '@tracemetis/anyagent';
 import type {
   AgentConfig,
   AgentServeHandle,
@@ -14,8 +13,8 @@ import type {
 import { collect, temporary } from './anyagent-helpers.ts';
 import { join } from 'node:path';
 
-// Real Agent SDK project discovery, HTTP server, schema conversion and server-tool
-// execution. Only model-turn HTTP responses are controlled; no model credentials.
+// Real Agent SDK project discovery and HTTP server. Only model-turn HTTP responses are
+// controlled; no model credentials.
 function fixture(
   scenario: 'normal' | 'wait' | 'failed' | 'truncated' | 'admission' | 'unexpected-tool' = 'normal',
 ) {
@@ -138,30 +137,6 @@ function fixture(
                 data: { message: 'Fixture backend failure', status: 'error' },
               });
             else if (scenario !== 'truncated') {
-              for (const name of tools.at(-1)!) {
-                const input =
-                  name === 'multiply' ? { value: 3 } : { text: 'MCP through Agent SDK' };
-                emit({
-                  type: 'actions.requested',
-                  data: { calls: [{ callId: 'native-call', toolName: name, args: input }] },
-                });
-                const response = await fetch(`${handle.url}/v1/tools/${name}`, {
-                  method: 'POST',
-                  headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ input }),
-                });
-                const value = await response.json();
-                assert.equal(response.status, 200);
-                emit({
-                  type: 'action.result',
-                  data: {
-                    callId: 'native-call',
-                    toolName: name,
-                    output: value.result,
-                    isError: value.isError === true,
-                  },
-                });
-              }
               emit({ type: 'message.completed', data: { text: 'Six.', finishReason: 'stop' } });
               emit({
                 type: 'turn.completed',
@@ -208,31 +183,14 @@ function fixture(
     },
   };
 }
-function multiply(execute: () => void) {
-  return defineTool<{ value: number }>({
-    name: 'multiply',
-    description: 'Double a value',
-    effect: 'write',
-    inputSchema: { type: 'object', properties: { value: { type: 'number' } }, required: ['value'] },
-    execute: ({ value }) => {
-      execute();
-      return value * 2;
-    },
-  });
-}
 
 test(
-  'Cursor Agent SDK executes shared tools with one approval and resumes across runtime instances',
+  'Cursor Agent SDK streams a turn and resumes across runtime instances',
   { timeout: 30_000 },
   async (t) => {
     const workspace = await temporary(t);
     const fx = fixture();
-    let executions = 0;
-    const definition = {
-      name: 'Portable',
-      instructions: 'Double',
-      tools: [multiply(() => executions++)],
-    };
+    const definition = { name: 'Portable', instructions: 'Double' };
     const store = new FileSessionStore(join(workspace, 'sessions'));
     const stateRoot = join(await temporary(t), 'native-cursor');
     const first = new AnyAgent({
@@ -245,11 +203,9 @@ test(
       model: 'fixture-model',
     });
     const run = session.start('Go');
-    const events = await collect(run, { approved: true });
+    const events = await collect(run);
     assert.equal((await run.result()).status, 'completed', (await run.result()).error);
     assert.equal((await run.result()).output, 'Six.');
-    assert.equal(events.filter((e) => e.type === 'interaction.requested').length, 1);
-    assert.equal(events.filter((e) => e.type === 'tool.started').length, 1);
     assert.ok(events.some((e) => e.type === 'message.delta' && e.text === '正在计算。'));
     assert.deepEqual(fx.configs[0]?.tools, []);
     assert.ok(fx.configs[0]?.fs);
@@ -262,10 +218,9 @@ test(
     });
     const resumed = await second.resumeSession(session.id, definition);
     const next = resumed.start('Again');
-    const nextEvents = await collect(next, { approved: true });
+    const nextEvents = await collect(next);
     assert.equal((await next.result()).status, 'completed');
     assert.equal(nextEvents.filter((e) => e.type === 'message.delta').length, 1);
-    assert.equal(executions, 2);
     assert.equal(resumed.snapshot.state.continuationToken, 'http:token-2');
     assert.equal(fx.roots[0], fx.roots[1]);
     assert.equal(fx.roots[0], join(stateRoot, session.id));
@@ -274,54 +229,6 @@ test(
     assert.equal(fx.closed, 2);
     for (const path of fx.directories) await assert.rejects(access(path));
     await second.close();
-  },
-);
-
-test(
-  'Cursor Agent SDK preserves shared-tool denial and discovers upstream MCP once',
-  { timeout: 30_000 },
-  async (t) => {
-    const workspace = await temporary(t);
-    const fx = fixture();
-    let executions = 0;
-    const runtime = new AnyAgent({
-      adapters: [new CursorAdapter({ load: fx.load, http: fx.http })],
-    });
-    const session = await runtime.createSession(
-      {
-        name: 'MCP agent',
-        instructions: 'Double',
-        tools: [multiply(() => executions++)],
-        mcpServers: [
-          {
-            name: 'fixture',
-            transport: 'stdio',
-            command: process.execPath,
-            args: [fileURLToPath(new URL('./fixtures/anyagent/mcp-server.mjs', import.meta.url))],
-            effect: 'read',
-          },
-        ],
-      },
-      { backend: 'cursor', workspace },
-    );
-    const run = session.start('Go');
-    const events = await collect(run, { approved: false });
-    assert.equal((await run.result()).status, 'completed', (await run.result()).error);
-    assert.equal(executions, 0);
-    assert.equal(fx.tools[0]?.length, 2);
-    assert.ok(fx.tools[0]?.some((name) => name.startsWith('aa_fixture_echo_')));
-    assert.ok(fx.tools[0]?.includes('multiply'));
-    assert.equal(events.filter((e) => e.type === 'tool.started').length, 1);
-    assert.equal(events.filter((e) => e.type === 'tool.completed').length, 2);
-    assert.ok(
-      events.some(
-        (e) =>
-          e.type === 'tool.completed' &&
-          e.name === 'fixture__echo' &&
-          JSON.stringify(e.result).includes('MCP through Agent SDK'),
-      ),
-    );
-    assert.equal(events.filter((e) => e.type === 'interaction.requested').length, 1);
   },
 );
 
@@ -350,7 +257,7 @@ for (const scenario of ['wait', 'failed', 'truncated'] as const)
     },
   );
 
-test('Cursor Agent SDK rejects former SDK options, state and unenforceable native policies', async (t) => {
+test('Cursor Agent SDK rejects former SDK options and state', async (t) => {
   const workspace = await temporary(t);
   const adapter = new CursorAdapter();
   const runtime = new AnyAgent({ adapters: [adapter] });
@@ -360,14 +267,6 @@ test('Cursor Agent SDK rejects former SDK options, state and unenforceable nativ
       runtime.createSession(definition, { backend: 'cursor', workspace, options }),
       /Unsupported/,
     );
-  await assert.rejects(
-    runtime.createSession({ ...definition, builtins: true }, { backend: 'cursor', workspace }),
-    /cannot route/,
-  );
-  await assert.rejects(
-    runtime.createSession({ ...definition, maxSteps: 2 }, { backend: 'cursor', workspace }),
-    /maxSteps/,
-  );
   const session = await runtime.createSession(definition, { backend: 'cursor', workspace });
   session.snapshot.state = { agentId: 'old-sdk-agent' };
   const run = session.start('Go');
@@ -408,7 +307,7 @@ test('Cursor text-only sessions have no tools, enforce usage and reject unexpect
       adapters: [new CursorAdapter({ load: fx.load, http: fx.http, stateRoot })],
     });
     const session = await runtime.createSession(
-      { name: 'text', instructions: 'Double', textOnly: true },
+      { name: 'text', instructions: 'Double' },
       { backend: 'cursor', workspace },
     );
     const result = await session.start('go', { maxOutputTokens: 10 }).result();

@@ -1,18 +1,15 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { readFile, access, mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { SessionOptions as CodeBuddySessionOptions } from '@tencent-ai/agent-sdk';
 import {
   AnyAgent,
   CodeBuddyAdapter,
-  defineTool,
   FileSessionStore,
   type AgentSession,
 } from '@tracemetis/anyagent';
-import { readBody } from '../plugins/anyagent/dist/core/mcp-bridge.js';
 import { temporary, collect } from './anyagent-helpers.ts';
 
 type Request = {
@@ -30,7 +27,9 @@ async function modelServer(t: TestContext, reply: (body: Request) => Reply, prot
         res.end();
         return;
       }
-      const body = (await readBody(req)) as Request;
+      let text = '';
+      for await (const chunk of req) text += chunk;
+      const body = JSON.parse(text) as Request;
       requests.push({
         path: req.url!,
         key: req.headers.authorization ?? (req.headers['x-api-key'] as string | undefined),
@@ -112,7 +111,7 @@ async function modelServer(t: TestContext, reply: (body: Request) => Reply, prot
     baseURL: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`,
   };
 }
-const agent = { name: 'CodeBuddy test', instructions: 'Use the supplied tools.' };
+const agent = { name: 'CodeBuddy test', instructions: 'Answer briefly.' };
 const service = (baseURL: string, model = 'codebuddy-fixture') => ({
   baseURL,
   apiKey: 'codebuddy-test-secret',
@@ -129,147 +128,6 @@ const deadline = (t: TestContext, run: ReturnType<AgentSession['start']>) => {
   const timer = setTimeout(() => run.cancel(), 25_000);
   t.after(() => clearTimeout(timer));
 };
-
-test('real CodeBuddy SDK calls shared tools once and resumes across runtimes', async (t) => {
-  const workspace = await temporary(t, 10);
-  let calls = 0;
-  const server = await modelServer(t, (body) => {
-    if (body.messages.at(-1)?.role === 'tool') return 'Six.';
-    assert.ok(body.tools?.some((x) => x.function.name === 'mcp__anyagent__multiply'));
-    assert.ok(!body.tools?.some((x) => ['Bash', 'Write'].includes(x.function.name)));
-    return { tool: 'mcp__anyagent__multiply', input: { value: 3 } };
-  });
-  const definition = {
-    ...agent,
-    tools: [
-      defineTool<{ value: number }>({
-        name: 'multiply',
-        description: 'Double',
-        effect: 'write',
-        inputSchema: {
-          type: 'object',
-          properties: { value: { type: 'number' } },
-          required: ['value'],
-        },
-        execute: ({ value }) => {
-          calls++;
-          return value * 2;
-        },
-      }),
-    ],
-  };
-  const store = new FileSessionStore(join(workspace, 'sessions'));
-  let runtime = new AnyAgent({
-    adapters: [adapter(workspace)],
-    store,
-    services: { gateway: service(server.baseURL) },
-  });
-  const session = await runtime.createSession(definition, {
-    backend: 'codebuddy',
-    workspace,
-    llm: 'gateway',
-  });
-  for (let i = 0; i < 2; i++) {
-    const current = i ? await runtime.resumeSession(session.id, definition) : session;
-    const run = current.start(i ? 'Double again' : 'Remember first turn and double 3');
-    deadline(t, run);
-    const events = await collect(run, { approved: true });
-    const result = await run.result();
-    assert.equal(result.status, 'completed', result.error);
-    assert.equal(result.output, 'Six.');
-    assert.equal(events.filter((e) => e.type === 'interaction.requested').length, 1);
-    assert.equal(events.filter((e) => e.type === 'tool.started').length, 1);
-    assert.equal(events.filter((e) => e.type === 'tool.completed').length, 1);
-    assert.ok(events.some((e) => e.type === 'message.delta'));
-    await runtime.close();
-    runtime = new AnyAgent({
-      adapters: [adapter(workspace)],
-      store,
-      services: { gateway: service(server.baseURL) },
-    });
-  }
-  await runtime.close();
-  assert.equal(calls, 2);
-  assert.match(JSON.stringify(server.requests[2]?.body.messages), /Remember first turn/);
-  assert.ok(
-    server.requests.every(
-      (r) =>
-        r.path === '/v1/chat/completions' &&
-        r.body.model === 'codebuddy-fixture' &&
-        (r.key === 'Bearer codebuddy-test-secret' || r.key === 'codebuddy-test-secret'),
-    ),
-  );
-  assert.doesNotMatch(
-    JSON.stringify(await store.load(session.id)),
-    /codebuddy-test-secret|apiKey|baseURL/,
-  );
-});
-
-test('CodeBuddy discovers upstream MCP tools and preserves denial', async (t) => {
-  const workspace = await temporary(t, 10);
-  const server = await modelServer(t, (body) => {
-    if (body.messages.at(-1)?.role === 'tool')
-      return JSON.stringify(body.messages.at(-1)).includes('Permission denied')
-        ? 'Denied.'
-        : 'Echoed.';
-    return { tool: 'mcp__anyagent__fixture__echo', input: { text: 'hello' } };
-  });
-  const runtime = new AnyAgent({
-    adapters: [adapter(workspace)],
-    services: { gateway: service(server.baseURL) },
-  });
-  t.after(() => runtime.close());
-  const session = await runtime.createSession(
-    {
-      ...agent,
-      mcpServers: [
-        {
-          name: 'fixture',
-          transport: 'stdio',
-          command: process.execPath,
-          args: [fileURLToPath(new URL('./fixtures/anyagent/mcp-server.mjs', import.meta.url))],
-        },
-      ],
-    },
-    { backend: 'codebuddy', workspace, llm: 'gateway' },
-  );
-  for (const approved of [false, true]) {
-    const run = session.start('Echo hello');
-    deadline(t, run);
-    const events = await collect(run, { approved });
-    assert.equal((await run.result()).status, 'completed', (await run.result()).error);
-    assert.equal((await run.result()).output, approved ? 'Echoed.' : 'Denied.');
-    assert.equal(events.filter((e) => e.type === 'interaction.requested').length, 1);
-    assert.equal(events.filter((e) => e.type === 'tool.started').length, approved ? 1 : 0);
-  }
-});
-
-test('CodeBuddy native writes honor approval exactly once', async (t) => {
-  const workspace = await temporary(t, 10);
-  const filename = join(workspace, 'native.txt');
-  const server = await modelServer(t, (body) => {
-    if (body.messages.at(-1)?.role === 'tool') return 'Finished.';
-    return { tool: 'Write', input: { file_path: filename, content: 'approved' } };
-  });
-  const runtime = new AnyAgent({
-    adapters: [adapter(workspace)],
-    services: { gateway: service(server.baseURL) },
-  });
-  t.after(() => runtime.close());
-  for (const approved of [false, true]) {
-    const session = await runtime.createSession(
-      { ...agent, builtins: true },
-      { backend: 'codebuddy', workspace, llm: 'gateway' },
-    );
-    const run = session.start('Write the file');
-    deadline(t, run);
-    const events = await collect(run, { approved });
-    assert.equal((await run.result()).status, 'completed', (await run.result()).error);
-    assert.equal(events.filter((e) => e.type === 'interaction.requested').length, 1);
-    if (approved) assert.equal(await readFile(filename, 'utf8'), 'approved');
-    else await assert.rejects(access(filename));
-  }
-});
 
 test('CodeBuddy cancels an active model request with no response text', async (t) => {
   const workspace = await temporary(t, 10);
@@ -299,40 +157,6 @@ test('CodeBuddy cancels an active model request with no response text', async (t
   await collect(run);
   assert.equal((await run.result()).status, 'cancelled');
   assert.ok(Date.now() - before < 7000);
-});
-
-test('CodeBuddy cancellation while waiting for shared approval prevents execution', async (t) => {
-  const workspace = await temporary(t, 10);
-  let calls = 0;
-  const server = await modelServer(t, () => ({ tool: 'mcp__anyagent__change', input: {} }));
-  const runtime = new AnyAgent({
-    adapters: [adapter(workspace)],
-    services: { gateway: service(server.baseURL) },
-  });
-  t.after(() => runtime.close());
-  const session = await runtime.createSession(
-    {
-      ...agent,
-      tools: [
-        defineTool({
-          name: 'change',
-          description: 'change',
-          effect: 'write',
-          inputSchema: { type: 'object' },
-          execute: () => {
-            calls++;
-            return 'changed';
-          },
-        }),
-      ],
-    },
-    { backend: 'codebuddy', workspace, llm: 'gateway' },
-  );
-  const run = session.start('Change');
-  deadline(t, run);
-  for await (const event of run.events()) if (event.type === 'interaction.requested') run.cancel();
-  assert.equal((await run.result()).status, 'cancelled');
-  assert.equal(calls, 0);
 });
 
 test('concurrent CodeBuddy sessions isolate endpoints, credentials and model aliases', async (t) => {
@@ -479,14 +303,13 @@ test('CodeBuddy preserves backend authentication without selecting an external s
       }),
     ],
   });
-  const run = (
-    await runtime.createSession({ ...agent, maxSteps: 4 }, { backend: 'codebuddy', workspace })
-  ).start('Hello');
+  const run = (await runtime.createSession(agent, { backend: 'codebuddy', workspace })).start(
+    'Hello',
+  );
   assert.equal((await run.result()).output, 'Done.');
   assert.equal(options?.env?.CODEBUDDY_API_KEY, 'existing-key');
   assert.equal(options?.env?.CODEBUDDY_AUTH_TOKEN, 'existing-token');
   assert.equal(options?.env?.CODEBUDDY_BASE_URL, undefined);
-  assert.equal(options?.maxTurns, 4);
   assert.equal(closed, true);
   await runtime.close();
 });
@@ -497,7 +320,7 @@ test('real CodeBuddy SDK text-only sessions send only the instructions, budget e
   await writeFile(join(workspace, 'codebuddy-config', 'CODEBUDDY.md'), 'USER-MEMORY-MARKER');
   await writeFile(join(workspace, 'CODEBUDDY.md'), 'PROJECT-MEMORY-MARKER');
   const server = await modelServer(t, () => '{"ok":true}');
-  const definition = { name: 'labeler', instructions: 'Read text only.', textOnly: true };
+  const definition = { name: 'labeler', instructions: 'Read text only.' };
   const store = new FileSessionStore(join(workspace, 'sessions'));
   const open = () =>
     new AnyAgent({
@@ -510,8 +333,7 @@ test('real CodeBuddy SDK text-only sessions send only the instructions, budget e
     backend: 'codebuddy',
     workspace,
     llm: 'gateway',
-    policy: { mode: 'deny' },
-    requiredCapabilities: ['textOnly', 'resume', 'cancellation'],
+    requiredCapabilities: ['resume', 'cancellation'],
   });
   for (const [i, prompt] of ['Label the first batch', 'Fix the title'].entries()) {
     const current = i ? await runtime.resumeSession(session.id, definition) : session;
@@ -546,7 +368,7 @@ test('CodeBuddy text-only runs fail on tool requests and on output beyond the tu
     services: { tool: service(tool.baseURL), text: service(text.baseURL) },
   });
   t.after(() => runtime.close());
-  const definition = { name: 'labeler', instructions: 'Read text only.', textOnly: true };
+  const definition = { name: 'labeler', instructions: 'Read text only.' };
   for (const [llm, limit, error] of [
     // The CLI refuses an undeclared tool itself; the adapter fails any tool request it forwards.
     ['tool', undefined, /Tool Bash not found|requested a tool in a text-only session/],
@@ -611,7 +433,7 @@ test('CodeBuddy text-only options replace the system prompt and drop tools, MCP 
   });
   t.after(() => runtime.close());
   const session = await runtime.createSession(
-    { name: 'labeler', instructions: 'Read text only.', textOnly: true },
+    { name: 'labeler', instructions: 'Read text only.' },
     { backend: 'codebuddy', workspace, model: 'requested-model' },
   );
   const run = session.start('Label', { maxOutputTokens: 7 });

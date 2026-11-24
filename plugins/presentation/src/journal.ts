@@ -109,7 +109,7 @@ export async function job<T>(options: {
     ? [{ role: 'system', content: options.system }]
     : [];
   let sequence = 0;
-  const locale = (context as Partial<SessionStageContext>).locale ?? 'zh-CN';
+  const locale = (context as Partial<SessionStageContext>).locale ?? 'en';
   const language = languageOf(locale);
   const turn = async <T>(
     phase: string,

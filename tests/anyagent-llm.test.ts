@@ -6,27 +6,47 @@ import { join } from 'node:path';
 import type { Options } from '@anthropic-ai/claude-agent-sdk';
 import {
   AnyAgent,
-  NativeAdapter,
   ClaudeAdapter,
   CursorAdapter,
   CodexAdapter,
   FileSessionStore,
   LlmServices,
+  type AgentAdapter,
 } from '@tracemetis/anyagent';
-import { readBody } from '../plugins/anyagent/dist/core/mcp-bridge.js';
 import { collect, temporary } from './anyagent-helpers.ts';
 
 const agent = { name: 'External models', instructions: 'Be helpful.' };
+const capabilities = { resume: true, cancellation: true, textStreaming: false };
+/** Answers each turn with one Chat Completions request to the session's service. */
+function chatAdapter(): AgentAdapter {
+  return {
+    id: 'chat',
+    llmProtocols: ['chat-completions'],
+    capabilities,
+    async run({ llm, model, prompt, signal }) {
+      const response = await fetch(`${llm!.baseURL}/chat/completions`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${llm!.apiKey}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: model ?? llm!.model,
+          messages: [{ role: 'user', content: prompt }],
+        }),
+        signal,
+      });
+      return { output: ((await response.json()) as { output: string }).output };
+    },
+  };
+}
 async function endpoint(t: TestContext) {
   const requests: Array<{ path: string; key: string; body: Record<string, unknown> }> = [];
   const server = createServer((req, res) => {
     void (async () => {
-      const body = (await readBody(req)) as Record<string, unknown>;
+      let text = '';
+      for await (const chunk of req) text += chunk;
+      const body = JSON.parse(text) as Record<string, unknown>;
       requests.push({ path: req.url!, key: req.headers.authorization!, body });
-      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-      res.end(
-        `data: ${JSON.stringify({ id: 'test', choices: [{ index: 0, delta: { content: `Hello ${body.model}` }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
-      );
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ output: `Hello ${String(body.model)}` }));
     })().catch((error) => res.destroy(error));
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -45,7 +65,7 @@ test('concurrent model services isolate keys, endpoints and models without persi
   const { baseURL, requests } = await endpoint(t);
   const store = new FileSessionStore(join(workspace, 'sessions'));
   const runtime = new AnyAgent({
-    adapters: [new NativeAdapter()],
+    adapters: [chatAdapter()],
     store,
     services: {
       first: { baseURL: `${baseURL}/first`, apiKey: 'secret-first', model: 'first-model' },
@@ -59,7 +79,7 @@ test('concurrent model services isolate keys, endpoints and models without persi
   });
   const sessions = await Promise.all(
     ['first', 'second'].map((llm) =>
-      runtime.createSession(agent, { backend: 'native', workspace, llm }),
+      runtime.createSession(agent, { backend: 'chat', workspace, llm }),
     ),
   );
   const runs = sessions.map((s) => s.start('Hello'));
@@ -88,12 +108,12 @@ test('resume allows key rotation but rejects changed endpoints, and missing keys
   const store = new FileSessionStore(join(workspace, 'sessions'));
   const service = { baseURL, apiKey: 'original-key', model: 'original-model' };
   const runtime = new AnyAgent({
-    adapters: [new NativeAdapter()],
+    adapters: [chatAdapter()],
     store,
     services: { gateway: service },
   });
   const session = await runtime.createSession(agent, {
-    backend: 'native',
+    backend: 'chat',
     workspace,
     llm: 'gateway',
     model: 'override-model',
@@ -101,7 +121,7 @@ test('resume allows key rotation but rejects changed endpoints, and missing keys
   await collect(session.start('First'));
   await runtime.close();
   const rotated = new AnyAgent({
-    adapters: [new NativeAdapter()],
+    adapters: [chatAdapter()],
     store,
     services: { gateway: { ...service, apiKey: 'rotated-key', model: 'new-default' } },
   });
@@ -110,13 +130,13 @@ test('resume allows key rotation but rejects changed endpoints, and missing keys
   assert.equal(requests[1]?.key, 'Bearer rotated-key');
   assert.equal(requests[1]?.body.model, 'override-model');
   const changed = new AnyAgent({
-    adapters: [new NativeAdapter()],
+    adapters: [chatAdapter()],
     store,
     services: { gateway: { ...service, baseURL: `${baseURL}/different` } },
   });
   await assert.rejects(changed.resumeSession(session.id, agent), /endpoint or protocol changed/);
   const missing = new AnyAgent({
-    adapters: [new NativeAdapter()],
+    adapters: [chatAdapter()],
     store,
     services: { gateway: { ...service, apiKey: { env: 'ANYAGENT_TEST_MISSING_KEY_9401' } } },
   });
@@ -136,18 +156,11 @@ test('LiteLLM binds each backend protocol, and Cursor rejects external endpoints
     model: 'alias',
   };
   const services = new LlmServices({ gateway: service });
-  const native = services.resolve('gateway', new NativeAdapter());
+  const chat = services.resolve('gateway', chatAdapter());
   const claude = services.resolve('gateway', new ClaudeAdapter());
   const codex = services.resolve('gateway', new CodexAdapter());
   assert.deepEqual(
-    [
-      native.protocol,
-      native.baseURL,
-      claude.protocol,
-      claude.baseURL,
-      codex.protocol,
-      codex.baseURL,
-    ],
+    [chat.protocol, chat.baseURL, claude.protocol, claude.baseURL, codex.protocol, codex.baseURL],
     [
       'chat-completions',
       'http://localhost:4000/v1',
@@ -246,7 +259,7 @@ test('adapter failures redact the selected service key in terminal events', asyn
       {
         id: 'failure',
         llmProtocols: ['chat-completions'],
-        capabilities: new NativeAdapter().capabilities,
+        capabilities,
         async run(context) {
           throw new Error(`Request rejected: ${context.llm!.apiKey}`);
         },

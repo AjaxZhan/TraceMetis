@@ -35,7 +35,7 @@ import { resolveAgents, type AgentChoice } from './agents.js';
 import type { CliOutput } from './index.js';
 
 const usage =
-  'Usage: tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl> --out <presentation.json> --run_dir <directory> [--html <session.html>] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--source_dir <directory>] [--agent claude|codex|pi|cursor|codebuddy] [--provider <name>] [--model <model>] [--effort low|medium|high] [--concurrency 3] [--language en|zh] [--details <goal or constraint ID>]... [--no_details] [--state_dir <directory>] [--resume] [--retry_output_tokens <limit>]\n\nEvery node gets a detail card unless --details names the ones that do; --no_details writes none. --source_dir is the working directory of the agent, which shortens the file paths in the detail material.\n';
+  'Usage: tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl> --out <presentation.json> --run-dir <directory> [--html <session.html>] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--source-dir <directory>] [--agent claude|codex|pi|cursor|codebuddy] [--provider <name>] [--model <model>] [--effort low|medium|high] [--concurrency 3] [--language en|zh] [--details <goal or constraint ID>]... [--no-details] [--state-dir <directory>] [--resume] [--retry-output-tokens <limit>]\n\nEvery node gets a detail card unless --details names the ones that do; --no-details writes none. --source-dir is the working directory of the agent, which shortens the file paths in the detail material.\n';
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 async function jsonl(path: string): Promise<unknown[]> {
   return (await readFile(path, 'utf8'))
@@ -73,20 +73,20 @@ export async function runPresentation(
           display: { type: 'string' },
           out: { type: 'string' },
           html: { type: 'string' },
-          run_dir: { type: 'string' },
-          state_dir: { type: 'string' },
+          'run-dir': { type: 'string' },
+          'state-dir': { type: 'string' },
           material: { type: 'string', multiple: true },
-          source_dir: { type: 'string' },
+          'source-dir': { type: 'string' },
           agent: { type: 'string' },
           provider: { type: 'string' },
           model: { type: 'string' },
           effort: { type: 'string' },
           concurrency: { type: 'string', default: '3' },
-          retry_output_tokens: { type: 'string' },
+          'retry-output-tokens': { type: 'string' },
           resume: { type: 'boolean' },
           language: { type: 'string' },
           details: { type: 'string', multiple: true },
-          no_details: { type: 'boolean' },
+          'no-details': { type: 'boolean' },
           help: { type: 'boolean', short: 'h' },
         },
       }),
@@ -102,10 +102,10 @@ export async function runPresentation(
       !v.actions ||
       !v.out ||
       v.html === '' ||
-      !v.run_dir ||
+      !v['run-dir'] ||
       (v.language !== undefined && !isLanguage(v.language)) ||
       v.details?.some((id) => !id.trim()) ||
-      (v.no_details && v.details)
+      (v['no-details'] && v.details)
     ) {
       output.stderr(usage);
       return 2;
@@ -121,7 +121,7 @@ export async function runPresentation(
     }
     const { services } = agent;
     const { client, model, service, effort } = agent.choice;
-    const directory = resolve(v.run_dir),
+    const directory = resolve(v['run-dir']),
       out = resolve(v.out),
       html = v.html === undefined ? undefined : resolve(v.html);
     const sources = [file, v.actions, v.events, v.display, ...(v.material ?? [])]
@@ -147,7 +147,7 @@ export async function runPresentation(
       model,
       directory: join(directory, 'display'),
       concurrency: Number(v.concurrency),
-      ...(v.retry_output_tokens ? { retryOutputTokens: Number(v.retry_output_tokens) } : {}),
+      ...(v['retry-output-tokens'] ? { retryOutputTokens: Number(v['retry-output-tokens']) } : {}),
     });
     // Validate the entire source before making paid calls or reserving an audit directory.
     validateSessionView({
@@ -169,20 +169,23 @@ export async function runPresentation(
       await handle.close();
     }
     const manifestPath = join(directory, 'manifest.json');
-    // A resumed run keeps its language; runs from before the choice existed are Chinese.
+    // A resumed run keeps its language.
     const saved = v.resume
       ? (JSON.parse(await readFile(manifestPath, 'utf8')) as { language?: Language })
       : undefined;
+    if (saved && !saved.language)
+      throw new Error(
+        'Presentations made before runs recorded their language cannot be resumed; start this one again in a new directory',
+      );
     const language: Language =
-      (v.language as Language | undefined) ??
-      (saved ? (saved.language ?? 'zh') : (config.language ?? 'en'));
+      (v.language as Language | undefined) ?? saved?.language ?? config.language ?? 'en';
     const inputs: Inputs = {
       'analysis.snapshot': snapshot,
       'trace.actions': actions,
       'trace.events': events,
       'presentation.materials': materials,
       ...(events.length
-        ? { 'presentation.files': documentFacts(events, actions, v.source_dir, language) }
+        ? { 'presentation.files': documentFacts(events, actions, v['source-dir'], language) }
         : {}),
     };
     const binding = service ? services[service]! : undefined;
@@ -205,7 +208,7 @@ export async function runPresentation(
       stages: named
         ? [detailsPlugin.manifest.id]
         : [displayPlugin.manifest.id, detailsPlugin.manifest.id],
-      ...(language === 'zh' ? {} : { language }),
+      language,
     };
     // A tree that grew since keeps the cards whose inputs did not change; only the settings
     // must match.
@@ -225,7 +228,7 @@ export async function runPresentation(
       services,
       ...(service ? { service } : {}),
       ...(effort ? { effort } : {}),
-      ...(v.state_dir ? { stateDirectory: resolve(v.state_dir) } : {}),
+      ...(v['state-dir'] ? { stateDirectory: resolve(v['state-dir']) } : {}),
       onResult: async (call) => {
         reportModelCall({
           client: call.client,
@@ -273,7 +276,7 @@ export async function runPresentation(
       );
     }
     await writeJson(join(directory, 'display.presentation.json'), display);
-    const targets = v.no_details ? [] : v.details;
+    const targets = v['no-details'] ? [] : v.details;
     const detailsInstance = await detailsPlugin.create(
       { ...options, directory: join(directory, 'nodes'), ...(targets ? { targets } : {}) },
       { model: provider },

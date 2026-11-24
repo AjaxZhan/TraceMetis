@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Explicit plugin registration and application composition boundaries.",
+  "license": "MIT",
   "engines": {
     "node": ">=24"
   },

@@ -2,119 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import {
-  AnyAgent,
-  ClaudeAdapter,
-  CodexAdapter,
-  FileSessionStore,
-  defineTool,
-} from '@tracemetis/anyagent';
+import { AnyAgent, ClaudeAdapter, CodexAdapter, FileSessionStore } from '@tracemetis/anyagent';
 import type { Options } from '@anthropic-ai/claude-agent-sdk';
 import { collect, temporary } from './anyagent-helpers.ts';
 
 const fixture = fileURLToPath(new URL('./fixtures/anyagent/codex-server.mjs', import.meta.url));
-async function useBridge(config: { url: string; headers?: Record<string, string> }): Promise<void> {
-  const client = new Client({ name: 'sdk-fixture', version: '1' });
-  try {
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL(config.url), {
-        requestInit: config.headers ? { headers: config.headers } : {},
-      }),
-    );
-    assert.equal((await client.listTools()).tools[0]?.name, 'multiply');
-    const result = await client.callTool({ name: 'multiply', arguments: { value: 3 } });
-    assert.match(JSON.stringify(result), /6/);
-  } finally {
-    await client.close();
-  }
-}
-function counter(execute: () => void) {
-  return defineTool<{ value: number }>({
-    name: 'multiply',
-    description: 'Multiply by two',
-    effect: 'write',
-    inputSchema: { type: 'object', properties: { value: { type: 'number' } }, required: ['value'] },
-    execute: ({ value }) => {
-      execute();
-      return value * 2;
-    },
-  });
-}
-test('Claude translates a shared definition to MCP, normalizes output, and resumes its native session', async (t) => {
-  const workspace = await temporary(t);
-  let count = 0;
-  let attempts = 0;
-  const query = async function* ({ options }: { options: Options }) {
-    attempts++;
-    if (attempts === 2) assert.equal(options.resume, 'claude-session');
-    const server = options.mcpServers!.anyagent!;
-    assert.equal(server.type, 'http');
-    await useBridge(server as { url: string; headers: Record<string, string> });
-    yield { type: 'system', subtype: 'init', session_id: 'claude-session' };
-    yield {
-      type: 'stream_event',
-      parent_tool_use_id: null,
-      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Six.' } },
-    };
-    yield {
-      type: 'result',
-      subtype: 'success',
-      session_id: 'claude-session',
-      result: 'Six.',
-      usage: { input_tokens: 10, output_tokens: 2 },
-    };
-  };
-  const loader = async () => ({ query });
-  const runtime = new AnyAgent({ adapters: [new ClaudeAdapter({ load: loader })] });
-  const session = await runtime.createSession(
-    { name: 'Portable', instructions: 'Double', tools: [counter(() => count++)] },
-    { backend: 'claude', workspace },
-  );
-  const run = session.start('Go');
-  const events = await collect(run, { approved: true });
-  assert.equal((await run.result()).output, 'Six.');
-  assert.equal(events.filter((e) => e.type === 'tool.started').length, 1);
-  await collect(session.start('Again'), { approved: true });
-  assert.equal(count, 2);
-});
-test('Codex subprocess protocol drives the same tool bridge and persists native thread identity', async (t) => {
-  const workspace = await temporary(t);
-  let count = 0;
-  const adapter = new CodexAdapter({ command: process.execPath, args: [fixture] });
-  const runtime = new AnyAgent({ adapters: [adapter] });
-  const session = await runtime.createSession(
-    { name: 'Portable', instructions: 'Double', tools: [counter(() => count++)] },
-    { backend: 'codex', workspace },
-  );
-  const run = session.start('Go');
-  await collect(run, { approved: true });
-  assert.equal((await run.result()).status, 'completed');
-  assert.match((await run.result()).output, /Six/);
-  assert.equal(session.snapshot.state.threadId, 'thread-fixture');
-  assert.equal(count, 1);
-});
-test('Codex native approval is answered without blocking the JSON-RPC receive loop', async (t) => {
-  const workspace = await temporary(t);
-  const runtime = new AnyAgent({
-    adapters: [
-      new CodexAdapter({
-        command: process.execPath,
-        args: [fixture],
-        env: { ...process.env, FIXTURE_SCENARIO: 'approval' },
-      }),
-    ],
-  });
-  const run = (
-    await runtime.createSession(
-      { name: 'Approval', instructions: 'Go', builtins: true },
-      { backend: 'codex', workspace },
-    )
-  ).start('Go');
-  await collect(run, { approved: false });
-  assert.equal((await run.result()).output, 'decline');
-});
 test('Codex cancellation interrupts and disposes the child process', async (t) => {
   const workspace = await temporary(t);
   const runtime = new AnyAgent({
@@ -132,7 +24,7 @@ test('Codex cancellation interrupts and disposes the child process', async (t) =
       { backend: 'codex', workspace },
     )
   ).start('Go');
-  for await (const event of run.events()) if (event.type === 'notice') run.cancel();
+  for await (const event of run.events()) if (event.type === 'message.delta') run.cancel();
   assert.equal((await run.result()).status, 'cancelled');
 });
 test('missing backend executable fails with a terminal result', async (t) => {
@@ -184,7 +76,7 @@ test('text-only Claude keeps its own session, excludes tools and counts cache to
     adapters: [new ClaudeAdapter({ load: async () => ({ query }) })],
   });
   const session = await runtime.createSession(
-    { name: 'labeler', instructions: 'Return JSON.', textOnly: true },
+    { name: 'labeler', instructions: 'Return JSON.' },
     { backend: 'claude', workspace, model: 'alias' },
   );
   for (const message of ['label', 'revise']) {
@@ -194,13 +86,6 @@ test('text-only Claude keeps its own session, excludes tools and counts cache to
     assert.equal(r.reportedModel, 'actual');
     assert.deepEqual(r.usage, { inputTokens: 16, outputTokens: 2 });
   }
-  await assert.rejects(
-    runtime.createSession(
-      { ...session.agent, tools: [counter(() => {})] },
-      session.snapshot.options,
-    ),
-    /no tools/,
-  );
   await runtime.close();
 });
 
@@ -217,7 +102,7 @@ test('text-only Codex disables environments, rejects ambient context and enforce
       ],
     });
     const session = await runtime.createSession(
-      { name: 'reviewer', instructions: 'Review', textOnly: true },
+      { name: 'reviewer', instructions: 'Review' },
       { backend: 'codex', workspace, model: 'requested' },
     );
     const result = await session.start('Inspect', { maxOutputTokens: 10 }).result();
@@ -226,7 +111,10 @@ test('text-only Codex disables environments, rejects ambient context and enforce
       scenario === 'text' ? 'completed' : 'failed',
       JSON.stringify(result),
     );
-    if (scenario === 'text') assert.equal(result.reportedModel, 'resolved');
+    if (scenario === 'text') {
+      assert.equal(result.reportedModel, 'resolved');
+      assert.equal(session.snapshot.state.threadId, 'thread-fixture');
+    }
     await runtime.close();
   }
 });
@@ -237,7 +125,7 @@ test('Claude scopes environment overrides to each SDK child and resumes from dur
   const roots = [join(workspace, 'one'), join(workspace, 'two')];
   const run = async (root: string) => {
     const store = new FileSessionStore(join(root, 'sessions'));
-    const definition = { name: 'isolated', instructions: 'Text', textOnly: true };
+    const definition = { name: 'isolated', instructions: 'Text' };
     let calls = 0;
     const load = async () => ({
       query: async function* ({ options }: { options: Options }) {

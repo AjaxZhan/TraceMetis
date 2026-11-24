@@ -1,5 +1,8 @@
 {
-  "engine": "anyagent",
+  "prefill": "last",
+  "language": "en",
+  "details": "all",
+  "theme": "auto",
   "agent": {
     "client": "claude",
     "provider": "claude-gateway",
@@ -25,5 +28,7 @@
   },
   "budgets": {
     "presentation": { "maxInputTokens": 12000000 }
-  }
+  },
+  "concurrency": { "scan": 8, "analyses": 2 },
+  "scan": { "days": 30, "moreActionsThan": 1, "agents": ["claude-code", "codex", "cursor"] }
 }

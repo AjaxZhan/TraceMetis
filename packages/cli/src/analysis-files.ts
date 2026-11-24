@@ -3,6 +3,7 @@ import { basename, join, sep } from 'node:path';
 import {
   defaultPresentation,
   languageOf,
+  localeOf,
   parsePresentation,
   validateSessionView,
   type Action,
@@ -41,7 +42,6 @@ export const analysisPaths = (directory: string) => ({
 interface AgentRecord {
   readonly client: string;
   readonly model?: string;
-  readonly config?: string;
   readonly provider?: string;
   readonly effort?: string;
   readonly reportedModel?: string;
@@ -53,7 +53,6 @@ export interface AnalysisManifest {
   readonly format?: AgentFormat;
   readonly sourcePath?: string;
   readonly mode?: 'live';
-  /** Absent in analyses from before the choice existed, which are Chinese. */
   readonly language?: 'en' | 'zh';
   /** A stage the analysis skips is null. */
   readonly agents?: Readonly<Partial<Record<AnalysisStage, AgentRecord | null>>>;
@@ -103,7 +102,6 @@ export function agentUsage(files: Pick<AnalysisFiles, 'manifest' | 'goals'>): Ag
         stage,
         client: choice.client,
         ...pick('model'),
-        ...pick('config'),
         ...pick('provider'),
         ...pick('effort'),
         ...(reported && reported !== choice.model ? { reportedModel: reported } : {}),
@@ -286,7 +284,8 @@ export async function acceptedCards(directory: string): Promise<string> {
 
 /**
  * The analysis as an exportable view with its timeline. An unfinished analysis shows its
- * latest committed tree with the detail cards written so far.
+ * latest committed tree with the detail cards written so far. Events keep their `source`,
+ * whose `uri` is the log they were read from, usually a local file URL.
  */
 export async function analysisView(directory: string, reader?: RunReader): Promise<SessionView> {
   const run = reader ?? new RunReader(analysisPaths(directory).run);
@@ -295,9 +294,10 @@ export async function analysisView(directory: string, reader?: RunReader): Promi
   if (!last) throw new Error('The analysis has no committed batch yet');
   const { events, actions } = await run.latestInput();
   const snapshot = last.snapshot;
+  const manifest = await optional<AnalysisManifest>(analysisPaths(directory).manifest);
   const presentation =
     (await readPresentation(directory, snapshot, { events, actions })).presentation ??
-    defaultPresentation(snapshot);
+    defaultPresentation(snapshot, localeOf(manifest?.language ?? 'en'));
   const view: SessionView = {
     sessionId: snapshot.sessionId,
     events,
@@ -312,8 +312,9 @@ export async function analysisView(directory: string, reader?: RunReader): Promi
 
 /**
  * The same analysis and theme always render the same bytes, so a resumed run reproduces its
- * page and the report hash. Pages are meant to be shared: they carry no local directory or
- * log path.
+ * page and the report hash. The page leaves out model reasoning and the analysis directory's
+ * path, but embeds every other event as recorded: each event's source URI, which can be a local log
+ * path, and the tool inputs and outputs, which can name local files and contain their text.
  */
 export async function renderAnalysisPage(
   directory: string,

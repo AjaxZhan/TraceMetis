@@ -21,7 +21,7 @@ export function goalReport(
   result: GoalBatchResult,
   display: Display,
   provenance: GoalRunProvenance,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): string {
   const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
     t(key, params, language);
@@ -161,7 +161,7 @@ export function incrementalReport(
   batches: GoalBatchResult[],
   runDirectory: string,
   outDirectory: string,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ) {
   const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
     t(key, params, language);

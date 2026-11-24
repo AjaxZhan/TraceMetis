@@ -1,9 +1,6 @@
 export type JsonValue = null | boolean | number | string | JsonValue[] | JsonObject;
 export type JsonObject = { [key: string]: JsonValue };
-export type JsonSchema = Record<string, unknown>;
-export type Effect = 'read' | 'write' | 'execute';
-export type BackendId =
-  'native' | 'claude' | 'cursor' | 'codex' | 'pi' | 'codebuddy' | (string & {});
+export type BackendId = 'claude' | 'cursor' | 'codex' | 'pi' | 'codebuddy' | (string & {});
 
 export type LlmProtocol = 'chat-completions' | 'responses' | 'anthropic-messages';
 export interface LlmServiceConfig {
@@ -23,62 +20,13 @@ export interface ResolvedLlmService {
   apiKey: string;
 }
 
-export interface ToolResult {
-  content: Array<{ type: 'text'; text: string }>;
-  isError?: boolean;
-}
-export interface ToolContext {
-  signal: AbortSignal;
-  workspace: string;
-  sessionId: string;
-  runId: string;
-}
-export interface Tool {
-  name: string;
-  description: string;
-  inputSchema: JsonSchema;
-  effect: Effect;
-  execute(input: unknown, context: ToolContext): Promise<ToolResult>;
-}
-export type McpServerConfig = {
-  name: string;
-  /** Conservative by default; override only for servers you trust. */
-  effect?: Effect;
-  timeoutMs?: number;
-} & (
-  | {
-      transport: 'stdio';
-      command: string;
-      args?: string[];
-      cwd?: string;
-      env?: Record<string, string>;
-      envFrom?: string[];
-    }
-  | {
-      transport: 'http';
-      url: string;
-      /** Map HTTP header names to environment variable names. */
-      headersFromEnv?: Record<string, string>;
-    }
-);
-
-export interface PermissionPolicy {
-  mode: 'ask' | 'allow' | 'deny';
-  /** Exact canonical tool names, with deny taking precedence. */
-  allowTools?: string[];
-  denyTools?: string[];
-}
+/**
+ * An unattended agent that answers from the text it is given: sessions have no tools, MCP
+ * servers, project instructions or user interaction.
+ */
 export interface AgentDefinition {
   name: string;
   instructions: string;
-  /** Unattended analysis, limited to explicitly provided text. */
-  textOnly?: boolean;
-  tools?: Tool[];
-  mcpServers?: McpServerConfig[];
-  /** Opt into native work tools. Some harnesses retain native read capabilities; see backend contracts. */
-  builtins?: boolean;
-  /** Native loop iterations / Claude and CodeBuddy maxTurns. Other adapters reject this option. */
-  maxSteps?: number;
 }
 export interface BackendOptions {
   model?: string | undefined;
@@ -90,44 +38,16 @@ export interface BackendOptions {
 export interface SessionOptions extends BackendOptions {
   backend: BackendId;
   workspace?: string;
-  policy?: PermissionPolicy;
   requiredCapabilities?: Array<Exclude<keyof Capabilities, 'outputLimit'>>;
 }
 export interface Capabilities {
-  textOnly?: boolean;
   outputLimit?: 'request-and-result' | 'result';
-  tools: boolean;
-  mcp: boolean;
   resume: boolean;
   cancellation: boolean;
-  nativeToolApproval: boolean;
-  nativeTools: boolean;
   textStreaming: boolean;
   customModelEndpoint?: boolean;
 }
-export interface ApprovalAction {
-  tool: string;
-  input: unknown;
-  effect: Effect;
-}
-export type Interaction =
-  | {
-      kind: 'approval';
-      title: string;
-      action: ApprovalAction;
-    }
-  | {
-      kind: 'input';
-      title: string;
-      questions: Array<{
-        id: string;
-        prompt: string;
-        options?: string[] | undefined;
-        multiple?: boolean;
-      }>;
-    };
-export type InteractionReply = { approved: boolean } | { answers: Record<string, string[]> };
-export type RunStatus = 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled';
+export type RunStatus = 'running' | 'completed' | 'failed' | 'cancelled';
 export interface Usage {
   inputTokens?: number;
   outputTokens?: number;
@@ -136,15 +56,10 @@ export interface Usage {
 export type AdapterEvent =
   | { type: 'message.delta'; text: string }
   | { type: 'message.completed'; text: string }
-  | { type: 'tool.started'; callId: string; name: string; input: unknown }
-  | { type: 'tool.completed'; callId: string; name: string; result: ToolResult }
-  | { type: 'usage.updated'; usage: Usage }
-  | { type: 'notice'; message: string };
+  | { type: 'usage.updated'; usage: Usage };
 export type EventData =
   | AdapterEvent
   | { type: 'run.started'; prompt: string; backend: string }
-  | { type: 'interaction.requested'; requestId: string; interaction: Interaction }
-  | { type: 'interaction.resolved'; requestId: string }
   | { type: 'run.completed'; output: string }
   | { type: 'run.failed'; error: string }
   | { type: 'run.cancelled'; output: string };
@@ -170,20 +85,19 @@ export interface RunOptions {
   /** Includes a result-time check with mandatory reported usage. */
   maxOutputTokens?: number | undefined;
 }
-export interface AdapterContext extends ToolContext, RunOptions {
+export interface AdapterContext extends RunOptions {
+  signal: AbortSignal;
+  workspace: string;
+  sessionId: string;
+  runId: string;
   agent: AgentDefinition;
   model?: string | undefined;
   /** Resolved per-run connection; never serialize this object into state or events. */
   llm?: ResolvedLlmService | undefined;
   options: JsonObject;
-  policy: PermissionPolicy;
   state: JsonObject;
-  tools: Tool[];
   prompt: string;
   emit(event: AdapterEvent): void;
-  authorize(action: ApprovalAction): Promise<boolean>;
-  interact(interaction: Interaction): Promise<InteractionReply>;
-  callTool(name: string, input: unknown, callId?: string): Promise<ToolResult>;
   /** Persistable session state, including continuation keys but no vendor credentials or per-run bearer tokens. */
   setState(state: JsonObject): void;
 }
@@ -213,7 +127,7 @@ export interface SessionSnapshot {
   definitionHash: string;
   /** Non-secret endpoint binding: key rotation is allowed, changing endpoints requires a new session. */
   llmServiceHash?: string;
-  options: SessionOptions & { workspace: string; policy: PermissionPolicy };
+  options: SessionOptions & { workspace: string };
   createdAt: string;
   updatedAt: string;
   state: JsonObject;

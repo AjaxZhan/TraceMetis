@@ -1,67 +1,42 @@
 # Implementation roadmap
 
-This document tracks the TypeScript scaffold. The original `PLAN.md` and Python
-prototype are research history, not current implementation status.
+This document tracks implementation status and open work. Checked items are implemented
+and covered by tests; unchecked items are open.
 
-## Next milestone
+## Current state
 
-Generate an offline HTML goal tree from one explicitly supplied Claude Code or Codex
-session with one CLI command. A reader should be able to identify the task, its
-outcome and a failed or revised attempt, then open the log entry that supports
-each answer. Use [G5-C](../examples/g5c/) for development. Before tuning prompts
-or grouping rules, reserve a separate session containing a failure or change of
-approach for acceptance.
+`tracemetis analyze <format> <session.jsonl> --out <directory>` reads a Claude Code, Codex,
+Cursor or WorkBuddy log, groups its actions, labels the goal tree batch by batch with
+program checks and fix rounds, names the boxes, writes the detail cards and exports the
+offline page through AnyAgent. Every action resolves to its raw records and stays within
+one session, agent and turn; reading a full log and replaying it across an append produce
+the same ordered event and action IDs. Recovery, stable goal IDs, late evidence and live
+watching have fixture coverage with scripted model adapters, so CI needs no credentials.
 
-1. **Read events and group actions.** Claude Code and Codex source plugins and
-   deterministic action grouping are implemented. Behavioral tests exercise
-   format decoding, scope, source references and replay.
-   Every action must resolve to its raw records and stay within one session,
-   agent and turn. Reading the full log and replaying it across an append must
-   produce the same ordered event and action IDs. A partial final line becomes
-   visible once completed.
-2. **Commit and recover a single-session run.** Run the stage graph with
-   explicitly supplied services. Local storage and trajectory recovery through
-   separate CLI processes are implemented for both sources. Extend this to goal
-   snapshots and presentations. Test with recorded outputs. Start from
-   revision 1, interrupt an update and verify that the old view and cursor are
-   intact. Retry and read revision 2 through `CommittedViewReader`. In a
-   separate test, two writers starting at revision 1 must yield one commit.
-3. **Generate and check the tree and text.** Use one model provider and separate
-   stages for the goal snapshot and reader-facing text. Reject cycles, dangling
-   references and mismatched presentation revisions. Bound repairs and model
-   usage. With G5-C, review action attribution, outcome evidence and whether the
-   titles and summaries convey what happened. Record warnings and repair attempts.
-4. **Ship the offline command and evaluate it.** The command
-   `tracemetis analyze <claude-code|codex> <session.jsonl> --out <directory>` now
-   composes source/action processing, incremental ops labeling with program
-   checks and fix rounds, per-batch naming, presentation and HTML export through
-   AnyAgent. A real-model G5-C run with the earlier 8–14 action batches completes
-   all 14 batches with no remaining issues; see
-   [known issues](#known-issues-from-the-g5-c-ops-run). No real-model run of the
-   long-trajectory workflow ([MIGRATION_ZOOM.md](MIGRATION_ZOOM.md)) has been made
-   yet. Integration tests cover both source formats,
-   recovery and cancellation, plus all 128 G5-C actions in 14 batches using a
-   scripted SDK adapter. Generate the held-out session's page without manual edits. Have a
-   reader answer the milestone questions and follow the evidence links. Record
-   wrong or unsupported answers, elapsed time and model usage.
+Acceptance on real models remains open. Generate the page of a held-out session that
+contains a failure or a change of approach, without manual edits. A reader should be able
+to identify the task, its outcome and a failed or revised attempt, then open the log entry
+that supports each answer. Record wrong or unsupported answers, elapsed time and model
+usage, and check box names and results against
+[NAMES.md](../packages/cli/standards/en/incremental/NAMES.md), especially for failed
+attempts and outcomes known only from an agent's report.
 
-The [trajectory regression tests](../tests/trajectory.test.ts) exercise both
-sources and compare grouping on the full [G5-C log](../examples/g5c/raw/session.jsonl)
-with the [128 prototype actions](../examples/g5c/actions.json).
+## Evaluation
 
-Once step 1 produces inspectable actions, work on steps 2 and 3 can overlap.
-Check box names and results against [NAMES.md](../incremental/NAMES.md),
-especially for failed attempts and outcomes known only from an agent's report.
-Use recorded model responses in CI and a budgeted real-model run for acceptance.
-The goal-analysis command uses the same incremental path for complete files and
-append-only logs. Recovery, stable goal IDs, late evidence and live watching have
-fixture coverage; real-model acceptance remains a separate evaluation.
+No model evaluation runner or benchmark dataset is implemented yet. Keep it separate from
+the deterministic tests. Dimensions to measure: goal attribution, hierarchy, factual
+support, repeatability, cost, latency and reader-task accuracy. Allow defensible
+alternative goal structures rather than requiring one exact tree.
 
-## Known issues from the G5-C ops run
+Separate development fixtures from held-out traces. Record the dataset revision,
+model/provider, prompts, configuration and actual usage. Fixtures should cover multi-turn
+changes, parallel agents, failures, retries, unknown outcomes and incremental replay. CI
+uses recorded responses; live evaluations need explicit credentials and budgets.
 
-The first real-model run of the ops workflow (Claude, G5-C, 128 actions,
-14 batches) finished with every batch accepted. It exposed these problems,
-which are recorded here and not yet fixed:
+## Known issues
+
+The first real-model run of the ops workflow (Claude, 128 actions, 14 batches of the
+earlier 8–14 actions) finished with every batch accepted. It exposed these problems:
 
 - [ ] **Input token usage is not reported.** With Claude on user settings, almost
       every call reports `inputTokens=0` (output tokens look right). The
@@ -74,97 +49,69 @@ which are recorded here and not yet fixed:
       passage is not found in the cited action). Determine whether the cause is
       the quote check, the action text shown in `batch.md`, or the model's
       quoting, and whether warnings are counted per batch or for the whole tree.
-- [ ] **No parity check against the Python reference.** The TS checks
-      (`validateLabels`, `checkNames`) are ports of `check_labels.py` and
-      `names.py`. Run both on the same `labels.json` / `display.json` and
-      compare the issues they report. The long-trajectory parts were compared
-      during the port: on all 27 batches of the codex-notion zoom run, batching,
-      the folded tree, the working brief, consolidation plans and packs, and the
-      naming targets and tree match the Python output, and document facts match
-      on the G5-C log. These comparisons are not yet automated.
 - [ ] **Claude ignores the SDK system prompt on user settings.** The
       instructions are now inlined into the first prompt
       (`inlineInstructions`). Confirm whether this is an AnyAgent or SDK
       defect and remove the workaround once it is fixed upstream.
 
-The Python workflow (`incremental/*.py`, `skills/trace-goal-labeling/scripts/`,
-`panel/`, `integrations/echo_controller/`) stays in the repository as the
-reference for these comparisons; see [MIGRATION.md](MIGRATION.md) and
-[MIGRATION_ZOOM.md](MIGRATION_ZOOM.md). Its page features not yet in the web
-viewer (user-message markers, goal ordering, laying tall children side by side)
-are candidates once the held-out evaluation shows readers need them. The port
-differs from the reference in one extraction rule: `bash_reads` skips every
-token matching `^[s/].*/`, which also drops absolute paths and paths such as
-`src/…`; the TS reader skips only sed scripts and addresses.
+## Decisions
 
-## Decisions and gaps from the long-trajectory port
-
-Decisions made while porting [MIGRATION_ZOOM.md](MIGRATION_ZOOM.md):
-
-- The specification is the zoom-brief branch's files listed in
-  [MIGRATION.md](MIGRATION.md) plus MIGRATION_ZOOM.md; the Python reference and
-  standards were copied verbatim.
-- `bash_reads` skips only sed scripts and addresses (see above). On G5-C, 7
-  actions gain reads and the run has 69 document snapshots instead of 63.
+- Document reads from `cat`, `sed`, `head` and `tail` skip only sed scripts and
+  addresses, so absolute paths and paths such as `src/…` count as reads.
 - Thinking effort reaches only Claude (SDK `effort` and CLI `--effort`), CodeBuddy
   (the `--effort` of each turn's session) and the Codex command
   (`model_reasoning_effort`). Codex, Pi and Cursor through AnyAgent ignore it; a
   configured effort has the same limit.
-- Tests pin the earlier 8–14 batches with `--batch_min` / `--batch_max` so the
+- Tests pin the earlier 8–14 batches with `--batch-min` / `--batch-max` so the
   multi-batch fixtures keep their shape; the default is 22–34.
 - Goal runs and analyses with an older manifest version cannot be resumed; start
   a new output directory.
 - Only providers are named. A provider is protocol, address and API key; the
   default and each stage choose an agent, a provider (optional), a model name and
   a thinking effort (optional). A model without a provider uses the agent's own
-  login. Named model configurations were removed: a file's `models` section is
-  still read, and agents that named one take over its fields.
+  login.
 - The four configurable stages are `label`, `organize`, `name` and `present`.
   Extracting actions from the log is mechanical and has no agent. User-turn
   decisions belong to `label`. Presentation is a stage, so `analyze` configures
   it like the others.
-- Settings stay in `~/.tracemetis/config.json` rather than a new `settings.json`;
-  the Settings page and `tracemetis config` edit the same file. Old fields
-  (`labeler`, `label_model`, `service`, `label_service`, `services`) are migrated
-  on read, and the next write saves the new form.
+- Settings stay in `~/.tracemetis/config.json`; the Settings page and
+  `tracemetis config` edit the same file. Fields of unreleased development
+  versions (`labeler`, `label_model`, `service`, `label_service`, `services`,
+  `models`) are rejected as unknown; the retired `reviewer`, `review_service`,
+  `review_model` and `engine` are ignored.
+- `analyze` always runs its stages through AnyAgent, because presentation needs
+  multi-turn conversations. `analyze-goals --engine cli` can still label through
+  the Claude or Codex command, one process per call; there is no saved engine
+  setting.
+- AnyAgent sessions are text-only. An agent is a name and instructions; every
+  backend runs without tools, MCP servers or project memory, and a run fails if the
+  backend asks for a tool.
 - A provider and its model are taken together from the first layer that sets
   either (stage flag, shared flag, saved stage, saved default), so
   `--model claude-opus-5.5` alone runs on the agent's own login. The agent and
-  the effort are each layered on their own. `--services <file>` and `--service`
-  were removed; providers come only from the configuration file.
+  the effort are each layered on their own. Providers come only from the
+  configuration file.
+- Command-line flags are kebab-case (`--batch-min`, `--label-model`).
 - Resume compares each stage's agent, model, provider, effort and endpoint, not
-  service names, so analyses started with model configurations still resume.
+  service names.
 - A configured effort replaces every effort the pipeline would send for that
   stage; without it the pipeline's per-request efforts apply.
 - Model names are free text. **Discover models** lists `GET /v1/models` (Anthropic
   or bearer authentication) only as a suggestion.
 - Live trees mark only what the last batch changed: new boxes green, updated ones
-  blue, with the highlight animation settling on that color. The per-box
-  in-progress spinner was removed.
+  blue, with the highlight animation settling on that color.
 
-Gaps:
+## Gaps
 
 - [ ] No real-model run of the long-trajectory workflow: the cost and speed of
       high effort on labeling and consolidation, and whether 240 seconds per call
       is enough, are unverified.
-- [ ] The Python live page (`run.py --follow` / `--render`) and
-      `compare_zoom.py` were not ported; the web app replaces the first, and
-      parity runs used ad-hoc scripts.
-- [ ] Parity scripts are not in the repository or CI (see
-      [No parity check](#known-issues-from-the-g5-c-ops-run)).
-- [ ] The new Settings page, agent strip and change marks were checked by
-      typecheck, build and tests only, not in a browser.
+- [ ] The Settings page, agent strip and change marks were checked by typecheck,
+      build and tests only, not in a browser.
 - [ ] Discovery of models was tested against a local server, not against real
       Anthropic, OpenAI or LiteLLM gateways.
 - [ ] Progress is reported per step within a batch (grouping, organizing,
       naming), not per model token or per fix round.
-- [ ] Remove `panel/`'s direct `@cursor/sdk` dependency. `panel/` is its own npm
-      package outside the workspaces, and `run.mjs` calls the SDK directly, so a
-      second copy is installed besides the one `@grok/agent-sdk` brings in.
-      Retire `panel/` once `tracemetis.presentation-details` replaces it, or run
-      its three turns through AnyAgent. `integrations/echo_controller/provider.py`
-      runs `panel/run.mjs` and checks for `panel/node_modules/@cursor/sdk`, so it
-      changes in the same step.
 
 ## Foundation
 
@@ -189,17 +136,17 @@ Gaps:
 
 ## First offline vertical slice
 
-- [x] Claude Code and Codex source adapters preserving raw evidence references.
+- [x] Claude Code, Codex, Cursor and WorkBuddy source adapters preserving raw evidence references.
 - [x] Claude/Codex CLI model clients with isolated contexts, cancellation, reported
       usage accounting, output checks and model-call budgets.
 - [x] Deterministic action grouping.
 - [x] In-memory intent extraction and action association for independent session checks.
-- [x] Ops-based incremental labeling with program checks and bounded fix rounds
-      ([MIGRATION.md](MIGRATION.md)). The `analyze-goals` command runs one ops call
+- [x] Ops-based incremental labeling with program checks and bounded fix rounds.
+      The `analyze-goals` command runs one ops call
       per batch, user-turn decisions and per-batch naming, with full prefix
       snapshots, change provenance and per-round audit records for both complete
       and growing logs. The independent reviewer was removed.
-- [x] Long-trajectory labeling ([MIGRATION_ZOOM.md](MIGRATION_ZOOM.md)): 22–34
+- [x] Long-trajectory labeling: 22–34
       action batches with quiet probes weighted, a folded tree and working brief
       of constant size, document outlines and snapshots rebuilt from the log,
       `reopen` and `brief` ops, pending expiry, single-call consolidation with
@@ -228,7 +175,7 @@ Gaps:
 - [ ] Add a second model provider and an independently packaged plugin.
 - [ ] Multi-turn and child-agent fixtures with explicit causal links.
 - [ ] English/Chinese presentation policies and evaluations.
-- [ ] Establish a supported runtime/platform matrix and release/license policy.
+- [ ] Establish a supported runtime/platform matrix and release policy.
 - [ ] Verify packed-package installation before the first npm publication.
 
 ## Incremental operation

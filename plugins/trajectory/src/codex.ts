@@ -39,7 +39,7 @@ const AGENT_TOOLS: Readonly<Record<string, string>> = {
 function agentCall(
   name: string,
   args: JsonValue | undefined,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): string {
   const a = typeof args === 'string' && args.startsWith('{') ? record(toolArguments(args)) : {};
   const who = String(a.task_name || a.nickname || a.target || a.agent_role || '');
@@ -79,7 +79,7 @@ function response(
   item: JsonObject,
   offset: number,
   root: string | undefined,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): Observation[] {
   const native = string(item.id);
   const key = native ? 'response:' + encodeURIComponent(native) : 'byte:' + offset;

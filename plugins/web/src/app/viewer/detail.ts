@@ -741,14 +741,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
   const pending =
     card &&
     ctx.pending?.has(card.target.id) &&
-    h(
-      'span',
-      { class: 'chip pending' },
-      ctx.pendingLabel ??
-        ((ctx.presentation?.locale ?? '').toLowerCase().startsWith('zh')
-          ? '详情生成中'
-          : 'Writing details'),
-    );
+    h('span', { class: 'chip pending' }, ctx.pendingLabel ?? 'Writing details');
   /** Until its card is written, a block shows the facts the tree records for it. */
   const written = !!card?.sections.length;
   const write = writeButton(card, ctx);

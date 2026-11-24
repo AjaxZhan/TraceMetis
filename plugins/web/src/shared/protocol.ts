@@ -185,8 +185,6 @@ export interface AgentUsage {
   readonly client: string;
   /** Requested model; absent means the agent's default. */
   readonly model?: string;
-  /** Named model configuration it came from, in analyses started before they were removed. */
-  readonly config?: string;
   readonly provider?: string;
   readonly effort?: string;
   /** Model the backend reported for its calls, when it differs from or fills in `model`. */
@@ -231,7 +229,7 @@ export interface AnalysisSummary {
   readonly details?: { readonly done: number; readonly total: number; readonly failed: number };
   /** Agents and models of the stages this analysis runs. */
   readonly agents?: readonly AgentUsage[];
-  /** Language of its reader text; analyses from before the choice existed are Chinese. */
+  /** Language of its reader text; absent when the analysis did not record one. */
   readonly language?: Language;
   /** This service process runs it and can stop it. */
   readonly managed: boolean;
@@ -445,7 +443,7 @@ export interface ConfigOption {
 }
 
 export interface ConfigIssue {
-  /** `engine`, `agent.<field>`, `stages.<stage>.<field>` or `providers.<name>[.<field>]`. */
+  /** `agents`, `agent.<field>`, `stages.<stage>.<field>` or `providers.<name>[.<field>]`. */
   readonly field: string;
   readonly message: string;
 }
@@ -514,7 +512,6 @@ export interface CleanUpResult {
 export interface ConfigView {
   readonly path: string;
   readonly exists: boolean;
-  readonly engine?: string;
   /** Unset means `last`. */
   readonly prefill?: Prefill;
   /** Default language of new analyses; unset means English. */
@@ -546,7 +543,6 @@ export interface ConfigView {
       readonly maxDays: number;
       readonly moreActionsThan: number;
     };
-    readonly engines: readonly ConfigOption[];
     readonly agents: readonly ConfigOption[];
     readonly protocols: readonly ConfigOption[];
     readonly efforts: readonly ConfigOption[];
@@ -565,7 +561,6 @@ export interface ProviderInput {
 }
 
 export interface ConfigInput {
-  readonly engine?: string;
   readonly prefill?: Prefill;
   readonly language?: Language;
   readonly details?: DetailsSetting;

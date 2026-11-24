@@ -81,7 +81,7 @@ function canon(v: unknown): string {
     isRow(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x,
   );
 }
-function checkText(o: Row, language: MessageLanguage = 'zh') {
+function checkText(o: Row, language: MessageLanguage = 'en') {
   const bad = ['name', 'summary', 'why', 'progress'].filter(
     (k) => o[k] != null && typeof o[k] !== 'string',
   );
@@ -90,7 +90,7 @@ function checkText(o: Row, language: MessageLanguage = 'zh') {
 }
 
 /** 116 / [116, 117] / "88-91,96" → [88, 89, 90, 91, 96] */
-export function parseActions(spec: unknown, language: MessageLanguage = 'zh'): number[] {
+export function parseActions(spec: unknown, language: MessageLanguage = 'en'): number[] {
   if (typeof spec === 'boolean' || spec == null) return [];
   if (typeof spec === 'number') return [spec];
   if (Array.isArray(spec)) return spec.flatMap((item) => parseActions(item, language));
@@ -124,7 +124,7 @@ export function ranges(nums: Iterable<number>): string {
 /** Operations from the answer: ```ops / ```jsonl / ```json blocks, else lines starting with {"op". */
 export function parseOps(
   answer: string,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): { ops: unknown[]; errors: string[] } {
   let blocks = [...answer.matchAll(/```[ \t]*(?:ops|jsonl|json)?[ \t]*\n([\s\S]*?)```/gu)].map(
     (m) => m[1]!,
@@ -182,7 +182,7 @@ function short(o: unknown) {
   return s.length <= 160 ? s : s.slice(0, 157) + '…';
 }
 
-const ROOT_LOCKED = (id: string, language: MessageLanguage = 'zh') =>
+const ROOT_LOCKED = (id: string, language: MessageLanguage = 'en') =>
   t('ops.rootLocked.1', { id }, language);
 
 export class GoalTree {
@@ -207,7 +207,7 @@ export class GoalTree {
     L: Partial<WorkingLabels> = {},
     S: WorkingState = {},
     used: Iterable<string> = [],
-    language: MessageLanguage = 'zh',
+    language: MessageLanguage = 'en',
   ) {
     this.language = language;
     for (const g of L.goals ?? []) this.load(g, this.goals);
@@ -834,7 +834,7 @@ export class GoalTree {
 
 // ---------- compact view for the labeler ----------
 
-function evOne(e: unknown, language: MessageLanguage = 'zh'): string {
+function evOne(e: unknown, language: MessageLanguage = 'en'): string {
   if (!isRow(e)) return oneLine(e);
   const src = e.material
     ? t('ops.src.2', { material: text(e.material) }, language)
@@ -842,7 +842,7 @@ function evOne(e: unknown, language: MessageLanguage = 'zh'): string {
   const q = oneLine(e.quote);
   return q ? `${src}${punct(language).quote(q)}` : src;
 }
-const evText = (ev: unknown, language: MessageLanguage = 'zh') =>
+const evText = (ev: unknown, language: MessageLanguage = 'en') =>
   Array.isArray(ev) ? ev.map((e) => evOne(e, language)).join(punct(language).semi) : '';
 
 /** Files written by a grouped Write/Edit action, from its description. */
@@ -948,7 +948,7 @@ function evidenceCapped(
   evs: unknown[],
   capHead = 1,
   capTail = 4,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): string[] {
   const n = evs.length;
   if (n <= capHead + capTail + 1) return evs.map((e, j) => `  ${j + 1}. ${evOne(e, language)}`);
@@ -1287,7 +1287,7 @@ const LIST_CODE: Record<ActionList, LabelIssueCode> = {
 export function narrowIssue(
   x: LabelIssue,
   actions: readonly number[],
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): LabelIssue {
   return x.list ? { ...x, actions, problem: LIST_TEXT[x.list](actions, language) } : x;
 }
@@ -1295,7 +1295,7 @@ export function narrowIssue(
 export function checkLabels(
   actions: readonly Action[],
   L: WorkingLabels,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): LabelIssue[] {
   const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
     t(key, params, language);
@@ -1490,7 +1490,7 @@ export function validateLabels(
   changes: readonly Row[],
   last: boolean,
   previousIds: ReadonlySet<string>,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): { hard: string[]; soft: string[] } {
   const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
     t(key, params, language);
@@ -1571,7 +1571,7 @@ export function labelsToSnapshot(
   L: WorkingLabels,
   actions: readonly Action[],
   scope: SnapshotScope,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): { snapshot: GoalSnapshot; warnings: string[] } {
   const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
     t(key, params, language);

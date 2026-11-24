@@ -43,7 +43,7 @@ test('locale Markdown has no trailing whitespace an editor would strip', () => {
   assert.deepEqual(bad, []);
 });
 
-test('every workspace catalog covers all zh keys in en with matching placeholders and no unintended Han', () => {
+test('every workspace catalog covers all en keys in zh with matching placeholders and no unintended Han', () => {
   for (const pkg of [
     'packages/core',
     'packages/cli',
@@ -51,8 +51,8 @@ test('every workspace catalog covers all zh keys in en with matching placeholder
     'plugins/trajectory',
   ]) {
     const src = readFileSync(join(root, pkg, 'src/locales.gen.ts'), 'utf8');
-    const zhBlock = src.split('const zh = {')[1]!.split('\n};')[0]!;
-    const enBlock = src.split('  en: {')[1]!.split('\n  },')[0]!;
+    const enBlock = src.split('const en = {')[1]!.split('\n};')[0]!;
+    const zhBlock = src.split('  zh: {')[1]!.split('\n  },')[0]!;
     const parse = (b: string) =>
       Object.fromEntries(
         [...b.matchAll(/^\s+"([^"]+)":\s*("(?:\\.|[^"\\])*")/gm)].map((m) => [
@@ -60,17 +60,17 @@ test('every workspace catalog covers all zh keys in en with matching placeholder
           JSON.parse(m[2]!) as string,
         ]),
       );
-    const zh = parse(zhBlock),
-      en = parse(enBlock);
-    for (const [k, v] of Object.entries(zh)) {
-      assert.ok(Object.hasOwn(en, k), `${pkg}: missing en key ${k}`);
+    const en = parse(enBlock),
+      zh = parse(zhBlock);
+    for (const [k, v] of Object.entries(en)) {
+      assert.ok(Object.hasOwn(zh, k), `${pkg}: missing zh key ${k}`);
       if (k !== 'language-rule') {
-        assert.ok(!HAN.test(en[k]!), `${pkg}: unexpected Han characters in en[${k}]`);
+        assert.ok(!HAN.test(v), `${pkg}: unexpected Han characters in en[${k}]`);
       }
       if (k !== 'names.limits' && k !== 'stages.displayLimits' && k !== 'language-rule') {
         const ph = (s: string) =>
           [...new Set([...s.matchAll(/\{(\w+)\}/gu)].map((x) => x[1]!))].sort();
-        assert.deepEqual(ph(en[k]!), ph(v), `${pkg}: placeholder mismatch on ${k}`);
+        assert.deepEqual(ph(v), ph(zh[k]!), `${pkg}: placeholder mismatch on ${k}`);
       }
     }
   }
@@ -107,19 +107,19 @@ test('bundled English standards cover all 5 files, swap OPS sections cleanly, an
   }
 });
 
-test('standards come from the language directory, else zh, else a flat directory', async (t) => {
+test('standards come from the language directory, else en, else a flat directory', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'standards-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const put = (path: string, text: string) => {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);
   };
-  for (const name of standardFiles) put(join('zh', name), 'zh ' + name);
-  put(join('en', 'GOAL_DEFINITION.md'), 'en definition');
-  const en = await readStandards(dir, 'en');
-  assert.equal(en['GOAL_DEFINITION.md'], 'en definition');
-  assert.equal(en['incremental/OPS.md'], 'zh incremental/OPS.md');
-  assert.equal((await readStandards(dir))['GOAL_DEFINITION.md'], 'zh GOAL_DEFINITION.md');
+  for (const name of standardFiles) put(join('en', name), 'en ' + name);
+  put(join('zh', 'GOAL_DEFINITION.md'), 'zh definition');
+  const zh = await readStandards(dir, 'zh');
+  assert.equal(zh['GOAL_DEFINITION.md'], 'zh definition');
+  assert.equal(zh['incremental/OPS.md'], 'en incremental/OPS.md');
+  assert.equal((await readStandards(dir))['GOAL_DEFINITION.md'], 'en GOAL_DEFINITION.md');
 
   const flat = join(dir, 'flat');
   for (const name of standardFiles) put(join('flat', name), 'flat ' + name);

@@ -54,18 +54,6 @@ const options: ConfigView['options'] = {
         'CodeBuddy Code. Uses your CodeBuddy login, or a provider with the Chat Completions API.',
     },
   ],
-  engines: [
-    {
-      id: 'anyagent',
-      label: 'AnyAgent',
-      description: 'Runs the agent through the AnyAgent SDK and supports model providers.',
-    },
-    {
-      id: 'cli',
-      label: 'Agent command',
-      description: 'Calls the claude or codex command directly; no model providers.',
-    },
-  ],
   protocols: [
     {
       id: 'anthropic-compatible',
@@ -152,7 +140,7 @@ function issues(config: UserConfig): ConfigIssue[] {
   }
   if (!result.length)
     try {
-      resolveAgents(config, {}, config.engine ?? 'anyagent');
+      resolveAgents(config);
     } catch (error) {
       result.push({ field: 'agents', message: (error as Error).message });
     }
@@ -164,7 +152,6 @@ export async function configView(path: string): Promise<ConfigView> {
   return {
     path,
     exists: await exists(path),
-    ...(config.engine ? { engine: config.engine } : {}),
     ...(config.prefill ? { prefill: config.prefill } : {}),
     ...(config.language ? { language: config.language } : {}),
     ...(config.details ? { details: config.details } : {}),
@@ -239,7 +226,6 @@ export async function saveConfigView(path: string, input: ConfigInput): Promise<
     else
       for (const [name, value] of Object.entries(input.scan))
         if (value !== undefined) apply(config, 'scan.' + name, value);
-    if (input.engine) apply(config, 'engine', input.engine);
     if (input.prefill) apply(config, 'prefill', input.prefill);
     if (input.language) apply(config, 'language', input.language);
     if (input.details) apply(config, 'details', input.details);

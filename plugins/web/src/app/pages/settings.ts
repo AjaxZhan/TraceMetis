@@ -39,7 +39,6 @@ import { LANGUAGE_OPTIONS } from './start.js';
 
 /** The default and stage rows are the agents table's. Providers save on their own. */
 interface Draft extends AgentRows {
-  engine: string;
   /** Empty means `last`, the default. */
   prefill: string;
   /** Empty means English, the default. */
@@ -159,7 +158,6 @@ function budgetsOf(draft: Draft): Budgets {
 
 function draftOf(view: ConfigView): Draft {
   return {
-    engine: view.engine ?? '',
     prefill: view.prefill ?? '',
     language: view.language ?? '',
     details: view.details ?? '',
@@ -195,16 +193,12 @@ function concurrencyOf(draft: Draft): Concurrency {
   );
 }
 
-const opt = (value: string) => value.trim() || undefined;
-
 /** The draft over the saved providers, whose keys stay as stored. */
 function inputOf(draft: Draft, view: ConfigView): ConfigInput {
-  const engine = opt(draft.engine);
   const prefill = draft.prefill === 'last' || draft.prefill === 'settings' ? draft.prefill : '';
   const language = draft.language === 'en' || draft.language === 'zh' ? draft.language : '';
   const details = draft.details === 'all' || draft.details === 'none' ? draft.details : '';
   return {
-    ...(engine ? { engine } : {}),
     ...(prefill ? { prefill } : {}),
     ...(language ? { language } : {}),
     ...(details ? { details } : {}),
@@ -253,7 +247,6 @@ function problems(
 function preview(draft: Draft, view: ConfigView, theme: Theme): string {
   const input = inputOf(draft, view);
   const out: Record<string, unknown> = {};
-  if (input.engine) out.engine = input.engine;
   if (input.prefill) out.prefill = input.prefill;
   if (input.language) out.language = input.language;
   if (input.details) out.details = input.details;
@@ -304,7 +297,6 @@ function highlighted(json: string): Child[] {
 }
 
 const isDefault = (d: Draft) =>
-  !d.engine &&
   !d.prefill &&
   !d.language &&
   !d.details &&
@@ -367,12 +359,11 @@ export function openSettings(ctx: AppContext, section?: string) {
     'Retry',
   );
   const RESTORED =
-    'the scan range, the scan and analysis concurrency, what new analyses propose, their language and detail cards, the default and each stage’s agent, provider, model and effort, the budgets and the engine';
+    'the scan range, the scan and analysis concurrency, what new analyses propose, their language and detail cards, the default and each stage’s agent, provider, model and effort, and the budgets';
   function restoreDefaults() {
     if (!draft) return;
     for (const c of CONCURRENCY_NAMES) draft.concurrency[c] = '';
     draft.scan = { days: '', moreActionsThan: '', agents: [...AGENT_FORMATS] };
-    draft.engine = '';
     draft.prefill = '';
     draft.language = '';
     draft.details = '';
@@ -811,7 +802,6 @@ export function openSettings(ctx: AppContext, section?: string) {
     if (!draft || !view) return;
     const d = draft;
     const v = view;
-    const opened = (selector: string) => !!body.querySelector<HTMLDetailsElement>(selector)?.open;
     pathNote.textContent = v.path;
     agentsHolder = h('div');
     renderAgents();
@@ -917,16 +907,6 @@ export function openSettings(ctx: AppContext, section?: string) {
           choices(DETAIL_OPTIONS, d.details, 'all', (x) => (d.details = x)),
         ),
         agentsHolder,
-        h(
-          'details',
-          { class: 'advanced', open: opened('details.advanced') },
-          h('summary', null, 'Advanced'),
-          field(
-            'Engine for analyze-goals',
-            'The complete analyze command and this web service always use AnyAgent.',
-            choices(v.options.engines, d.engine, 'anyagent', (x) => (d.engine = x)),
-          ),
-        ),
       ),
       h(
         'section',

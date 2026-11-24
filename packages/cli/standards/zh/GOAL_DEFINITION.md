@@ -1,7 +1,6 @@
 # 目标的定义（统一认知用）
 
-状态：草案 v3，2026-11-16，由 v2 去掉画面和展开的部分而来。与具体 trace、具体 skill 无关。
-理论出处见 [docs/theory/GOAL_THEORY.md](docs/theory/GOAL_THEORY.md)。
+与具体 trace、具体 skill 无关。理论出处见 [docs/theory/GOAL_THEORY.md](../../../../docs/theory/GOAL_THEORY.md)。
 
 本文里几个词的意思：
 

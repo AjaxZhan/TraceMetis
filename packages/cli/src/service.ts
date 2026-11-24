@@ -87,14 +87,14 @@ export function openBrowser(url: string): void {
   }
 }
 
-const serveUsage = `Usage: tracemetis serve [--port 8765] [--host 127.0.0.1] [--open] [--rotate_token] [--work_dir <directory>]
+const serveUsage = `Usage: tracemetis serve [--port 8765] [--host 127.0.0.1] [--open] [--rotate-token] [--work-dir <directory>]
 
 Starts the local TraceMetis service and prints the address of its web app. The app lists your
 agent sessions, runs analyses and shows each goal tree as it is built. Everything stays on
 this computer. Press Ctrl+C to stop; running analyses keep their progress and can be resumed.
 
-The address carries an access token saved in <work_dir>/web-token, so it keeps working across
-restarts. --rotate_token replaces the token; pages opened with the old address must open the
+The address carries an access token saved in <work-dir>/web-token, so it keeps working across
+restarts. --rotate-token replaces the token; pages opened with the old address must open the
 new one.
 `;
 
@@ -112,8 +112,8 @@ export async function runServe(
         port: { type: 'string' },
         host: { type: 'string' },
         open: { type: 'boolean' },
-        rotate_token: { type: 'boolean' },
-        work_dir: { type: 'string' },
+        'rotate-token': { type: 'boolean' },
+        'work-dir': { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -131,9 +131,9 @@ export async function runServe(
     output.stderr(serveUsage);
     return 2;
   }
-  const workDirectory = v.work_dir ? resolve(v.work_dir) : defaultWorkDirectory();
+  const workDirectory = v['work-dir'] ? resolve(v['work-dir']) : defaultWorkDirectory();
   const running = await readService(workDirectory);
-  if (running && v.rotate_token) {
+  if (running && v['rotate-token']) {
     output.stderr(
       `TraceMetis is already running (process ${running.pid}). Stop it before rotating the access token.\n`,
     );
@@ -158,7 +158,7 @@ export async function runServe(
       port,
       fallback: v.port === undefined,
       ...(v.host ? { host: v.host } : {}),
-      token: await webToken(workDirectory, v.rotate_token === true),
+      token: await webToken(workDirectory, v['rotate-token'] === true),
     });
   } catch (error) {
     await workbench.close();
@@ -177,9 +177,9 @@ export async function runServe(
       (v.host && !['127.0.0.1', 'localhost', '::1'].includes(v.host)
         ? `Listening on ${v.host}: anyone with this address can use the service.\n`
         : 'The address works on this computer only, and nothing is uploaded.\n') +
-      (v.rotate_token
+      (v['rotate-token']
         ? 'The access token is new; pages opened with the old address must open this one.\n'
-        : 'The address keeps working after restarts; "tracemetis serve --rotate_token" replaces it.\n') +
+        : 'The address keeps working after restarts; "tracemetis serve --rotate-token" replaces it.\n') +
       'Press Ctrl+C to stop.\n',
   );
   if (v.open) openBrowser(server.loginUrl);

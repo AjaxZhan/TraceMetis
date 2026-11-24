@@ -201,7 +201,7 @@ export function swapSections(text: string, replacement: string): string {
 export function labelingSystem(
   documents: LabelingDocuments,
   materials: Readonly<Record<string, string>> = {},
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): string {
   const docs: [string, string][] = [
     ['INCREMENTAL.md', swapSections(documents['INCREMENTAL.md'], documents['OPS.md'])],
@@ -224,7 +224,7 @@ export function actionLine(
   a: Action,
   n: number,
   writes: readonly string[] = actionWrites(a.description),
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): string {
   const clock = a.startedAt ? /T(\d\d:\d\d:\d\d)/u.exec(a.startedAt)?.[1] : undefined;
   let tag: string, body: string;
@@ -395,7 +395,7 @@ export function batchView(input: ViewInput, tree: GoalTree, userNotes: readonly 
   );
 }
 
-// ---------- user turns (user_turn.py) ----------
+// ---------- user turns ----------
 
 const TURN_SYSTEM = t('incremental/turn-system');
 
@@ -542,7 +542,7 @@ function renderExistingRoots(
 function renderRecentDialogue(
   actions: readonly Action[],
   n: number,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): string {
   const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
     t(key, params, language);
@@ -583,7 +583,7 @@ function renderRecentDialogue(
 function renderRecentNonQuiet(
   input: ViewInput,
   n: number,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): string {
   let lastUser = 0;
   for (let i = n - 1; i >= 1; i--) {

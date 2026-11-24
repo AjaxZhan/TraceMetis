@@ -31,9 +31,6 @@ const CALL_TIMEOUT_MS = 240_000;
 /** Already labeled actions shown before each batch. */
 const CONTEXT = 6;
 
-/** A stage's choice as manifests record it; older ones name a model configuration. */
-type RecordedAgent = AgentChoice & { readonly config?: string };
-
 function serviceHash(bindings: unknown) {
   return createHash('sha256').update(JSON.stringify(bindings)).digest('hex');
 }
@@ -49,15 +46,15 @@ export const agentFlags = {
   ...stageFlags('name'),
 } as const;
 
-/** `--<stage>_agent`, `_provider`, `_model` and `_effort`. */
+/** `--<stage>-agent`, `-provider`, `-model` and `-effort`. */
 export function stageFlags<S extends string>(stage: S) {
   const flag = { type: 'string' } as const;
   return {
-    [`${stage}_agent`]: flag,
-    [`${stage}_provider`]: flag,
-    [`${stage}_model`]: flag,
-    [`${stage}_effort`]: flag,
-  } as Record<`${S}_${'agent' | 'provider' | 'model' | 'effort'}`, typeof flag>;
+    [`${stage}-agent`]: flag,
+    [`${stage}-provider`]: flag,
+    [`${stage}-model`]: flag,
+    [`${stage}-effort`]: flag,
+  } as Record<`${S}-${'agent' | 'provider' | 'model' | 'effort'}`, typeof flag>;
 }
 
 /** One stage's flags, or the defaults' with an empty prefix. */
@@ -77,9 +74,9 @@ export function agentOverride(flags: Readonly<Record<string, unknown>>, prefix =
 export function agentOverrides(flags: Readonly<Record<string, unknown>>) {
   return {
     default: agentOverride(flags),
-    label: agentOverride(flags, 'label_'),
-    organize: agentOverride(flags, 'organize_'),
-    name: agentOverride(flags, 'name_'),
+    label: agentOverride(flags, 'label-'),
+    organize: agentOverride(flags, 'organize-'),
+    name: agentOverride(flags, 'name-'),
   };
 }
 
@@ -111,41 +108,41 @@ export async function runGoalAnalysis(
         resume: { type: 'boolean' },
         finish: { type: 'boolean' },
         watch: { type: 'boolean' },
-        poll_ms: { type: 'string', default: '1000' },
+        'poll-ms': { type: 'string', default: '1000' },
         material: { type: 'string', multiple: true },
         out: { type: 'string' },
-        run_dir: { type: 'string' },
-        standards_dir: { type: 'string' },
-        state_dir: { type: 'string' },
+        'run-dir': { type: 'string' },
+        'standards-dir': { type: 'string' },
+        'state-dir': { type: 'string' },
         ...agentFlags,
         engine: { type: 'string' },
         rounds: { type: 'string', default: '3' },
-        no_names: { type: 'boolean' },
-        no_reorg: { type: 'boolean' },
-        compact_window: { type: 'string', default: '36' },
-        batch_min: { type: 'string', default: '22' },
-        batch_max: { type: 'string', default: '34' },
+        'no-names': { type: 'boolean' },
+        'no-reorg': { type: 'boolean' },
+        'compact-window': { type: 'string', default: '36' },
+        'batch-min': { type: 'string', default: '22' },
+        'batch-max': { type: 'string', default: '34' },
         language: { type: 'string' },
       },
     });
     const [format, input] = parsed.positionals;
     const flags = parsed.values;
     const config = host.configuration ?? (await readConfig());
-    const engine = flags.engine ?? config.engine ?? 'anyagent';
+    const engine = flags.engine ?? 'anyagent';
     if (engine !== 'cli' && engine !== 'anyagent')
       throw new Error('engine must be anyagent or cli');
     const { stages, services } =
       host.agents ?? resolveAgents(config, agentOverrides(flags), engine);
     const rounds = Number(flags.rounds);
-    const pollMs = Number(flags.poll_ms);
-    const compactWindow = Number(flags.compact_window);
-    const reorg = !flags.no_reorg;
-    const batch = { min: Number(flags.batch_min), max: Number(flags.batch_max) };
+    const pollMs = Number(flags['poll-ms']);
+    const compactWindow = Number(flags['compact-window']);
+    const reorg = !flags['no-reorg'];
+    const batch = { min: Number(flags['batch-min']), max: Number(flags['batch-max']) };
     if (
       parsed.positionals.length !== 2 ||
       !input ||
       !flags.out ||
-      (flags.resume && !flags.run_dir) ||
+      (flags.resume && !flags['run-dir']) ||
       (flags.watch && flags.finish) ||
       !Number.isSafeInteger(pollMs) ||
       pollMs < 1 ||
@@ -162,13 +159,13 @@ export async function runGoalAnalysis(
       (flags.language !== undefined && !isLanguage(flags.language))
     ) {
       output.stderr(
-        `Usage: tracemetis analyze-goals <${FORMAT_USAGE}> <trace.jsonl> --out <session.goals.json> [--standards_dir <repo>] [--engine cli|anyagent] [--agent claude|codex|pi|cursor|codebuddy] [--provider <name>] [--model <model>] [--effort low|medium|high] [--<label|organize|name>_{agent,provider,model,effort} <value>] [--watch | --finish] [--language en|zh] [--material <reference.md>] [--rounds 3] [--no_names] [--no_reorg] [--compact_window 36] [--batch_min 22] [--batch_max 34] [--run_dir <directory>] [--state_dir <directory>] [--resume]\n`,
+        `Usage: tracemetis analyze-goals <${FORMAT_USAGE}> <trace.jsonl> --out <session.goals.json> [--standards-dir <repo>] [--engine cli|anyagent] [--agent claude|codex|pi|cursor|codebuddy] [--provider <name>] [--model <model>] [--effort low|medium|high] [--<label|organize|name>-{agent,provider,model,effort} <value>] [--watch | --finish] [--language en|zh] [--material <reference.md>] [--rounds 3] [--no-names] [--no-reorg] [--compact-window 36] [--batch-min 22] [--batch-max 34] [--run-dir <directory>] [--state-dir <directory>] [--resume]\n`,
       );
       return 2;
     }
     const out = resolve(flags.out);
     const stamp = new Date().toISOString().replaceAll(':', '-');
-    const runDirectory = resolve(flags.run_dir ?? join(dirname(out), 'goal-runs', stamp));
+    const runDirectory = resolve(flags['run-dir'] ?? join(dirname(out), 'goal-runs', stamp));
     // Refuse to overwrite a prior run: raw calls and rounds are the audit trail.
     await mkdir(dirname(runDirectory), { recursive: true });
     if (!flags.resume) await mkdir(runDirectory);
@@ -196,7 +193,7 @@ export async function runGoalAnalysis(
         throw new Error('Duplicate reference document name ' + name);
       materials[name] = await readFile(path, 'utf8');
     }
-    // A resumed run keeps its language; runs from before the choice existed are Chinese.
+    // A resumed run keeps its language.
     const savedLanguage = flags.resume
       ? (
           (await savedJson(join(runDirectory, 'manifest.json'))) as
@@ -204,17 +201,16 @@ export async function runGoalAnalysis(
         )?.language
       : undefined;
     const language: Language =
-      (flags.language as Language | undefined) ??
-      (flags.resume ? (savedLanguage ?? 'zh') : (config.language ?? 'en'));
+      (flags.language as Language | undefined) ?? savedLanguage ?? config.language ?? 'en';
     const locale = localeOf(language);
     const standards = goalStandards(
-      await readStandards(flags.standards_dir, language),
+      await readStandards(flags['standards-dir'], language),
       materials,
       language,
     );
     const { names, definition, ops } = standards;
     const system = standards.system + languageRule(locale);
-    const naming = !flags.no_names;
+    const naming = !flags['no-names'];
     // Each budget applies to one caller: the user-turn and labeler calls of a batch, or its naming.
     const context: SessionStageContext = {
       runId: 'goals/' + stamp,
@@ -236,7 +232,7 @@ export async function runGoalAnalysis(
           client,
           role,
           services,
-          ...(flags.state_dir ? { stateDirectory: resolve(flags.state_dir) } : {}),
+          ...(flags['state-dir'] ? { stateDirectory: resolve(flags['state-dir']) } : {}),
           ...(choice.service ? { service: choice.service } : {}),
           ...(choice.effort ? { effort: choice.effort } : {}),
           async onStart(request, prompt) {
@@ -337,46 +333,20 @@ export async function runGoalAnalysis(
       ),
       systemHash: digest(system),
       namesHash: digest(names),
-      ...(language === 'zh' ? {} : { language }),
+      language,
     };
     if (flags.resume) {
       const saved = (await savedJson(join(runDirectory, 'manifest.json'))) as
-        | (Omit<typeof manifest, 'agents'> & { agents?: Record<string, RecordedAgent | null> })
-        | undefined;
+        typeof manifest | undefined;
+      if (saved && !saved.language)
+        throw new Error(
+          'Goal runs made before runs recorded their language cannot be resumed; start this one again in a new run directory',
+        );
       if (saved && saved.version !== manifest.version)
         throw new Error(
           `Goal runs made before manifest version ${manifest.version} cannot be resumed; start this one again in a new run directory`,
         );
-      // Older runs named each service after a model configuration; hash under the saved names.
-      const savedService = (stage: string) => saved?.agents?.[stage]?.service;
-      const hash = serviceHash(
-        serviceBindings(
-          Object.fromEntries(
-            Object.entries(used).flatMap(([stage, c]) =>
-              c?.service ? [[savedService(stage) ?? c.service, services[c.service]!]] : [],
-            ),
-          ),
-        ),
-      );
-      const names = (agents: Record<string, RecordedAgent | null> | undefined) =>
-        Object.fromEntries(
-          Object.entries(agents ?? {}).map(([stage, c]) => {
-            if (!c) return [stage, null];
-            return [
-              stage,
-              Object.fromEntries(
-                Object.entries(c).filter(([key]) => key !== 'service' && key !== 'config'),
-              ),
-            ];
-          }),
-        );
-      if (
-        !saved ||
-        !isDeepStrictEqual(
-          { ...saved, agents: names(saved.agents) },
-          { ...manifest, agents: names(manifest.agents), serviceHash: hash },
-        )
-      )
+      if (!saved || !isDeepStrictEqual(saved, manifest))
         throw new Error('Resumed source, materials, standards or models do not match manifest');
       for (const name of await readdir(runDirectory))
         if (name.startsWith('batch-'))

@@ -1,7 +1,9 @@
 # Architecture
 
-Status: development scaffold. Contracts are draft API version 1 and wire-format
-version 0.1. The CLI composes the trajectory sources and action grouping with
+Status: contracts are draft API version 1 and wire-format version 0.1. The generic
+plugin host, pipeline runner and committed-view reader described below are contracts
+without an implementation yet; the goal run, presentation, web app and export are
+implemented. The CLI composes the trajectory sources and action grouping with
 the local file store in the CLI work directory. The trajectory command can resume after restart.
 
 ## Design
@@ -151,7 +153,7 @@ for a durable commit. The runner must also enforce these invariants:
 - Model calls, algorithms and prompts are versioned in run provenance.
 - Interrupted work resumes from validated artifacts and checkpoints.
 
-None of these runner behaviors is implemented by the scaffold's registry.
+None of these runner behaviors is implemented by the current registry.
 
 ## Plugin boundary
 
@@ -311,12 +313,12 @@ snapshot revision. All data belongs to the envelope's run, session IDs agree
 within each session, and the runner ensures presentations use the requested locale.
 Even when only one session changes, the view includes every session. Clients can skip
 intermediate revisions because each view is complete; no patch chain is required.
-See [the viewer boundary](../viewer/README.md) for interaction-state rules.
+The [viewer](#viewer) states its rules for these views.
 
 These are contracts only. Implement and validate offline batch replay first:
 duplicates, late tool results, incomplete lines, user amendments, cancellation and
 late child-agent logs. Revision readers over the committed store, domain checks,
-local reanalysis and patch protocols are not implemented by this scaffold. Live
+local reanalysis and patch protocols are not implemented. Live
 watching is implemented by the goal run (`analyze --watch`), and the web service
 reads its committed batch records directly as timeline frames; see
 [the web plugin](../plugins/web/README.md).
@@ -327,6 +329,48 @@ stage runners must supply `StageContext.revision`, and pipeline results must inc
 budget. Existing snapshot wire fields and the `SessionExport` shape are
 unchanged; the view envelope is additive. The unpublished contracts remain draft
 wire version 0.1 and plugin API version 1.
+
+## Viewer
+
+The viewer is implemented in [`plugins/web`](../plugins/web/README.md). One browser
+bundle runs in the local web app, in the temporary viewer of `analyze`, and inside
+exported pages, which embed it with validated session data and every timeline frame.
+The live app receives committed batches as delta-encoded frames over server-sent
+events instead of polling `CommittedViewReader`; the rules below still apply to it.
+
+The viewer consumes `CommittedView` from `@tracemetis/contracts`: a complete view
+of one analysis checkpoint, containing each session's events, actions, accepted
+snapshot and presentation as `SessionView`. Exporters share that session shape.
+The viewer must not import core or runtime, call model providers, infer goal
+structure, or mutate accepted snapshots. Evidence navigation resolves the
+references carried by the input data.
+
+- Start with `ViewRequest` for a run; subsequent requests can include
+  `afterRevision`. Transport and polling timing are host choices; the browser only
+  depends on the wire types.
+- Accept views only for the requested run. Within that run, ignore duplicate or
+  older envelope revisions, including out-of-order responses. Reset the revision
+  baseline when switching runs. Missing intermediate revisions require no replay.
+- Verify run/session identity, supported schema and snapshot/presentation
+  consistency before replacing all accepted data together. A reused session's
+  snapshot revision may be older than the envelope; its presentation must match
+  that snapshot exactly. Reject invalid updates and keep the last valid view.
+- Derive children from `parentId`. New nodes appear, existing IDs can change
+  content or parent, and absent nodes/sessions are removed. Recompute affected
+  indexes, aggregate counts, layouts and details, including the selected node's
+  details when its ID is unchanged. Do not cache details by ID alone.
+- Selection, expansion, scroll anchors and layout positions belong to local UI
+  state, keyed by run/session/node identity. Preserve them for surviving nodes
+  across edits and reparenting. Clear selection and details when its node is
+  removed, and discard state for removed nodes/sessions. Never apply an old
+  node's interaction state to a fresh ID created by a split or merge.
+- Animate additions, updates, moves and removals after accepting the consistent
+  next state. A full data replacement need not recreate the DOM or reset the
+  viewport.
+
+The viewer renders text through DOM text nodes only, folds large trees to a block
+budget and supports keyboard navigation. Its interface text is English; the analysis
+content is in the analysis language.
 
 ## Why this scope
 

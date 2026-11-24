@@ -424,14 +424,9 @@ function adapter(run: AgentAdapter['run']): AgentAdapter {
   return {
     id: 'codex',
     capabilities: {
-      textOnly: true,
       outputLimit: 'result',
       resume: true,
       cancellation: true,
-      tools: false,
-      mcp: false,
-      nativeToolApproval: false,
-      nativeTools: false,
       textStreaming: false,
     },
     run,
@@ -443,8 +438,7 @@ test('each batch provider continues its own native thread through fix rounds', a
   const sdk = adapter(async (c) => {
     inputs.push(c);
     assert.deepEqual(await readdir(c.workspace), []);
-    assert.equal(c.agent.textOnly, true);
-    assert.deepEqual(c.tools, []);
+    assert.deepEqual(Object.keys(c.agent).sort(), ['instructions', 'name']);
     const id = c.state.threadId ?? 'thread-' + inputs.length;
     c.setState({ threadId: id });
     return { output: '{}', reportedModel: 'resolved', usage: { inputTokens: 5, outputTokens: 3 } };

@@ -26,7 +26,6 @@ import {
   discoverModels,
   saveConfigView,
 } from '../packages/cli/dist/config-editor.js';
-import { readConfig, serializeConfig } from '../packages/cli/dist/config.js';
 import { reportModelCall } from '../packages/cli/dist/health.js';
 import { Workbench } from '../packages/cli/dist/workbench.js';
 
@@ -671,62 +670,6 @@ test('the configuration editor shows, replaces and clears budgets and the detail
   assert.equal(JSON.parse(await readFile(path, 'utf8')).theme, 'dark', 'the header sets it');
 });
 
-test('old single-service files are migrated into providers and the default agent', async (t) => {
-  const root = await temporary(t);
-  const path = join(root, 'config.json');
-  await writeFile(
-    path,
-    JSON.stringify({
-      labeler: 'codex',
-      label_service: 'team',
-      label_model: 'gpt-x',
-      review_model: 'retired',
-      services: {
-        team: {
-          type: 'litellm',
-          baseURL: 'https://gw.example',
-          model: 'default-x',
-          apiKey: { env: 'K' },
-        },
-      },
-    }),
-  );
-  const config = await readConfig(path);
-  assert.deepEqual(config.providers.team, {
-    protocol: 'litellm',
-    baseURL: 'https://gw.example',
-    apiKey: { env: 'K' },
-  });
-  assert.deepEqual(config.agent, { client: 'codex', provider: 'team', model: 'gpt-x' });
-  assert.deepEqual(serializeConfig(config).services, undefined);
-});
-
-test('agents that named a model configuration take over its provider, model and effort', async (t) => {
-  const path = join(await temporary(t), 'config.json');
-  await writeFile(
-    path,
-    JSON.stringify({
-      agent: { client: 'claude', model: 'deep' },
-      stages: { name: { model: 'fast' }, present: { model: 'not-a-configuration' } },
-      providers: { gw: { protocol: 'litellm', baseURL: 'https://gw.example', apiKey: 'k' } },
-      models: {
-        deep: { provider: 'gw', model: 'opus-x', effort: 'high' },
-        fast: { model: 'haiku' },
-      },
-    }),
-  );
-  const config = await readConfig(path);
-  assert.deepEqual(config.agent, {
-    client: 'claude',
-    provider: 'gw',
-    model: 'opus-x',
-    effort: 'high',
-  });
-  assert.deepEqual(config.stages.name, { model: 'haiku' });
-  assert.deepEqual(config.stages.present, { model: 'not-a-configuration' });
-  assert.equal(serializeConfig(config).models, undefined);
-});
-
 test('model discovery asks the provider with its protocol and never echoes the key', async (t) => {
   const root = await temporary(t);
   const path = join(root, 'config.json');
@@ -916,11 +859,11 @@ test('start dialog choices become analysis flags, are validated and are remember
   assert.equal(flag('--agent'), 'codex');
   assert.equal(flag('--model'), 'opus');
   assert.ok(!args.includes('--provider'));
-  assert.equal(flag('--name_provider'), 'gw');
-  assert.equal(flag('--name_model'), 'fast-x');
-  assert.equal(flag('--name_effort'), 'low');
-  assert.equal(flag('--present_agent'), 'claude');
-  assert.ok(!args.includes('--label_agent'), 'stages without a choice follow the default');
+  assert.equal(flag('--name-provider'), 'gw');
+  assert.equal(flag('--name-model'), 'fast-x');
+  assert.equal(flag('--name-effort'), 'low');
+  assert.equal(flag('--present-agent'), 'claude');
+  assert.ok(!args.includes('--label-agent'), 'stages without a choice follow the default');
   assert.equal(flag('--language'), 'zh');
   assert.equal(flag('--details'), 'all', 'cards are written unless Settings say otherwise');
   assert.deepEqual((await workbench.config()).lastUsed, agents);
@@ -935,17 +878,8 @@ test('start dialog choices become analysis flags, are validated and are remember
   while (calls.length < 2 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(calls[1], args);
 
-  // Choices remembered from before model configurations were removed are settled once.
-  const config = JSON.parse(await readFile(configPath, 'utf8'));
-  config.models = { deep: { provider: 'gw', model: 'opus-x', effort: 'high' } };
-  await writeFile(configPath, JSON.stringify(config));
-  const lastPath = join(root, 'work', 'analyses', 'last-agents.json');
-  await writeFile(lastPath, JSON.stringify({ agent: { model: 'deep' }, stages: {} }));
-  const settled = { agent: { provider: 'gw', model: 'opus-x', effort: 'high' }, stages: {} };
-  assert.deepEqual((await workbench.config()).lastUsed, settled);
-  assert.deepEqual(JSON.parse(await readFile(lastPath, 'utf8')), settled);
-
   // Without a choice, an analysis is written in the saved language, else in English.
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
   const languageOf = async () => {
     while ((await workbench.analyses()).some((a) => a.managed) && Date.now() < deadline)
       await new Promise((r) => setTimeout(r, 20));
@@ -973,7 +907,7 @@ test('start dialog choices become analysis flags, are validated and are remember
     while (calls.length === count && Date.now() < deadline)
       await new Promise((r) => setTimeout(r, 20));
     const last = calls.at(-1)!;
-    return last.includes('--no_details') ? 'none' : last[last.indexOf('--details') + 1];
+    return last.includes('--no-details') ? 'none' : last[last.indexOf('--details') + 1];
   };
   assert.equal(await detailsOf(false), 'none');
   await writeFile(configPath, JSON.stringify({ ...config, details: 'none' }));

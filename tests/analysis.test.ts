@@ -195,7 +195,7 @@ const message = (i: number) => ({
   sessionId: 'pipeline',
   uuid: 'm' + i,
   type: 'assistant',
-  message: { content: [{ type: 'text', text: '动作 ' + i }] },
+  message: { content: [{ type: 'text', text: 'Step ' + i }] },
 });
 const jsonl = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
 const json = async (path: string) => JSON.parse(await readFile(path, 'utf8'));
@@ -205,7 +205,7 @@ const jsonLines = async (path: string) =>
     .filter(Boolean)
     .map((line) => JSON.parse(line) as unknown);
 /** The short fixture logs keep several batches with the earlier 8–14 limits. */
-const smallBatches = ['--batch_min', '8', '--batch_max', '14'];
+const smallBatches = ['--batch-min', '8', '--batch-max', '14'];
 async function fixture(t: TestContext, format = 'claude-code', count = 17) {
   const root = await mkdtemp(join(tmpdir(), 'tracemetis-analysis-'));
   // Services over the fixture close before it is removed.
@@ -227,7 +227,7 @@ async function fixture(t: TestContext, format = 'claude-code', count = 17) {
               type: 'message',
               role: 'assistant',
               id: 'm' + i,
-              content: [{ type: 'output_text', text: '动作 ' + i }],
+              content: [{ type: 'output_text', text: 'Step ' + i }],
             },
           })),
         ];
@@ -242,9 +242,9 @@ async function fixture(t: TestContext, format = 'claude-code', count = 17) {
     input,
     '--out',
     out,
-    '--present_model',
+    '--present-model',
     'fixture-present',
-    '--state_dir',
+    '--state-dir',
     join(root, 'private-agents'),
     '--concurrency',
     '1',
@@ -469,10 +469,10 @@ test('resume rejects changed sources, archived evidence and model settings befor
   assert.equal(await f.run(), 0, f.errors());
   const before = f.model.calls.length,
     raw = await readFile(f.input, 'utf8');
-  await writeFile(f.input, raw.replace('动作', '改动'));
+  await writeFile(f.input, raw.replace('Step', 'Edit'));
   assert.equal(await f.run(['--resume']), 1);
   await writeFile(f.input, raw);
-  assert.equal(await f.run(['--resume', '--present_model', 'different']), 1);
+  assert.equal(await f.run(['--resume', '--present-model', 'different']), 1);
   assert.equal((await json(join(f.out, 'analysis.state.json'))).status, 'complete');
   await writeFile(join(f.out, 'inputs/session.jsonl'), raw + '\n');
   assert.equal(await f.run(['--resume']), 1);
@@ -535,8 +535,8 @@ test('an analysis without detail cards writes those asked for later and rewrites
   // One block's card is written without reading what the log gained meanwhile.
   await appendFile(f.input, jsonl([message(9)]));
   const labels = labelCalls();
-  assert.equal(await f.run(['--details_only', '--details', 'g1']), 2, 'only with --resume');
-  assert.equal(await f.run(['--resume', '--details_only', '--details', 'g1']), 0, f.errors());
+  assert.equal(await f.run(['--details-only', '--details', 'g1']), 2, 'only with --resume');
+  assert.equal(await f.run(['--resume', '--details-only', '--details', 'g1']), 0, f.errors());
   assert.equal(labelCalls(), labels);
   assert.equal(cardCalls(), 3);
   assert.deepEqual((await json(manifestPath)).details, ['g1']);
@@ -553,12 +553,12 @@ test('an analysis without detail cards writes those asked for later and rewrites
   assert.deepEqual((await read()).skipped, []);
   assert.equal((await json(join(f.out, 'analysis.report.json'))).actions, 10);
   const before = cardCalls();
-  assert.equal(await f.run(['--resume', '--details_only', '--details', 'all']), 0, f.errors());
+  assert.equal(await f.run(['--resume', '--details-only', '--details', 'all']), 0, f.errors());
   assert.equal(cardCalls(), before, 'a current card is reused');
   assert.equal((await json(manifestPath)).details, 'all');
 
-  assert.equal(await f.run(['--resume', '--no_details']), 1);
-  assert.match(f.errors(), /--no_details applies when an analysis starts/);
+  assert.equal(await f.run(['--resume', '--no-details']), 1);
+  assert.match(f.errors(), /--no-details applies when an analysis starts/);
 });
 test('analyses are written in English by default or in the chosen language, which a resume keeps', async (t) => {
   const english = await fixture(t, 'claude-code', 9);
@@ -590,12 +590,15 @@ test('analyses are written in English by default or in the chosen language, whic
     /^## 「[^」]+」这个节点的资料/,
   );
 
-  // Analyses from before the choice record no language; they are Chinese and resume as such.
   const manifestPath = join(chinese.out, 'analysis.manifest.json');
-  const manifest = await json(manifestPath);
+  const recorded = await readFile(manifestPath, 'utf8');
+  const manifest = JSON.parse(recorded);
   delete manifest.language;
   await writeFile(manifestPath, JSON.stringify(manifest));
   await appendFile(chinese.input, jsonl(Array.from({ length: 4 }, (_, i) => message(9 + i))));
+  assert.equal(await chinese.run(['--resume']), 1);
+  assert.match(chinese.errors(), /before analyses recorded their language/);
+  await writeFile(manifestPath, recorded);
   assert.equal(await chinese.run(['--resume']), 0, chinese.errors());
   assert.equal(
     (await json(join(chinese.out, 'session.presentation.json'))).locale,
@@ -611,7 +614,7 @@ test('analyses are written in English by default or in the chosen language, whic
 test('system defaults flow through all stages and resume without injecting model overrides', async (t) => {
   const f = await fixture(t);
   delete f.configuration.agent.model;
-  const modelFlag = f.args.indexOf('--present_model');
+  const modelFlag = f.args.indexOf('--present-model');
   f.args.splice(modelFlag, 2);
   // A provider is inert until a stage selects it.
   f.configuration.providers.unused = {
@@ -665,11 +668,11 @@ test('preflight rejects incomplete presentation configuration and existing outpu
   };
   assert.equal(
     await f.run([
-      '--label_agent',
+      '--label-agent',
       'codex',
-      '--label_provider',
+      '--label-provider',
       'incompatible',
-      '--label_model',
+      '--label-model',
       'x',
     ]),
     1,
@@ -681,7 +684,7 @@ test('preflight rejects incomplete presentation configuration and existing outpu
   assert.equal(await f.run(), 1);
   assert.equal(f.model.calls.length, before);
 });
-test('the complete command is registered and bundles original goal standards', async () => {
+test('the complete command is registered and bundles the English goal standards by default', async () => {
   let output = '';
   assert.equal(
     await runCli(['analyze', '--help'], 'test', {
@@ -695,7 +698,7 @@ test('the complete command is registered and bundles original goal standards', a
   assert.match(output, /three|completed log/);
   const bundled = await readStandards();
   for (const name of standardFiles)
-    assert.equal(bundled[name], await readFile(resolve(name), 'utf8'));
+    assert.equal(bundled[name], await readFile(resolve('packages/cli/standards/en', name), 'utf8'));
 });
 test('saved providers and models are applied per stage without recording credentials in shared artifacts', async (t) => {
   const f = await fixture(t, 'claude-code', 1),
@@ -792,24 +795,39 @@ for (const invalid of ['empty', 'partial', 'multiple sessions'])
     assert.equal(f.model.calls.length, 0);
     await assert.rejects(readFile(join(f.out, 'session.html')), /ENOENT/);
   });
-test('G5-C replays all 128 raw actions in 14 batches through the complete pipeline with a scripted SDK adapter', async (t) => {
+/** A Claude Code log of user turns, each followed by alternating tool calls and replies. */
+function longLog(turns: number, steps: number) {
+  const rows: unknown[] = [];
+  const row = (uuid: string, type: string, content: unknown) =>
+    rows.push({ sessionId: 'pipeline', uuid, type, message: { content } });
+  for (let u = 0; u < turns; u++) {
+    row(`u${u}`, 'user', `Task part ${u}`);
+    for (let s = 0; s < steps; s++) {
+      const id = `t${u}-${s}`;
+      const call =
+        s % 2
+          ? { name: 'Bash', input: { command: 'npm test' } }
+          : { name: 'Read', input: { file_path: `src/${s}.ts` } };
+      row(id + 'c', 'assistant', [{ type: 'tool_use', id, ...call }]);
+      row(id + 'r', 'user', [{ type: 'tool_result', tool_use_id: id, content: 'ok' }]);
+      row(id + 's', 'assistant', [{ type: 'text', text: `Step ${s} done` }]);
+    }
+  }
+  return rows;
+}
+test('a long log with two user turns replays through the complete pipeline with a scripted SDK adapter', async (t) => {
   const f = await fixture(t);
-  await writeFile(f.input, await readFile('examples/g5c/raw/session.jsonl'));
+  await writeFile(f.input, jsonl(longLog(2, 30)));
   assert.equal(await f.run(), 0, f.errors());
   const report = await json(join(f.out, 'analysis.report.json'));
-  assert.equal(report.actions, 128);
-  assert.equal(report.batches, 14);
+  assert.equal(report.actions, 122);
+  assert.ok(report.batches >= 9, 'the 8–14 action limits split the log into many batches');
   const count = (phase: string) => f.model.calls.filter((c) => c.phase === phase).length;
-  assert.equal(count('label'), 14);
+  assert.equal(count('label'), report.batches);
   assert.ok(count('name') >= 1);
   assert.equal(count('fix'), 0);
-  const users = (await readFile(join(f.out, 'session.actions.jsonl'), 'utf8'))
-    .trim()
-    .split('\n')
-    .filter((line) => JSON.parse(line).kind === 'user').length;
-  assert.ok(users > 0);
-  assert.equal(count('turn'), users, 'every user message gets one turn decision');
-  assert.equal(f.model.calls.length, 14 + count('name') + count('turn') + 3);
+  assert.equal(count('turn'), 2, 'every user message gets one turn decision');
+  assert.equal(f.model.calls.length, report.batches + count('name') + count('turn') + 3);
 });
 
 async function until<T>(
@@ -840,12 +858,12 @@ async function service(f: Awaited<ReturnType<typeof fixture>>) {
     runAnalysis(
       [
         ...args,
-        '--present_model',
+        '--present-model',
         'fixture-present',
-        '--state_dir',
+        '--state-dir',
         join(f.root, 'private-agents'),
         ...smallBatches,
-        ...(args.includes('--watch') ? ['--poll_ms', '30'] : []),
+        ...(args.includes('--watch') ? ['--poll-ms', '30'] : []),
       ],
       output,
       host,
@@ -993,7 +1011,7 @@ test('the service writes the detail card of one block of an analysis started wit
   assert.equal(shown.skippedDetails, undefined);
   assert.equal(shown.pendingDetails, undefined);
   assert.ok(shown.presentation!.nodes.find((n) => n.target.id === target)!.sections.length > 0);
-  assert.ok((await workbench.log(id)).some((line) => line.includes('--details_only')));
+  assert.ok((await workbench.log(id)).some((line) => line.includes('--details-only')));
 });
 
 test('deleting an analysis removes the files the service wrote and keeps those written elsewhere', async (t) => {

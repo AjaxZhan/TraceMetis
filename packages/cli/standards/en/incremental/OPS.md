@@ -1,6 +1,6 @@
 # Updating the Goal Tree with Operations
 
-In `ops` mode (default), this file replaces the two same-named sections in `INCREMENTAL.md` (`Materials You Can See` and `Output`); all other sections apply as written.
+This file replaces the two same-named sections in `INCREMENTAL.md` (`Materials You Can See` and `Output`); all other sections apply as written.
 
 ## Materials You Can See
 

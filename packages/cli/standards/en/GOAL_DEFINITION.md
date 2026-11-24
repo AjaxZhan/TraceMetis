@@ -1,7 +1,6 @@
 # Goal Definition
 
-Status: Draft v3, 2026-11-16, derived from v2 with visual layout and expansion rules separated out. Independent of any specific trace or skill.
-Theoretical source: [docs/theory/GOAL_THEORY.md](docs/theory/GOAL_THEORY.md).
+Independent of any specific trace or skill. Theoretical source: [docs/theory/GOAL_THEORY.md](../../../../docs/theory/GOAL_THEORY.md).
 
 Meanings of key terms in this document:
 

@@ -38,7 +38,7 @@ function actionsView(sessions: readonly TrajectorySession[]): string {
         .replaceAll('&', '&amp;')
         .replaceAll('<', '&lt;');
       lines.push(
-        `${index + 1}. ${time ? '`' + time + '` ' : ''}**${kinds[action.kind]}**：${body}`,
+        `${index + 1}. ${time ? '`' + time + '` ' : ''}**${kinds[action.kind]}**: ${body}`,
       );
     }
     lines.push('');
@@ -123,28 +123,21 @@ export function removeConversions(
 }
 
 export async function runTrajectory(args: readonly string[], output: CliOutput): Promise<number> {
-  const usage = `Usage: tracemetis trajectory <${FORMAT_USAGE}> <file.jsonl> [--work_dir <directory>]\n`;
+  const usage = `Usage: tracemetis trajectory <${FORMAT_USAGE}> <file.jsonl> [--work-dir <directory>]\n`;
   let parsed;
   try {
     parsed = parseArgs({
       args: [...args],
       allowPositionals: true,
-      options: { work_dir: { type: 'string' }, checkpoint: { type: 'string' } },
+      options: { 'work-dir': { type: 'string' } },
     });
   } catch {
     output.stderr(usage);
     return 2;
   }
   const [format, file] = parsed.positionals;
-  const { work_dir, checkpoint } = parsed.values;
-  const explicit = work_dir ?? checkpoint;
-  if (
-    parsed.positionals.length !== 2 ||
-    !file ||
-    !isFormat(format) ||
-    explicit === '' ||
-    (work_dir !== undefined && checkpoint !== undefined)
-  ) {
+  const workDirectory = parsed.values['work-dir'];
+  if (parsed.positionals.length !== 2 || !file || !isFormat(format) || workDirectory === '') {
     output.stderr(usage);
     return 2;
   }
@@ -152,7 +145,7 @@ export async function runTrajectory(args: readonly string[], output: CliOutput):
     const result = await convertTrajectory(
       format,
       file,
-      explicit ? resolve(explicit) : defaultWorkDirectory(),
+      workDirectory ? resolve(workDirectory) : defaultWorkDirectory(),
     );
     output.stdout(
       JSON.stringify({

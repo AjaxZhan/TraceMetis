@@ -19,7 +19,7 @@ import { modelCaller } from './model-calls.js';
 import { buildConsolidationPack, type ActionRow, type DocumentSnapshot } from './working-brief.js';
 import { t, type MessageKey, type MessageLanguage } from './locales.gen.js';
 
-/** Single-call consolidation of a chapter subtree, without tools (reorg.py). */
+/** Single-call consolidation of a chapter subtree, without tools. */
 export interface ReorganizerOptions {
   readonly provider: ModelProvider;
   readonly model?: string | undefined;
@@ -150,7 +150,7 @@ export function planReorgs(
   prevEnd: number,
   last = false,
   quietWindow = 32,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): PlannedReorg[] {
   const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
     t(key, params, language);
@@ -281,7 +281,7 @@ export function planReorgs(
   return out.slice(0, last ? 3 : 2);
 }
 
-function parentContext(top: string, m: Metrics, language: MessageLanguage = 'zh'): string {
+function parentContext(top: string, m: Metrics, language: MessageLanguage = 'en'): string {
   const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
     t(key, params, language);
   const p = punct(language);
@@ -308,7 +308,7 @@ function subtreeMarkdown(
   mode: ReorgMode,
   curEnd: number,
   last: boolean,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): string {
   const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
     t(key, params, language);
@@ -403,7 +403,7 @@ function actionsMarkdown(
   settled: ReadonlySet<number>,
   containers: ReadonlySet<string>,
   title: string,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): string {
   const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
     t(key, params, language);
@@ -436,7 +436,7 @@ function reorgSystem(
   hi: number,
   definition: string,
   ops: string,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): string {
   const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
     t(key, params, language);
@@ -465,7 +465,7 @@ interface HardItem {
 function hardItems(
   actions: readonly Action[],
   L: WorkingLabels,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): HardItem[] {
   const out: HardItem[] = [];
   for (const x of checkLabels(actions, L, language)) {
@@ -491,7 +491,7 @@ function blockingIssues(
   before: WorkingLabels,
   after: WorkingLabels,
   actions: readonly Action[],
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): string[] {
   const subOf = (L: WorkingLabels) => new Set(treeMetrics(L).subtree.get(top) ?? [top]);
   const labOf = (L: WorkingLabels) =>
@@ -512,7 +512,7 @@ function blockingIssues(
   );
 }
 
-function renderItems(kept: readonly HardItem[], language: MessageLanguage = 'zh'): string[] {
+function renderItems(kept: readonly HardItem[], language: MessageLanguage = 'en'): string[] {
   const out: string[] = [];
   const lists = new Map<LabelIssue, number[]>();
   for (const i of kept) {
@@ -544,7 +544,7 @@ export function newHardIssues(
   actions: readonly Action[],
   before: WorkingLabels,
   after: WorkingLabels,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): string[] {
   const known = new Set(hardItems(actions, before, language).map((i) => i.key));
   return renderItems(
@@ -565,7 +565,7 @@ export function sanitizeSubtree(
   actions: readonly Action[],
   /** The line an action is shown with; a quote may come from it as well as the description. */
   line: (n: number) => string,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): { labels: WorkingLabels; state: WorkingState; violations: string[] } {
   const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
     t(key, params, language);

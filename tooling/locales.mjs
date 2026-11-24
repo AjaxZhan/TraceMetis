@@ -10,8 +10,8 @@ import process from 'node:process';
 import { discoverWorkspaces } from './boundaries.js';
 
 const root = join(import.meta.dirname, '..');
-const DEFAULT = 'zh';
-const LANGUAGES = ['zh', 'en'];
+const DEFAULT = 'en';
+const LANGUAGES = ['en', 'zh'];
 
 /** @param {string} dir @returns {string[]} */
 function walk(dir) {

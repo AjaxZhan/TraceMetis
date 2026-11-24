@@ -13,7 +13,7 @@ export const languageOf = (locale: string): Language =>
   locale.toLowerCase().startsWith('zh') ? 'zh' : 'en';
 
 /** Punctuation and brackets that differ between Chinese and English views. */
-export function punct(language: MessageLanguage = 'zh') {
+export function punct(language: MessageLanguage = 'en') {
   return language === 'zh'
     ? {
         enum: '、',
@@ -47,8 +47,8 @@ export const widthScale = (locale: string) => (languageOf(locale) === 'zh' ? 1 :
 export const widthLimit = (limit: number, locale: string) => limit * widthScale(locale);
 
 /**
- * Appended to the system prompts of stages that write reader text. The standards are written
- * in Chinese and lead to Chinese text, so Chinese adds nothing and keeps earlier prompts intact.
+ * Appended to the system prompts of stages that write reader text. The Chinese rule is empty,
+ * so Chinese prompts stay as they were before English existed and resumed runs still match.
  */
 export function languageRule(locale: string): string {
   const scale = widthScale(locale);

@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Isolated, tool-free model calls using existing Claude and Codex CLI logins.",
+  "license": "MIT",
   "engines": {
     "node": ">=24"
   },

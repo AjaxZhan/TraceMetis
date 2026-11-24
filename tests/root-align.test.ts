@@ -287,6 +287,7 @@ test('mid-run root alignment demotes a mid-flight detour root, cleans cross-leve
     },
     { g1: { progress: '推进中' }, g3: { progress: '完成' } },
     ['g1', 'g2', 'g3', 'g4', 'g5', 'c1'],
+    'zh',
   );
   tree.lockedRoots.add('g1');
   tree.lockedRoots.add('g3');

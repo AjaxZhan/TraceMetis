@@ -114,7 +114,7 @@ name, and every row on that provider offers the same list.
 
 Adding, editing or removing a provider in Settings saves it on its own, from the provider's
 dialog. **Restore defaults** asks first, then clears the agents table, the language and
-detail-card defaults, the budgets and the engine, and keeps providers.
+detail-card defaults and the budgets, and keeps providers.
 
 Sessions are grouped by the working directory the agent ran in, the directory with the
 latest session first. A directory folds from its header, whose checkbox selects its sessions;
@@ -135,7 +135,7 @@ analysis can go on, and **Re-analyze**, which starts another analysis from the b
 a warning; earlier ones are kept. A session with an
 analysis running or queued links to it instead and cannot be started again, by the page or the
 API. When a session has several analyses, **N runs** lists them (`#/analyses/<session>`),
-each row is marked "Run 2 of 3", and an analysis page links to the other runs.
+each row is marked with its number ("Run 2"), and an analysis page links to the other runs.
 
 **Delete**, in Analyses and on an analysis page, removes an analysis that nothing runs after a
 confirmation (`DELETE /api/analyses/<id>`; a running one is stopped first). An analysis the
@@ -194,8 +194,8 @@ penalises depth. The ancestors of the selected goal, of goals that just changed 
 matches open even past the budget, so a change does not happen inside a folded box unless
 you folded it yourself.
 
-- A folded box shows `N sub-goals` and one coloured status dot per child (up to 18), so a
-  failed child stays visible.
+- A folded box shows `N sub-goals` (all its descendants) and one coloured status dot per
+  child (up to 14, then a marker for the rest), so a failed child stays visible.
 - Only judged outcomes get a status mark. The labeling marks failures only, so in-progress
   goals, goals of a finished run (`unknown`, shown as "Ended") and unjudged constraints stay
   plain.
@@ -245,8 +245,8 @@ HTML file with the same viewer and every frame embedded. The page loads nothing 
 network; its CSP is `default-src 'none'` plus inline script, inline style and `data:` images.
 Frames are stored as deltas
 (`encodeFrames` / `decodeFrames`): each frame carries only the goals, constraints and labels
-that differ from the previous one, so replay data stays close to the size of one tree. The
-same analysis and theme render the same bytes. The page opens in the `theme` of the
+that differ from the previous one, so replay data stays close to the size of one tree. The page
+records when it was generated; otherwise the same analysis and theme render the same bytes. The page opens in the `theme` of the
 configuration file (`renderStaticPage({ theme })`, or the exporter's `theme` option), and its
 header button switches it for the reader, who keeps the choice in the browser.
 
@@ -266,7 +266,7 @@ The service is for one person on one computer.
   for an `HttpOnly`, `SameSite=Strict` cookie named after the port; `Authorization: Bearer`
   works for scripts. The token is kept in `<work>/web-token` (mode 0600, as is `service.json`),
   so the printed address and open pages keep working when the service restarts;
-  `tracemetis serve --rotate_token` replaces it. A page whose token the service turns down
+  `tracemetis serve --rotate-token` replaces it. A page whose token the service turns down
   (401) says its access expired and asks to open the address from the terminal again, and
   reconnects once that address is open in the browser; a service that does not answer is
   shown as disconnected and retried.

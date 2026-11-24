@@ -1,6 +1,6 @@
 # 目标认知理论：目标怎么分层
 
-回答两个问题：什么算一个目标，目标之间怎么分层。这是 [GOAL_DEFINITION.md](../../GOAL_DEFINITION.md) 的理论依据。讨论原文见 [transcripts/02_goal_theory.md](transcripts/02_goal_theory.md)。
+回答两个问题：什么算一个目标，目标之间怎么分层。这是 [GOAL_DEFINITION.md](../../packages/cli/standards/zh/GOAL_DEFINITION.md) 的理论依据。
 
 > 文献信息凭记忆整理，作者、年份、期刊较有把握；页码、卷号、DOI 没有逐条核对，正式引用前要查。
 

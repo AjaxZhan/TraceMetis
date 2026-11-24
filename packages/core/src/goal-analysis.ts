@@ -1,9 +1,8 @@
 import type { Action, GoalSnapshot, ValidationIssue, Evidence, Claim } from '@tracemetis/contracts';
 import type { SessionStageContext } from './context.js';
-import type { SessionCheck } from './stages.js';
 
-// Validate model/file JSON before traversing it. Unknown fields are rejected to catch
-// accidental prototype-format output instead of silently discarding annotation data.
+// Validate model/file JSON before traversing it. Unknown fields are rejected so output in
+// another format fails instead of silently discarding annotation data.
 type Shape = string | readonly Shape[] | { readonly [key: string]: Shape };
 const source = { uri: 'string', locator: 'string', 'contentHash?': 'string' };
 const evidence = { source, 'eventId?': 'string', 'quote?': 'string' };
@@ -307,16 +306,3 @@ export function checkGoals(
   }
   return issues;
 }
-
-export const goalRuleCheck: SessionCheck<'trace.actions', 'analysis.snapshot'> = {
-  id: 'goals.rules',
-  version: '1',
-  execution: 'deterministic',
-  scope: 'session',
-  target: 'analysis.snapshot',
-  reads: ['trace.actions'],
-  async check(output, inputs, context) {
-    context.signal.throwIfAborted();
-    return checkGoals(output, inputs['trace.actions'], context);
-  },
-};

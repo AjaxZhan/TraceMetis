@@ -431,7 +431,7 @@ test('unsupported providers, exhausted budgets and CLI input/output collisions f
       'same.json',
       '--html',
       'out.html',
-      '--run_dir',
+      '--run-dir',
       dir,
       '--model',
       'x',

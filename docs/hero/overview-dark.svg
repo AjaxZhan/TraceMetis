@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 512" width="960" height="512" role="img" aria-labelledby="tm-ov-dark-title tm-ov-dark-desc">
+  <title id="tm-ov-dark-title">How TraceMetis turns a raw JSONL transcript into an inspectable goal tree and offline page</title>
+  <desc id="tm-ov-dark-desc">Three-panel overview: raw agent JSONL events on the left are grouped into actions and incremental batches, reconstructed into a nested means-end goal tree with attempts and constraints in the center, and paired with a three-turn evidence detail card on the right and a timeline replay bar below.</desc>
+
+  <rect x="0" y="0" width="960" height="512" rx="8" fill="#0c1210" stroke="#27332e" stroke-width="1"/>
+
+  <text x="20" y="36" fill="#93a39c" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" letter-spacing="1.2">RAW TRANSCRIPT  &#8594;  INCREMENTAL GOAL TREE  &#8594;  EVIDENCE CARDS &amp; REPLAY</text>
+  <rect x="652" y="18" width="288" height="24" rx="4" fill="#131a17" stroke="#27332e" stroke-width="1"/>
+  <text x="796" y="34" text-anchor="middle" fill="#93a39c" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">127.0.0.1 workbench &#183; zero cloud upload</text>
+
+  <!-- PANEL 1: Raw Session Log -->
+  <rect x="20" y="56" width="204" height="384" rx="8" fill="#131a17" stroke="#27332e" stroke-width="1"/>
+  <text x="36" y="80" fill="#9de2c5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="600" letter-spacing="1">01 &#183; RAW LOG</text>
+  <text x="36" y="98" fill="#e2ebe6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.5" font-weight="600">session.jsonl</text>
+  <text x="208" y="98" text-anchor="end" fill="#66756e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">184 calls</text>
+  <line x1="20" y1="112" x2="224" y2="112" stroke="#27332e" stroke-width="1"/>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">
+    <text x="32" y="132" fill="#66756e">#001</text>
+    <text x="64" y="132" fill="#e2ebe6">user &quot;Fix 401 race&#8230;&quot;</text>
+
+    <text x="32" y="156" fill="#66756e">#014</text>
+    <text x="64" y="156" fill="#93a39c">Read auth/client.ts</text>
+
+    <text x="32" y="180" fill="#66756e">#039</text>
+    <text x="64" y="180" fill="#93a39c">Edit middleware.ts</text>
+
+    <rect x="28" y="192" width="188" height="20" rx="3" fill="#3d1717"/>
+    <text x="32" y="206" fill="#f87171">#052</text>
+    <text x="64" y="206" fill="#f87171">Bash npm test &#8594; FAIL</text>
+
+    <text x="32" y="230" fill="#66756e">#053</text>
+    <text x="64" y="230" fill="#e2ebe6">asst &quot;Pivot to queue&quot;</text>
+
+    <text x="32" y="254" fill="#66756e">#088</text>
+    <text x="64" y="254" fill="#93a39c">Edit refresh-lock.ts</text>
+
+    <text x="32" y="278" fill="#66756e">#141</text>
+    <text x="64" y="278" fill="#93a39c">Bash npm test &#8594; PASS</text>
+
+    <text x="32" y="302" fill="#66756e">#184</text>
+    <text x="64" y="302" fill="#93a39c">Write release-note.md</text>
+  </g>
+
+  <rect x="32" y="324" width="180" height="104" rx="6" fill="#18201d" stroke="#27332e" stroke-width="1"/>
+  <text x="44" y="344" fill="#e2ebe6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11" font-weight="600">Incremental engine</text>
+  <text x="44" y="364" fill="#93a39c" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">184 events &#8594; 96 actions</text>
+  <text x="44" y="384" fill="#93a39c" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">Frontier: 15k&#8211;30k chars</text>
+  <text x="44" y="404" fill="#9de2c5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">15 edit ops + code gate</text>
+
+  <line x1="224" y1="248" x2="244" y2="248" stroke="#66756e" stroke-width="1"/>
+  <polygon points="240,244 246,248 240,252" fill="#66756e"/>
+
+  <!-- PANEL 2: Goal Tree -->
+  <rect x="248" y="56" width="444" height="384" rx="8" fill="#131a17" stroke="#36443e" stroke-width="1.25"/>
+  <text x="264" y="80" fill="#9de2c5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="600" letter-spacing="1">02 &#183; GOAL TREE</text>
+  <text x="368" y="80" fill="#66756e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">Root g1 &#183; 100% actions anchored</text>
+  <text x="264" y="100" fill="#e2ebe6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="13" font-weight="600">Fix concurrent 401 token refresh</text>
+
+  <rect x="264" y="110" width="196" height="22" rx="4" fill="#18201d" stroke="#27332e" stroke-width="1"/>
+  <text x="272" y="124" fill="#93a39c" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">Guard c1 &#183; Keep v1 tokens valid</text>
+  <rect x="468" y="110" width="208" height="22" rx="4" fill="#18201d" stroke="#27332e" stroke-width="1"/>
+  <text x="476" y="124" fill="#93a39c" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">Guard c2 &#183; Offline test suite only</text>
+
+  <line x1="248" y1="140" x2="692" y2="140" stroke="#27332e" stroke-width="1"/>
+
+  <rect x="260" y="156" width="88" height="76" rx="6" fill="#18201d" stroke="#27332e" stroke-width="1"/>
+  <text x="268" y="176" fill="#e2ebe6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11" font-weight="600">g2 &#183; Orient</text>
+  <text x="268" y="194" fill="#93a39c" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="10">3 auth paths</text>
+  <text x="268" y="208" fill="#93a39c" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="10">mapped</text>
+  <text x="268" y="224" fill="#66756e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">14 actions</text>
+
+  <line x1="348" y1="194" x2="360" y2="194" stroke="#66756e" stroke-width="1"/>
+  <polygon points="356,191 362,194 356,197" fill="#66756e"/>
+
+  <rect x="364" y="156" width="212" height="244" rx="6" fill="#18201d" stroke="#4cc497" stroke-width="1.5"/>
+  <rect x="364" y="156" width="212" height="44" rx="6" fill="#143329"/>
+  <rect x="364" y="192" width="212" height="8" fill="#143329"/>
+  <line x1="364" y1="200" x2="576" y2="200" stroke="#4cc497" stroke-width="1" stroke-opacity="0.35"/>
+  <text x="376" y="176" fill="#9de2c5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11.5" font-weight="600">g3 &#183; Single-flight refresh</text>
+  <text x="376" y="192" fill="#93a39c" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="10">Zero races after switching strategy</text>
+
+  <rect x="376" y="212" width="188" height="80" rx="6" fill="#131a17" stroke="#f87171" stroke-width="1"/>
+  <text x="386" y="230" fill="#f87171" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11" font-weight="600">&#10007; g3a &#183; Middleware</text>
+  <rect x="516" y="218" width="42" height="16" rx="3" fill="#3d1717"/>
+  <text x="537" y="229" text-anchor="middle" fill="#f87171" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="8.5">attempt</text>
+  <text x="386" y="248" fill="#93a39c" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="10">Deadlocked nested SSR calls</text>
+  <text x="386" y="266" fill="#f87171" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">! retry storm on 401</text>
+  <text x="386" y="282" fill="#66756e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">19 actions</text>
+
+  <rect x="376" y="304" width="188" height="84" rx="6" fill="#131a17" stroke="#4cc497" stroke-width="1.5"/>
+  <text x="386" y="322" fill="#e2ebe6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11" font-weight="600">g3b &#183; Promise queue</text>
+  <rect x="516" y="310" width="42" height="16" rx="3" fill="#143329"/>
+  <text x="537" y="321" text-anchor="middle" fill="#9de2c5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="8.5">attempt</text>
+  <text x="386" y="340" fill="#93a39c" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="10">1 refresh per session key</text>
+  <rect x="386" y="352" width="168" height="24" rx="4" fill="#18201d" stroke="#27332e" stroke-width="1"/>
+  <text x="394" y="368" fill="#93a39c" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">&#9656; 3 sub-goals &#183; 39 actions</text>
+
+  <line x1="576" y1="194" x2="588" y2="194" stroke="#66756e" stroke-width="1"/>
+  <polygon points="584,191 590,194 584,197" fill="#66756e"/>
+
+  <rect x="592" y="156" width="88" height="76" rx="6" fill="#18201d" stroke="#27332e" stroke-width="1"/>
+  <text x="600" y="176" fill="#e2ebe6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11" font-weight="600">g4 &#183; Verify</text>
+  <text x="600" y="194" fill="#93a39c" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="10">12/12 race</text>
+  <text x="600" y="208" fill="#93a39c" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="10">tests green</text>
+  <text x="600" y="224" fill="#66756e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">24 actions</text>
+
+  <text x="470" y="424" text-anchor="middle" fill="#93a39c" font-family="Georgia, 'Iowan Old Style', 'Times New Roman', serif" font-size="11" font-style="italic">Containment = means-to-end. Normal completions stay quiet so failures &amp; pivots jump out.</text>
+
+  <path d="M564 346 H712" stroke="#4cc497" stroke-width="1" stroke-dasharray="4 3" fill="none"/>
+  <polygon points="708,342 714,346 708,350" fill="#4cc497"/>
+
+  <!-- PANEL 3: Evidence Detail Card -->
+  <rect x="716" y="56" width="224" height="384" rx="8" fill="#131a17" stroke="#27332e" stroke-width="1"/>
+  <text x="732" y="80" fill="#9de2c5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="600" letter-spacing="1">03 &#183; 30-SEC CARD</text>
+  <text x="732" y="100" fill="#e2ebe6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.5" font-weight="600">g3b &#183; Promise queue</text>
+  <line x1="716" y1="112" x2="940" y2="112" stroke="#27332e" stroke-width="1"/>
+
+  <text x="732" y="134" fill="#e2ebe6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11" font-weight="600">Why it replaced g3a</text>
+  <text x="732" y="152" fill="#93a39c" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="10.5">Middleware lock blocked SSR</text>
+  <text x="732" y="168" fill="#93a39c" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="10.5">re-entry in action #052.</text>
+
+  <text x="732" y="198" fill="#e2ebe6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11" font-weight="600">Mechanism &amp; outcome</text>
+  <text x="732" y="216" fill="#93a39c" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="10.5">Shares one in-flight promise</text>
+  <text x="732" y="232" fill="#93a39c" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="10.5">per session; clears entry in</text>
+  <text x="732" y="248" fill="#93a39c" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="10.5">finally block.</text>
+
+  <text x="732" y="278" fill="#e2ebe6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11" font-weight="600">Touched artifacts</text>
+  <text x="732" y="296" fill="#9de2c5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">src/auth/refresh-lock.ts</text>
+  <text x="732" y="314" fill="#9de2c5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">tests/refresh-race.test.ts</text>
+
+  <rect x="728" y="336" width="200" height="92" rx="6" fill="#18201d" stroke="#27332e" stroke-width="1"/>
+  <text x="740" y="356" fill="#e2ebe6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="10.5" font-weight="600">3-turn fact synthesis</text>
+  <text x="740" y="376" fill="#93a39c" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">1. Reader questions</text>
+  <text x="740" y="392" fill="#93a39c" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">2. Evidence-backed card</text>
+  <text x="740" y="408" fill="#9de2c5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">3. Layout &#183; links #053&#8211;#091</text>
+
+  <!-- BOTTOM BAR: Timeline Replay & Offline Export -->
+  <rect x="20" y="452" width="920" height="44" rx="8" fill="#131a17" stroke="#27332e" stroke-width="1"/>
+  <text x="36" y="478" fill="#9de2c5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="600" letter-spacing="1">04 &#183; TIMELINE</text>
+  <rect x="140" y="464" width="68" height="20" rx="4" fill="#18201d" stroke="#27332e" stroke-width="1"/>
+  <text x="174" y="478" text-anchor="middle" fill="#93a39c" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">Batch 1</text>
+  <rect x="216" y="464" width="68" height="20" rx="4" fill="#18201d" stroke="#27332e" stroke-width="1"/>
+  <text x="250" y="478" text-anchor="middle" fill="#93a39c" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">Batch 2</text>
+  <rect x="292" y="464" width="68" height="20" rx="4" fill="#4cc497"/>
+  <text x="326" y="478" text-anchor="middle" fill="#052019" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5" font-weight="600">Batch 3</text>
+  <rect x="368" y="464" width="68" height="20" rx="4" fill="#18201d" stroke="#27332e" stroke-width="1"/>
+  <text x="402" y="478" text-anchor="middle" fill="#93a39c" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">Batch 4</text>
+  <text x="452" y="478" fill="#66756e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">0.5&#215;&#8211;8&#215; &#183; Live diff</text>
+  <text x="924" y="478" text-anchor="end" fill="#93a39c" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">1 offline session.html &#183; default-src 'none'</text>
+</svg>

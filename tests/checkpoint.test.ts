@@ -43,7 +43,7 @@ async function runCli(
   env = process.env,
 ) {
   const args = [cli, 'trajectory', format, file];
-  if (directory) args.push('--work_dir', directory);
+  if (directory) args.push('--work-dir', directory);
   const { stdout } = await exec(process.execPath, args, { env });
   return JSON.parse(stdout) as {
     runId: string;
@@ -81,10 +81,49 @@ function byteRange(event: TraceEvent) {
   return { start: Number(m[1]), end: Number(m[2]) };
 }
 
-// Sanitized Codex rollout: pending reasoning followed by the second call in a group.
+// Claude Code transcript: pending reasoning followed by the second call in a group.
+const claudeFixture = Buffer.from(
+  [
+    { type: 'user', uuid: 'u1', message: { content: 'Inspect a and b' } },
+    {
+      type: 'assistant',
+      uuid: 'a1',
+      message: {
+        content: [{ type: 'tool_use', id: 'a', name: 'Read', input: { file_path: 'a' } }],
+      },
+    },
+    {
+      type: 'assistant',
+      uuid: 'a2',
+      message: { content: [{ type: 'thinking', thinking: 'Next I will inspect B.' }] },
+    },
+    {
+      type: 'assistant',
+      uuid: 'a3',
+      message: {
+        content: [{ type: 'tool_use', id: 'b', name: 'Read', input: { file_path: 'b' } }],
+      },
+    },
+    {
+      type: 'user',
+      uuid: 'r1',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'a', content: 'late result' }] },
+    },
+    {
+      type: 'user',
+      uuid: 'r2',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'b', content: 'b' }] },
+    },
+    { type: 'assistant', uuid: 'a4', message: { content: [{ type: 'text', text: 'Done' }] } },
+  ]
+    .map((row) => JSON.stringify({ sessionId: 'fixture', cwd: '/work/project', ...row }) + '\n')
+    .join(''),
+);
+
+// Codex rollout: pending reasoning followed by the second call in a group.
 const codexFixture = Buffer.from(
   [
-    { type: 'session_meta', payload: { id: 'fixture', cwd: '/Users/arch/Personal' } },
+    { type: 'session_meta', payload: { id: 'fixture', cwd: '/work/project' } },
     { type: 'turn_context', payload: { turn_id: 'one' } },
     {
       type: 'response_item',
@@ -133,11 +172,12 @@ for (const format of ['claude-code', 'codex'] as const) {
     const dir = await scratch(t);
     const file = join(dir, 'trace.jsonl');
     const directory = join(dir, 'checkpoints');
-    const sample =
-      format === 'claude-code'
-        ? new URL('../examples/g5c/raw/session.jsonl', import.meta.url)
-        : process.env.TRACEMETIS_TEST_CODEX_ROLLOUT;
-    const bytes = sample ? await readFile(sample) : codexFixture;
+    const sample = format === 'codex' ? process.env.TRACEMETIS_TEST_CODEX_ROLLOUT : undefined;
+    const bytes = sample
+      ? await readFile(sample)
+      : format === 'claude-code'
+        ? claudeFixture
+        : codexFixture;
     await writeFile(file, bytes);
     const adapter = format === 'claude-code' ? claudeCodeSource : codexSource;
     const events: TraceEvent[] = [];
@@ -334,7 +374,7 @@ test('CLI creates the default work directory, applies environment and flag prece
   const env = { ...process.env, HOME: dir, TRACEMETIS_WORK_DIR: '' };
   const stem = 'ca4af464-fe77-4c41-8c01-bd5346979251';
   const input = join(dir, stem + '.jsonl');
-  const relative = join('projects', '-Users-arch-Personal', stem + '.actions_view.md');
+  const relative = join('projects', '-work-project', stem + '.actions_view.md');
   const source = (cwd: string, text: string) =>
     JSON.stringify({
       type: 'user',
@@ -343,7 +383,7 @@ test('CLI creates the default work directory, applies environment and flag prece
       cwd,
       message: { content: text },
     }) + '\n';
-  await writeFile(input, source('/Users/arch/Personal', 'Read the brief'));
+  await writeFile(input, source('/work/project', 'Read the brief'));
   const first = await runCli('claude-code', input, undefined, env);
   assert.equal(first.actionsView, join(dir, '.tracemetis', relative));
   assert.match(await readFile(first.actionsView, 'utf8'), /Read the brief/);
@@ -377,12 +417,12 @@ test('CLI creates the default work directory, applies environment and flag prece
   const result = await runCli('codex', codex, explicit, env);
   assert.equal(
     result.actionsView,
-    join(explicit, 'projects', '-Users-arch-Personal', stem + '.rollout.actions_view.md'),
+    join(explicit, 'projects', '-work-project', stem + '.rollout.actions_view.md'),
   );
   // A second input with the same project and filename keeps both action views.
   const copy = join(dir, 'other', stem + '.jsonl');
   await mkdir(dirname(copy));
-  await writeFile(copy, source('/Users/arch/Personal', 'Second log'));
+  await writeFile(copy, source('/work/project', 'Second log'));
   const other = await runCli('claude-code', copy, undefined, env);
   assert.notEqual(other.actionsView, overridden.actionsView);
   assert.equal(dirname(other.actionsView), dirname(overridden.actionsView));

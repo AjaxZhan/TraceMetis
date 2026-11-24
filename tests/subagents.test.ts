@@ -620,7 +620,7 @@ test('Workbench and WebServer serve subagent flows, on-demand subagent goal tree
   assert.match(ev.action.description, /Read.*retry\.test\.ts/);
   assert.ok(ev.events.length >= 2);
 
-  // 3. On-demand subagent goal-tree analysis runs with --no_details and links back to parent.
+  // 3. On-demand subagent goal-tree analysis runs with --no-details and links back to parent.
   const startRes = await fetch(
     `${server.url}api/analyses/${parentSummary.id}/subagents/${sa.id}/analyze`,
     { method: 'POST', headers, body: '{}' },
@@ -636,7 +636,7 @@ test('Workbench and WebServer serve subagent flows, on-demand subagent goal tree
     await new Promise((r) => setTimeout(r, 40));
   }
   assert.equal(spawnedCalls.length, 1);
-  assert.ok(spawnedCalls[0]!.includes('--no_details'));
+  assert.ok(spawnedCalls[0]!.includes('--no-details'));
   assert.equal(updated.subagents?.[0]?.analysis?.state, 'complete');
   assert.equal(updated.subagents?.[0]?.analysis?.goals, 1);
 

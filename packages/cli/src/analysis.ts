@@ -33,18 +33,18 @@ import { FORMAT_USAGE, isFormat } from './trajectory.js';
 const usage = `Usage: tracemetis analyze <${FORMAT_USAGE}> <trace.jsonl> --out <directory>
   [--agent claude|codex|pi|cursor|codebuddy] [--provider <name>] [--model <model>]
   [--effort low|medium|high]
-  [--<stage>_agent <agent>] [--<stage>_provider <name>] [--<stage>_model <model>]
-  [--<stage>_effort <effort>]   with <stage> label, organize, name or present
-  [--material <file>] [--standards_dir <directory>] [--rounds 3]
-  [--no_reorg] [--compact_window 36] [--batch_min 22] [--batch_max 34]
-  [--concurrency 3] [--state_dir <directory>] [--resume] [--retry_output_tokens <limit>]
-  [--watch [--poll_ms 1000] | --finish] [--language en|zh] [--no_serve] [--port <port>]
-  [--no_details] [--details all|<goal or constraint ID>]... [--resume --details_only]
+  [--<stage>-agent <agent>] [--<stage>-provider <name>] [--<stage>-model <model>]
+  [--<stage>-effort <effort>]   with <stage> label, organize, name or present
+  [--material <file>] [--standards-dir <directory>] [--rounds 3]
+  [--no-reorg] [--compact-window 36] [--batch-min 22] [--batch-max 34]
+  [--concurrency 3] [--state-dir <directory>] [--resume] [--retry-output-tokens <limit>]
+  [--watch [--poll-ms 1000] | --finish] [--language en|zh] [--no-serve] [--port <port>]
+  [--no-details] [--details all|<goal or constraint ID>]... [--resume --details-only]
 
 Analyze one completed log through AnyAgent. Each batch of 22–34 actions is labeled with one ops
 call, checked by the program and fixed in the same conversation; the labeler sees recent
-branches in full and quiet ones folded (--compact_window 0 shows the whole tree). Quiet subtrees
-with structural problems are consolidated in one call (--no_reorg turns this off), and box names
+branches in full and quiet ones folded (--compact-window 0 shows the whole tree). Quiet subtrees
+with structural problems are consolidated in one call (--no-reorg turns this off), and box names
 and conclusions are written after each batch. The output directory contains session.html (tree
 and timeline replay), actions/events, the goal tree, presentation, input snapshots and all
 stage records.
@@ -54,7 +54,7 @@ being written and adds batches as it grows; Ctrl+C stops watching and keeps the 
 Run --resume --finish once the agent has ended to complete the tree and its detail cards.
 
 While it runs, the tree is shown in the browser: a running "tracemetis serve" lists it, or a
-temporary viewer starts and prints its address. --no_serve turns this off.
+temporary viewer starts and prints its address. --no-serve turns this off.
 Each stage (label: group actions into goals, organize, name, present: detail cards) runs on
 the agent, provider, model and thinking effort chosen for it with the --<stage>_ flags, else
 the flags without a stage, else the stage's saved setting, else the saved default (see
@@ -64,11 +64,11 @@ Use --resume with the same input and model settings to continue an interrupted r
 --language sets the language of names, conclusions and detail cards: the saved "language"
 setting by default, else English. A resumed analysis keeps the language it started with.
 
-Every block gets a detail card once the tree is finished, unless --no_details or the saved
+Every block gets a detail card once the tree is finished, unless --no-details or the saved
 "details" setting none says otherwise; the tree then has names and conclusions only. --details
 asks for more cards, also when resuming: the ID of a goal or constraint (g3, c1), or all for
 every block now and in later batches. A resumed analysis keeps the cards it asked for and
-writes again those whose block has changed. --resume --details_only writes the cards asked for
+writes again those whose block has changed. --resume --details-only writes the cards asked for
 without reading the log or analyzing new actions.
 `;
 
@@ -284,24 +284,24 @@ export async function runAnalysis(
           ...agentFlags,
           ...stageFlags('present'),
           material: { type: 'string', multiple: true },
-          standards_dir: { type: 'string' },
+          'standards-dir': { type: 'string' },
           rounds: { type: 'string', default: '3' },
-          no_reorg: { type: 'boolean' },
-          compact_window: { type: 'string', default: '36' },
-          batch_min: { type: 'string', default: '22' },
-          batch_max: { type: 'string', default: '34' },
+          'no-reorg': { type: 'boolean' },
+          'compact-window': { type: 'string', default: '36' },
+          'batch-min': { type: 'string', default: '22' },
+          'batch-max': { type: 'string', default: '34' },
           concurrency: { type: 'string', default: '3' },
-          state_dir: { type: 'string' },
-          retry_output_tokens: { type: 'string' },
+          'state-dir': { type: 'string' },
+          'retry-output-tokens': { type: 'string' },
           watch: { type: 'boolean' },
           finish: { type: 'boolean' },
           language: { type: 'string' },
-          poll_ms: { type: 'string' },
-          no_serve: { type: 'boolean' },
+          'poll-ms': { type: 'string' },
+          'no-serve': { type: 'boolean' },
           port: { type: 'string' },
           details: { type: 'string', multiple: true },
-          no_details: { type: 'boolean' },
-          details_only: { type: 'boolean' },
+          'no-details': { type: 'boolean' },
+          'details-only': { type: 'boolean' },
         },
       }),
       v = parsed.values,
@@ -318,17 +318,17 @@ export async function runAnalysis(
       !isFormat(format) ||
       (v.watch && v.finish) ||
       (v.language !== undefined && !isLanguage(v.language)) ||
-      (v.poll_ms !== undefined && !v.watch) ||
+      (v['poll-ms'] !== undefined && !v.watch) ||
       (port !== undefined && (!Number.isSafeInteger(port) || port < 0 || port > 65535)) ||
       v.details?.some((id) => !/^[^\s\0]+$/u.test(id)) ||
-      (v.details_only && (!v.resume || v.watch || v.finish))
+      (v['details-only'] && (!v.resume || v.watch || v.finish))
     ) {
       output.stderr(usage);
       return 2;
     }
-    if (v.no_details && v.resume)
+    if (v['no-details'] && v.resume)
       throw new Error(
-        '--no_details applies when an analysis starts; a resumed one keeps the detail cards it asked for',
+        '--no-details applies when an analysis starts; a resumed one keeps the detail cards it asked for',
       );
     // Following a growing log, and finishing one, read the original file instead of a copy.
     live = !!(v.watch || v.finish);
@@ -339,59 +339,60 @@ export async function runAnalysis(
           () => undefined,
         )
       : undefined;
-    if (!live && !v.details_only && savedManifest?.mode === 'live')
+    if (!live && !v['details-only'] && savedManifest?.mode === 'live')
       throw new Error(
         'This analysis follows a live log; resume it with --watch, or with --finish once the agent has ended',
       );
     signal.throwIfAborted();
     const config = host.configuration ?? (await readConfig());
-    // A resumed analysis keeps its language; analyses from before the choice existed are Chinese.
+    // A resumed analysis keeps its language.
     const language: Language =
-      (v.language as Language | undefined) ??
-      (savedManifest ? (savedManifest.language ?? 'zh') : (config.language ?? 'en'));
+      (v.language as Language | undefined) ?? savedManifest?.language ?? config.language ?? 'en';
     const asked = v.details ?? [];
     /** The cards asked for before, with those this invocation asks for. */
     const ask = (before: DetailTargets): DetailTargets =>
       before === 'all' || asked.includes('all') ? 'all' : [...new Set([...before, ...asked])];
     // A resume replaces this with the cards its analysis asked for.
-    let details = ask(v.no_details || config.details === 'none' ? [] : 'all');
+    let details = ask(v['no-details'] || config.details === 'none' ? [] : 'all');
     const agents = resolveAgents(config, {
       ...agentOverrides(v),
-      present: agentOverride(v, 'present_'),
+      present: agentOverride(v, 'present-'),
     });
     const { stages, services } = agents;
     const used = {
       label: stages.label,
-      organize: v.no_reorg ? null : stages.organize,
+      organize: v['no-reorg'] ? null : stages.organize,
       name: stages.name,
       present: stages.present,
     };
     const rounds = Number(v.rounds);
     if (!Number.isSafeInteger(rounds) || rounds < 1 || rounds > 10)
       throw new Error('rounds must be 1–10');
-    const compactWindow = Number(v.compact_window);
+    const compactWindow = Number(v['compact-window']);
     if (!Number.isSafeInteger(compactWindow) || compactWindow < 0)
-      throw new Error('compact_window must be a non-negative integer');
-    const batch = { min: Number(v.batch_min), max: Number(v.batch_max) };
+      throw new Error('--compact-window must be a non-negative integer');
+    const batch = { min: Number(v['batch-min']), max: Number(v['batch-max']) };
     if (
       !Number.isSafeInteger(batch.min) ||
       !Number.isSafeInteger(batch.max) ||
       batch.min < 1 ||
       batch.max < batch.min
     )
-      throw new Error('batch_min and batch_max must be integers with 1 ≤ batch_min ≤ batch_max');
+      throw new Error(
+        '--batch-min and --batch-max must be integers with 1 ≤ --batch-min ≤ --batch-max',
+      );
     presentationConfig({
       model: stages.present.model,
       directory: 'preflight',
       concurrency: Number(v.concurrency),
-      ...(v.retry_output_tokens ? { retryOutputTokens: Number(v.retry_output_tokens) } : {}),
+      ...(v['retry-output-tokens'] ? { retryOutputTokens: Number(v['retry-output-tokens']) } : {}),
     });
 
     // Freeze reference documents before the first model call. Downstream stages read these
     // snapshots even if the originals change during the run. The goal stage reads a copy of
     // the log that only ever grows.
     const inputPath = resolve(file),
-      standards = await readStandards(v.standards_dir, language);
+      standards = await readStandards(v['standards-dir'], language);
     const inputs: Record<string, string | Uint8Array> = {};
     for (const [name, text] of Object.entries(standards)) inputs['inputs/standards/' + name] = text;
     const materialNames = new Set<string>();
@@ -413,7 +414,7 @@ export async function runAnalysis(
       details: details as DetailTargets | undefined,
       engine: 'anyagent',
       agents: used,
-      goals: { batch, compactWindow, reorg: !v.no_reorg },
+      goals: { batch, compactWindow, reorg: !v['no-reorg'] },
       inputHashes: Object.fromEntries(
         Object.entries(inputs).map(([name, bytes]) => [name, digest(bytes)]),
       ),
@@ -422,10 +423,10 @@ export async function runAnalysis(
     directory = resolve(v.out);
     // Never hide the native authentication/session store inside publishable run records.
     if (
-      v.state_dir &&
-      (resolve(v.state_dir) === directory || resolve(v.state_dir).startsWith(directory + '/'))
+      v['state-dir'] &&
+      (resolve(v['state-dir']) === directory || resolve(v['state-dir']).startsWith(directory + '/'))
     )
-      throw new Error('state_dir must be outside the analysis output directory');
+      throw new Error('--state-dir must be outside the analysis output directory');
     if (!v.resume) {
       await mkdir(dirname(directory), { recursive: true });
       await mkdir(directory);
@@ -468,18 +469,21 @@ export async function runAnalysis(
         throw new Error(
           `Analyses made before manifest version ${manifest.version} cannot be resumed; start this one again in a new output directory`,
         );
+      if (!saved.language)
+        throw new Error(
+          'Analyses made before analyses recorded their language cannot be resumed; start this one again in a new output directory',
+        );
       // Older analyses recorded a hash of the copy; it is checked against the original instead.
       const savedHashes = { ...saved.inputHashes };
       delete savedHashes[SNAPSHOT];
       // A complete analysis may go on as a live one; a live one is never resumed as complete.
       // Detail cards asked for later do not change what the analysis is.
-      const comparable = ({ language, ...m }: typeof manifest) => ({
+      const comparable = (m: typeof manifest) => ({
         ...m,
         mode: undefined,
         details: undefined,
         agents: agentIdentity(m.agents, m.serviceBindings),
         serviceBindings: undefined,
-        language: (language as Language | undefined) ?? 'zh',
       });
       if (
         identity(comparable({ ...saved, inputHashes: savedHashes })) !==
@@ -491,7 +495,7 @@ export async function runAnalysis(
       for (const [name, expected] of Object.entries(manifest.inputHashes))
         if (digest(await readFile(join(directory, name))) !== expected)
           throw new Error('Archived input was changed: ' + name);
-      if (v.details_only) {
+      if (v['details-only']) {
         const check = await readFile(join(directory, 'session.goals.check.json'), 'utf8').then(
           (text) => JSON.parse(text) as { finished?: boolean },
           () => undefined,
@@ -506,7 +510,7 @@ export async function runAnalysis(
       const mode = watching ? 'live' : saved.mode;
       if (mode !== saved.mode || JSON.stringify(details) !== JSON.stringify(before))
         await writeJson(manifestPath, { ...saved, ...(mode ? { mode } : {}), details });
-      if (copied && !v.details_only)
+      if (copied && !v['details-only'])
         await refresh(format === 'cursor' ? await goalReadOffset(directory) : undefined);
     } else {
       for (const [name, bytes] of Object.entries(inputs)) {
@@ -524,7 +528,7 @@ export async function runAnalysis(
       '--material',
       join(directory!, 'inputs/materials', name),
     ]);
-    const stateArgs = v.state_dir ? ['--state_dir', resolve(v.state_dir)] : [];
+    const stateArgs = v['state-dir'] ? ['--state-dir', resolve(v['state-dir'])] : [];
     const goals = join(directory, 'session.goals.json'),
       actions = join(directory, 'session.actions.jsonl'),
       events = join(directory, 'session.events.jsonl');
@@ -532,18 +536,18 @@ export async function runAnalysis(
       html = join(directory, 'session.html');
     const goalsDirectory = join(directory, 'goals'),
       presentationDirectory = join(directory, 'presentation');
-    phase = v.details_only ? 'presentation' : 'goals';
+    phase = v['details-only'] ? 'presentation' : 'goals';
     await state(watching ? 'watching' : 'running');
     close = await host.announce?.({
       directory,
       format: format as AnalysisStart['format'],
       source: inputPath,
       mode: live ? 'live' : 'complete',
-      serve: !v.no_serve,
+      serve: !v['no-serve'],
       ...(port !== undefined ? { port } : {}),
     });
     signal.throwIfAborted();
-    if (!v.details_only) {
+    if (!v['details-only']) {
       output.stderr(
         watching
           ? 'Following the log: each batch is labeled and named as the agent works. Ctrl+C stops watching.\n'
@@ -556,26 +560,26 @@ export async function runAnalysis(
           copied ? snapshotPath : inputPath,
           '--out',
           goals,
-          '--run_dir',
+          '--run-dir',
           goalsDirectory,
-          '--standards_dir',
+          '--standards-dir',
           join(directory, 'inputs/standards'),
           '--engine',
           'anyagent',
           '--language',
           language,
           ...(watching
-            ? ['--watch', ...(v.poll_ms ? ['--poll_ms', v.poll_ms] : [])]
+            ? ['--watch', ...(v['poll-ms'] ? ['--poll-ms', v['poll-ms']] : [])]
             : ['--finish']),
           '--rounds',
           String(rounds),
-          '--compact_window',
+          '--compact-window',
           String(compactWindow),
-          '--batch_min',
+          '--batch-min',
           String(batch.min),
-          '--batch_max',
+          '--batch-max',
           String(batch.max),
-          ...(v.no_reorg ? ['--no_reorg'] : []),
+          ...(v['no-reorg'] ? ['--no-reorg'] : []),
           ...stateArgs,
           ...materialArgs,
           ...((await exists(join(goalsDirectory, 'manifest.json'))) ? ['--resume'] : []),
@@ -630,7 +634,7 @@ export async function runAnalysis(
         join(directory, 'session.goals.display.json'),
         '--out',
         presentation,
-        '--run_dir',
+        '--run-dir',
         presentationDirectory,
         '--concurrency',
         v.concurrency!,
@@ -640,11 +644,11 @@ export async function runAnalysis(
           ? []
           : details.length
             ? details.flatMap((id) => ['--details', id])
-            : ['--no_details']),
+            : ['--no-details']),
         ...stateArgs,
         ...materialArgs,
-        ...(await sourceDirectory(directory).then((dir) => (dir ? ['--source_dir', dir] : []))),
-        ...(v.retry_output_tokens ? ['--retry_output_tokens', v.retry_output_tokens] : []),
+        ...(await sourceDirectory(directory).then((dir) => (dir ? ['--source-dir', dir] : []))),
+        ...(v['retry-output-tokens'] ? ['--retry-output-tokens', v['retry-output-tokens']] : []),
         ...((await exists(join(presentationDirectory, 'manifest.json'))) ? ['--resume'] : []),
       ],
       presentationOutput,

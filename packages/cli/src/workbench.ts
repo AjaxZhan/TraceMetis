@@ -65,13 +65,10 @@ import {
   MAX_CONCURRENCY,
   STAGES,
   concurrencyOf,
-  inlineModel,
   readConfig,
-  readLegacyModels,
   scanOf,
   setConfigValue,
   writeConfig,
-  type AgentSetting as SavedAgent,
   type DetailsSetting,
   type Language,
   type UserConfig,
@@ -183,7 +180,7 @@ function agentArgs(config: UserConfig, choices: AgentChoices | undefined): strin
   add('', choices.agent, 'the default');
   for (const [stage, setting] of Object.entries(choices.stages)) {
     if (!STAGES.some((s) => s === stage)) throw new HostError('Unknown stage ' + stage);
-    add(stage + '_', setting, stage);
+    add(stage + '-', setting, stage);
   }
   const pick = (setting: AgentSetting | undefined) => ({
     ...(setting?.client ? { client: setting.client } : {}),
@@ -642,16 +639,7 @@ export class Workbench implements WebHost {
       (text) => JSON.parse(text) as AgentChoices,
       () => undefined,
     );
-    if (!last) return view;
-    // Choices from before model configurations were removed name one; settle them while the
-    // configuration file still describes it.
-    const models = await readLegacyModels(this.options.configPath).catch(() => undefined);
-    if (models) {
-      const settings = [last.agent, ...Object.values(last.stages ?? {})] as SavedAgent[];
-      const changed = settings.map((s) => !!s && inlineModel(s, models)).some(Boolean);
-      if (changed) await writeJson(this.lastUsedPath, last);
-    }
-    return { ...view, lastUsed: last };
+    return last ? { ...view, lastUsed: last } : view;
   }
 
   async saveConfig(input: ConfigInput): Promise<ConfigView> {
@@ -788,11 +776,9 @@ export class Workbench implements WebHost {
           }
         : {}),
       ...(files && agentUsage(files).length ? { agents: agentUsage(files) } : {}),
-      ...(files?.manifest
-        ? { language: files.manifest.language ?? 'zh' }
-        : record.language
-          ? { language: record.language }
-          : {}),
+      ...((files?.manifest?.language ?? record.language)
+        ? { language: files?.manifest?.language ?? record.language }
+        : {}),
       managed: !!job,
       ...(this.library && !job && !files?.active && treeFinished(files)
         ? { canRequestDetails: true }
@@ -1083,7 +1069,7 @@ export class Workbench implements WebHost {
       ...(record.agentArgs ?? []),
       ...(record.language ? ['--language', record.language] : []),
       ...(record.details === 'none'
-        ? ['--no_details']
+        ? ['--no-details']
         : record.details === 'all'
           ? ['--details', 'all']
           : []),
@@ -1094,23 +1080,23 @@ export class Workbench implements WebHost {
     // Resume with the models and inputs the analysis started with, not today's settings.
     const extra: string[] = [];
     for (const [stage, choice] of Object.entries(manifest?.agents ?? {})) {
-      if (choice === null && stage === 'organize') extra.push('--no_reorg');
+      if (choice === null && stage === 'organize') extra.push('--no-reorg');
       if (!choice) continue;
-      extra.push(`--${stage}_agent`, choice.client);
+      extra.push(`--${stage}-agent`, choice.client);
       // The resume check catches edits to the provider's address since.
-      if (choice.provider) extra.push(`--${stage}_provider`, choice.provider);
-      if (choice.model !== undefined) extra.push(`--${stage}_model`, choice.model);
-      if (choice.effort) extra.push(`--${stage}_effort`, choice.effort);
+      if (choice.provider) extra.push(`--${stage}-provider`, choice.provider);
+      if (choice.model !== undefined) extra.push(`--${stage}-model`, choice.model);
+      if (choice.effort) extra.push(`--${stage}-effort`, choice.effort);
     }
     const names = Object.keys(manifest?.inputHashes ?? {});
     if (names.some((n) => n.startsWith('inputs/standards/')))
-      extra.push('--standards_dir', join(record.directory, 'inputs/standards'));
+      extra.push('--standards-dir', join(record.directory, 'inputs/standards'));
     for (const name of names)
       if (name.startsWith('inputs/materials/'))
         extra.push('--material', join(record.directory, name));
     const resume = files?.manifest ? ['--resume'] : [];
     if (step === 'finish') return [...args, ...resume, ...extra, '--finish'];
-    if (step === 'details') return [...args, ...resume, ...extra, '--details_only'];
+    if (step === 'details') return [...args, ...resume, ...extra, '--details-only'];
     const live = step === 'watch' || t.summary?.mode === 'live';
     return [...args, ...resume, ...extra, ...(live ? ['--watch'] : [])];
   }
@@ -1283,7 +1269,7 @@ export class Workbench implements WebHost {
     const t = this.get(id);
     if (this.options.mode === 'viewer')
       throw new HostError(
-        'Ask for detail cards in the TraceMetis service, or run tracemetis analyze --resume --details_only.',
+        'Ask for detail cards in the TraceMetis service, or run tracemetis analyze --resume --details-only.',
         501,
       );
     if (this.jobs.has(id) || t.files?.active)

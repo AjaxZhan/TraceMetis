@@ -167,7 +167,7 @@ export function parsePresentation(value: unknown, snapshot: GoalSnapshot): Prese
 }
 
 /** No model call or rewriting: preserve supplied titles, outcomes and version requirements. */
-export function defaultPresentation(snapshot: GoalSnapshot, locale = 'zh-CN'): Presentation {
+export function defaultPresentation(snapshot: GoalSnapshot, locale = 'en'): Presentation {
   return {
     schemaVersion: '0.1',
     runId: snapshot.runId,

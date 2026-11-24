@@ -16,10 +16,10 @@ import { SessionLibrary } from './library.js';
 import { readService, type ServiceFile } from './service.js';
 import { FORMAT_USAGE, defaultWorkDirectory } from './trajectory.js';
 
-const sessionsUsage = `Usage: tracemetis sessions list [--json] [--work_dir <directory>]
-       tracemetis sessions scan [--ssh <host>] [--work_dir <directory>]
-       tracemetis sessions import <file.jsonl> [--ssh <host>] [--format ${FORMAT_USAGE}] [--work_dir <directory>]
-       tracemetis sessions follow|unfollow <session-id> [--work_dir <directory>]
+const sessionsUsage = `Usage: tracemetis sessions list [--json] [--work-dir <directory>]
+       tracemetis sessions scan [--ssh <host>] [--work-dir <directory>]
+       tracemetis sessions import <file.jsonl> [--ssh <host>] [--format ${FORMAT_USAGE}] [--work-dir <directory>]
+       tracemetis sessions follow|unfollow <session-id> [--work-dir <directory>]
 
 scan finds the Claude Code, Codex, Cursor and WorkBuddy sessions on this computer and converts them into
 TraceMetis events and actions under the work directory; nothing is uploaded. import converts
@@ -81,7 +81,7 @@ export async function runSessions(args: readonly string[], output: CliOutput): P
         json: { type: 'boolean' },
         format: { type: 'string' },
         ssh: { type: 'string' },
-        work_dir: { type: 'string' },
+        'work-dir': { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -107,7 +107,7 @@ export async function runSessions(args: readonly string[], output: CliOutput): P
     return 2;
   }
   const format = v.format as AgentFormat | undefined;
-  const workDirectory = v.work_dir ? resolve(v.work_dir) : defaultWorkDirectory();
+  const workDirectory = v['work-dir'] ? resolve(v['work-dir']) : defaultWorkDirectory();
   const service = await readService(workDirectory);
   let library: SessionLibrary | undefined;
   try {

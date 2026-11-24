@@ -14,15 +14,15 @@ export const standardFiles = [
 export const bundledStandards = fileURLToPath(new URL('../standards/', import.meta.url));
 
 /**
- * Each file from `<directory>/<language>/`, else from `<directory>/zh/`, else from `directory`
- * itself, so a directory of one set of files, such as a run's snapshot, still reads as before.
+ * Each file from `<directory>/<language>/`, else from `<directory>/en/`, else from `directory`
+ * itself, so a directory of one set of files, such as a run's snapshot, also reads.
  */
 export async function readStandards(
   directory = bundledStandards,
-  language: Language = 'zh',
+  language: Language = 'en',
 ): Promise<Record<string, string>> {
   const read = async (name: string) => {
-    for (const dir of [join(directory, language), join(directory, 'zh'), directory])
+    for (const dir of [join(directory, language), join(directory, 'en'), directory])
       try {
         return await readFile(join(dir, name), 'utf8');
       } catch (error) {
@@ -39,7 +39,7 @@ export async function readStandards(
 export function goalStandards(
   files: Readonly<Record<string, string>>,
   materials: Readonly<Record<string, string>> = {},
-  language: Language = 'zh',
+  language: Language = 'en',
 ) {
   const documents: LabelingDocuments = {
     'GOAL_DEFINITION.md': files[standardFiles[0]]!,

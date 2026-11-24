@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "TraceMetis \u2014 make sense of every agent run.",
+  "license": "MIT",
   "workspaces": [
     "packages/*",
     "plugins/*"

@@ -115,7 +115,6 @@ export const THEMES = ['auto', 'light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];
 
 export type UserConfig = {
-  engine?: 'anyagent' | 'cli';
   /** What the web service's start dialog proposes: the last start's choices (default) or these settings. */
   prefill?: Prefill;
   /** Language of names, conclusions and detail cards in new analyses. */
@@ -153,16 +152,11 @@ export function budgetOf<B extends BudgetName>(
 export const CONFIG_NAME = /^[a-zA-Z][\w-]{0,63}$/;
 const providerFields = ['protocol', 'baseURL', 'apiKey', 'apiKeyEnv'] as const;
 const agentFields = ['client', 'provider', 'model', 'effort'] as const;
-/** Fields of the removed named model configurations, which agents now set themselves. */
-const legacyModelFields = ['provider', 'model', 'effort'] as const;
-/** Keys of the single-service format; they are migrated when a file is read. */
-const legacyKeys = ['service', 'labeler', 'label_service', 'label_model', 'services'];
-/** Settings of the removed semantic reviewer; old files keep loading. */
-const retiredKeys = ['reviewer', 'review_service', 'review_model'];
-const usage = `Usage: tracemetis config [--global] <key> [<value>]
-       tracemetis config [--global] get <key> | set [--stdin] <key> [<value>] | unset <key> | list
-Keys: engine
-      prefill                               ${PREFILLS.join('|')}: what the web start dialog proposes
+/** Removed settings: the semantic reviewer, and the engine that only analyze-goals honored. */
+const retiredKeys = ['reviewer', 'review_service', 'review_model', 'engine'];
+const usage = `Usage: tracemetis config <key> [<value>]
+       tracemetis config get <key> | set [--stdin] <key> [<value>] | unset <key> | list
+Keys: prefill                               ${PREFILLS.join('|')}: what the web start dialog proposes
       language                              ${LANGUAGES.join('|')}: language of new analyses (default en)
       details                               ${DETAILS.join('|')}: whether new analyses write every block's detail card (default all)
       theme                                 ${THEMES.join('|')}: colors of the web pages (default auto, which follows the system)
@@ -181,7 +175,6 @@ List masks API keys. An explicit get prints the selected value.
 `;
 
 type Path =
-  | { readonly kind: 'engine' }
   | { readonly kind: 'prefill' }
   | { readonly kind: 'language' }
   | { readonly kind: 'details' }
@@ -203,7 +196,6 @@ const pick = <T extends string>(list: readonly T[], value: string | undefined) =
 function keyPath(key: string): Path {
   const parts = key.split('.');
   const section = parts[0]!.toLowerCase();
-  if (parts.length === 1 && section === 'engine') return { kind: 'engine' };
   if (parts.length === 1 && section === 'prefill') return { kind: 'prefill' };
   if (parts.length === 1 && section === 'language') return { kind: 'language' };
   if (parts.length === 1 && section === 'details') return { kind: 'details' };
@@ -231,10 +223,6 @@ function keyPath(key: string): Path {
       const field = pick(providerFields, last);
       if (field) return { kind: 'provider', name, field };
     }
-    if (section === 'model' || section === 'models')
-      throw new Error(
-        'Model configurations were removed; set agent.provider, agent.model and agent.effort, or the same fields of a stage',
-      );
     if (section === 'budget' || section === 'budgets') {
       const budget = pick(BUDGETS, name);
       const field = pick(budgetFields, last);
@@ -247,7 +235,6 @@ function keyPath(key: string): Path {
 }
 
 const label = (path: Path) =>
-  path.kind === 'engine' ||
   path.kind === 'prefill' ||
   path.kind === 'language' ||
   path.kind === 'details' ||
@@ -266,7 +253,6 @@ function check(path: Path, value: unknown): asserts value is string {
   if (typeof value !== 'string' || !value.trim() || /[\r\n\0]/u.test(value))
     throw new Error(`Expected a non-empty single-line value for ${key}`);
   const field =
-    path.kind === 'engine' ||
     path.kind === 'prefill' ||
     path.kind === 'language' ||
     path.kind === 'details' ||
@@ -277,9 +263,6 @@ function check(path: Path, value: unknown): asserts value is string {
       ? path.kind
       : path.field;
   switch (field) {
-    case 'engine':
-      if (!['anyagent', 'cli'].includes(value)) throw new Error('engine must be anyagent or cli');
-      break;
     case 'prefill':
       if (!PREFILLS.some((p) => p === value))
         throw new Error('prefill must be ' + PREFILLS.join(' or '));
@@ -387,9 +370,6 @@ function setPath(config: UserConfig, path: Path, value: unknown) {
   }
   check(path, value);
   switch (path.kind) {
-    case 'engine':
-      config.engine = value as 'anyagent' | 'cli';
-      return;
     case 'prefill':
       config.prefill = value as Prefill;
       return;
@@ -431,8 +411,6 @@ function unsetPath(config: UserConfig, path: Path): boolean {
     return true;
   };
   switch (path.kind) {
-    case 'engine':
-      return drop(config, 'engine');
     case 'prefill':
       return drop(config, 'prefill');
     case 'language':
@@ -477,101 +455,6 @@ function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Converts the single-service format: each service becomes a provider. */
-function migrate(config: UserConfig, legacy: Record<string, unknown>, path: string) {
-  const invalid = () => new Error('Invalid legacy setting in ' + path);
-  const services = legacy.services ?? {};
-  if (!object(services)) throw invalid();
-  const serviceModels = new Map<string, string>();
-  for (const [name, endpoint] of Object.entries(services)) {
-    if (!CONFIG_NAME.test(name) || !object(endpoint)) throw invalid();
-    const at = (field: (typeof providerFields)[number]): Path => ({
-      kind: 'provider',
-      name,
-      field,
-    });
-    for (const [field, value] of Object.entries(endpoint)) {
-      if (field === 'type') setPath(config, at('protocol'), value);
-      else if (field === 'baseURL') setPath(config, at('baseURL'), value);
-      else if (field === 'apiKey' && object(value) && Object.keys(value).length === 1)
-        setPath(config, at('apiKeyEnv'), value.env);
-      else if (field === 'apiKey') setPath(config, at('apiKey'), value);
-      else if (field === 'model' && typeof value === 'string') serviceModels.set(name, value);
-      else throw invalid();
-    }
-    config.providers[name] ??= {};
-  }
-  const string = (key: string) => {
-    const value = legacy[key];
-    if (value !== undefined && typeof value !== 'string') throw invalid();
-    return value;
-  };
-  const client = string('labeler');
-  if (client) setPath(config, { kind: 'agent', field: 'client' }, client);
-  const service = string('label_service') ?? string('service');
-  if (service && !Object.hasOwn(config.providers, service)) throw invalid();
-  const model = string('label_model') ?? (service ? serviceModels.get(service) : undefined);
-  if (!model || config.agent.model || config.agent.provider) return;
-  if (service) setPath(config, { kind: 'agent', field: 'provider' }, service);
-  setPath(config, { kind: 'agent', field: 'model' }, model);
-}
-
-type LegacyModel = Partial<Record<(typeof legacyModelFields)[number], string>>;
-
-/** Reads the removed `models` section, to resolve the agents that name one of its entries. */
-function legacyModels(value: unknown, fail: (what: string) => Error) {
-  if (!object(value)) throw fail('models');
-  const models = new Map<string, LegacyModel>();
-  for (const [name, entry] of Object.entries(value)) {
-    if (!CONFIG_NAME.test(name) || !object(entry)) throw fail('model ' + name);
-    const model: LegacyModel = {};
-    for (const [field, v] of Object.entries(entry)) {
-      const known = legacyModelFields.find((f) => f === field);
-      if (!known || typeof v !== 'string') throw fail(`field ${field} of model ${name}`);
-      model[known] = v;
-    }
-    models.set(name, model);
-  }
-  return models;
-}
-
-/**
- * The removed `models` section of a file that still has one, to convert choices recorded
- * elsewhere that name its entries.
- */
-export async function readLegacyModels(
-  path = defaultConfigPath(),
-): Promise<Map<string, LegacyModel> | undefined> {
-  const data: unknown = await readFile(path, 'utf8').then(
-    (text) => JSON.parse(text) as unknown,
-    () => undefined,
-  );
-  if (!object(data) || data.models === undefined) return undefined;
-  return legacyModels(data.models, (what) => new Error(`Invalid ${what} in ${path}`));
-}
-
-/**
- * An agent that named a model configuration takes over its provider, model and effort.
- * Returns whether it did.
- */
-export function inlineModel(
-  setting: AgentSetting,
-  models: Map<string, LegacyModel>,
-  key = 'agent',
-): boolean {
-  const saved = setting.model === undefined ? undefined : models.get(setting.model);
-  if (!saved) return false;
-  delete setting.model;
-  for (const field of legacyModelFields) {
-    const value = saved[field];
-    if (value === undefined) continue;
-    const path = keyPath(`${key}.${field}`);
-    check(path, value);
-    setAgent(setting, field, value);
-  }
-  return true;
-}
-
 function readAgent(value: unknown, at: (field: string) => Path): AgentSetting {
   if (!object(value)) throw new Error('Expected an agent object');
   const result: AgentSetting = {};
@@ -601,18 +484,11 @@ export async function readConfig(path = defaultConfigPath()): Promise<UserConfig
     throw new Error('Invalid JSON in ' + path);
   }
   if (!object(data)) throw new Error('Expected a configuration object in ' + path);
-  const legacy: Record<string, unknown> = {};
   const fail = (what: string) => new Error(`Invalid ${what} in ${path}`);
-  let models: Map<string, LegacyModel> | undefined;
   try {
     for (const [k, v] of Object.entries(data)) {
       if (retiredKeys.includes(k)) continue;
-      if (legacyKeys.includes(k)) {
-        legacy[k] = v;
-        continue;
-      }
       switch (k) {
-        case 'engine':
         case 'prefill':
         case 'language':
         case 'details':
@@ -647,9 +523,6 @@ export async function readConfig(path = defaultConfigPath()): Promise<UserConfig
             config.providers[name] ??= {};
           }
           break;
-        case 'models':
-          models = legacyModels(v, fail);
-          break;
         case 'budgets':
           if (!object(v)) throw fail('budgets');
           for (const [name, entry] of Object.entries(v)) {
@@ -676,14 +549,6 @@ export async function readConfig(path = defaultConfigPath()): Promise<UserConfig
           throw new Error('Unknown top-level key in ' + path);
       }
     }
-    if (models) {
-      inlineModel(config.agent, models, 'agent');
-      for (const stage of STAGES) {
-        const setting = config.stages[stage];
-        if (setting) inlineModel(setting, models, 'stage.' + stage);
-      }
-    }
-    if (Object.keys(legacy).length) migrate(config, legacy, path);
   } catch (error) {
     // Validation messages never echo a value, so they cannot leak a key.
     throw error instanceof Error && error.message.includes(path)
@@ -696,7 +561,6 @@ export async function readConfig(path = defaultConfigPath()): Promise<UserConfig
 /** The file's JSON form: empty sections are left out. */
 export function serializeConfig(config: UserConfig): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  if (config.engine) out.engine = config.engine;
   if (config.prefill) out.prefill = config.prefill;
   if (config.language) out.language = config.language;
   if (config.details) out.details = config.details;
@@ -717,7 +581,6 @@ export function serializeConfig(config: UserConfig): Record<string, unknown> {
 
 function entries(config: UserConfig) {
   const result = new Map<string, string>();
-  if (config.engine) result.set('engine', config.engine);
   if (config.prefill) result.set('prefill', config.prefill);
   if (config.language) result.set('language', config.language);
   if (config.details) result.set('details', config.details);
@@ -804,14 +667,12 @@ function update(key: string, value: string | undefined): Promise<boolean> {
 
 export async function runConfig(input: readonly string[], output: CliOutput): Promise<number> {
   const args = [...input];
-  if (args[0] === '--global') args.shift();
   let action = args.shift();
   if (!action || action === '--help' || action === '-h') {
     output.stdout(usage);
     return action ? 0 : 2;
   }
   const actions = ['list', 'get', 'set', 'unset'];
-  if (actions.includes(action) && args[0] === '--global') args.shift();
   if (action === '-l') action = 'list';
   else if (action.startsWith('--') && actions.includes(action.slice(2))) action = action.slice(2);
   else if (!actions.includes(action)) {

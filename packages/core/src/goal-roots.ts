@@ -410,7 +410,7 @@ function validateRootOps(
   roots: ReadonlySet<string>,
   promotable: ReadonlySet<string>,
   directChildParent: ReadonlyMap<string, string>,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): { errors: string[]; promoted: Set<string>; reparented: Set<string> } {
   const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
     t(key, params, language);
@@ -482,7 +482,7 @@ function validateRootOps(
 }
 
 function systemText(definition: string, locale?: string): string {
-  const language: MessageLanguage = locale ? languageOf(locale) : 'zh';
+  const language: MessageLanguage = locale ? languageOf(locale) : 'en';
   return (
     t('roots/roots-system', {}, language) +
     (locale ? languageRule(locale) : '') +

@@ -3236,20 +3236,6 @@ pre.log {
   background: var(--accent-soft);
 }
 
-.advanced {
-  margin-top: 6px;
-}
-
-.advanced summary {
-  cursor: pointer;
-  color: var(--muted);
-  font-weight: 600;
-}
-
-.advanced[open] summary {
-  margin-bottom: 4px;
-}
-
 .inline {
   display: flex;
   flex-wrap: wrap;

@@ -104,7 +104,7 @@ export function actionRows(
   });
 }
 
-// ---------- document structure (artifacts.py) ----------
+// ---------- document structure ----------
 
 export const DOC_EXTS: ReadonlySet<string> = new Set([
   '.md',
@@ -185,7 +185,7 @@ export function docStructureScore(path: string, content: string): number {
   return score;
 }
 
-// ---------- brief.py ----------
+// ---------- brief ----------
 
 /** Headings and the first two definitions or table rows under each, outside code fences. */
 export function extractDocDigest(content: string, maxChars = 380): string {
@@ -232,7 +232,7 @@ export function extractDocDigest(content: string, maxChars = 380): string {
 export function extractDocExcerpt(
   content: string,
   maxChars = 1900,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): string {
   if (!content) return '';
   const text = content.trim();
@@ -457,7 +457,7 @@ export function buildConsolidationPack(
   upto: number,
   maxDocs = 5,
   docBudget = 8500,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): { text: string; documents: number } {
   const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
     t(key, params, language);

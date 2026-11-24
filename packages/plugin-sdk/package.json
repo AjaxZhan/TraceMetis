@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Typed extension points and explicit plugin lifecycle contracts.",
+  "license": "MIT",
   "engines": {
     "node": ">=24"
   },

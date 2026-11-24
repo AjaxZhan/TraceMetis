@@ -1,9 +1,31 @@
-/*
- * Brand marks of the agents and model services, from Lobe Icons (https://lobehub.com/icons),
- * MIT licensed. The LiteLLM mark is the monogram in the LiteLLM repository. The marks belong to
- * their owners and only name the agent or service they stand for.
- */
 import type { AgentFormat } from '../shared/protocol.js';
+
+/*!
+ * Brand marks of the agents and model services, from Lobe Icons: https://lobehub.com/icons
+ * Copyright (c) 2023 LobeHub
+ * The LiteLLM mark is the monogram in the LiteLLM repository: https://github.com/BerriAI/litellm
+ * Copyright (c) 2023 Berri AI
+ * The marks belong to their owners and only name the agent or service they stand for.
+ * Both projects are licensed under the MIT License:
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
 
 const LOGOS = {
   'claude-code': [

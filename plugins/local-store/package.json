@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "File-based artifact and checkpoint store for TraceMetis.",
+  "license": "MIT",
   "engines": {
     "node": ">=24"
   },

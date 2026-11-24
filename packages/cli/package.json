@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "TraceMetis command-line entry point.",
+  "license": "MIT",
   "engines": {
     "node": ">=24"
   },

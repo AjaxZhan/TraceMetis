@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Local web service, live goal-tree viewer and static page exporter.",
+  "license": "MIT",
   "engines": {
     "node": ">=24"
   },

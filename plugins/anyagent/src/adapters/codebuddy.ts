@@ -9,19 +9,8 @@ import type {
   SessionOptions,
   Usage,
 } from '../core/types.js';
-import { startToolBridge } from '../core/mcp-bridge.js';
 import { AnyAgentError, abortable, object, string } from '../core/errors.js';
-import { toolResult } from '../core/definition.js';
-import {
-  askQuestions,
-  checkOptions,
-  modelChoices,
-  nativeEffect,
-  ownedMcpTool,
-  silentPrompt,
-} from './shared.js';
-
-const nativeTools = ['Read', 'Glob', 'Grep', 'LS', 'Bash', 'Edit', 'Write', 'AskUserQuestion'];
+import { checkOptions, modelChoices, silentPrompt } from './shared.js';
 
 type CodeBuddyModule = Pick<
   typeof CodeBuddySdk,
@@ -32,14 +21,9 @@ export class CodeBuddyAdapter implements AgentAdapter {
   readonly id = 'codebuddy';
   readonly llmProtocols = ['chat-completions'] as const;
   readonly capabilities = {
-    textOnly: true,
     outputLimit: 'request-and-result' as const,
-    tools: true,
-    mcp: true,
     resume: true,
     cancellation: true,
-    nativeToolApproval: true,
-    nativeTools: true,
     textStreaming: true,
     customModelEndpoint: true,
   };
@@ -107,22 +91,10 @@ export class CodeBuddyAdapter implements AgentAdapter {
   ): Promise<{ output: string; usage?: Usage | undefined; reportedModel?: string | undefined }> {
     const sdk = await this.sdk();
     context.signal.throwIfAborted();
-    const textOnly = context.agent.textOnly;
-    const bridge = textOnly ? undefined : await startToolBridge(context);
     let reportedModel: string | undefined;
     let output = '';
     let usage: Usage | undefined;
     let gotResult = false;
-    const decisions = new Map<string, { key: string; result: Promise<boolean> }>();
-    const authorize = (name: string, input: unknown, id?: string): Promise<boolean> => {
-      if (!context.agent.builtins || !nativeTools.includes(name)) return Promise.resolve(false);
-      const key = JSON.stringify([name, input]);
-      const saved = id ? decisions.get(id) : undefined;
-      if (saved) return saved.key === key ? saved.result : Promise.resolve(false);
-      const result = context.authorize({ tool: name, input, effect: nativeEffect(name) });
-      if (id) decisions.set(id, { key, result });
-      return result;
-    };
     const options: Options = {
       cwd: context.workspace,
       ...(context.model === undefined ? {} : { model: context.model }),
@@ -138,13 +110,9 @@ export class CodeBuddyAdapter implements AgentAdapter {
           ? { CODEBUDDY_CODE_MAX_OUTPUT_TOKENS: String(context.maxOutputTokens) }
           : {}),
         // Without these, CODEBUDDY.md of the config directory and parent folders reaches the prompt.
-        ...(textOnly
-          ? {
-              CODEBUDDY_DISABLE_SYSTEM_REMINDER_MD: '1',
-              CODEBUDDY_DISABLE_PARENT_MEMORY: '1',
-              CODEBUDDY_CODE_DISABLE_AUTO_MEMORY: '1',
-            }
-          : {}),
+        CODEBUDDY_DISABLE_SYSTEM_REMINDER_MD: '1',
+        CODEBUDDY_DISABLE_PARENT_MEMORY: '1',
+        CODEBUDDY_CODE_DISABLE_AUTO_MEMORY: '1',
       },
       ...(this.options.pathToCodebuddyCode
         ? { pathToCodebuddyCode: this.options.pathToCodebuddyCode }
@@ -152,73 +120,32 @@ export class CodeBuddyAdapter implements AgentAdapter {
       ...(context.options.effort
         ? { effort: context.options.effort as NonNullable<Options['effort']> }
         : {}),
-      systemPrompt: textOnly ? context.agent.instructions : { append: context.agent.instructions },
-      tools: [
-        ...context.tools.map((tool) => `mcp__anyagent__${tool.name}`),
-        ...(context.agent.builtins ? nativeTools : []),
-      ],
+      systemPrompt: context.agent.instructions,
+      tools: [],
       settingSources: [],
       strictMcpConfig: true,
-      mcpServers: bridge
-        ? {
-            anyagent: {
-              type: 'http',
-              url: bridge.url,
-              headers: { Authorization: `Bearer ${bridge.token}` },
-              // CLI supports these fields; SDK declarations currently omit them.
-              ...{ defer_loading: false, alwaysLoad: true },
-            },
-          }
-        : {},
+      mcpServers: {},
       includePartialMessages: true,
-      maxTurns: context.agent.maxSteps ?? 20,
       permissionMode: 'default',
       hooks: {
         PreToolUse: [
           {
             timeout: 3_600_000,
             hooks: [
-              async (input) => {
-                if (input.hook_event_name !== 'PreToolUse') return {};
-                if (
-                  !textOnly &&
-                  (ownedMcpTool(input.tool_name) || input.tool_name === 'AskUserQuestion')
-                )
-                  return {};
-                const allowed =
-                  !textOnly &&
-                  (await authorize(input.tool_name, input.tool_input, input.tool_use_id));
-                return {
-                  hookSpecificOutput: {
-                    hookEventName: 'PreToolUse',
-                    permissionDecision: allowed ? 'allow' : 'deny',
-                  },
-                };
-              },
+              async (input) =>
+                input.hook_event_name === 'PreToolUse'
+                  ? {
+                      hookSpecificOutput: {
+                        hookEventName: 'PreToolUse',
+                        permissionDecision: 'deny',
+                      },
+                    }
+                  : {},
             ],
           },
         ],
       },
-      canUseTool: async (name, input, info) => {
-        if (textOnly) return { behavior: 'deny', message: 'Text-only session' };
-        if (name === 'AskUserQuestion') {
-          const answers = await askQuestions(context, input);
-          return {
-            behavior: 'allow',
-            updatedInput: {
-              ...input,
-              answers: Object.fromEntries(
-                Object.entries(answers).map(([k, v]) => [k, v.join(', ')]),
-              ),
-            },
-          };
-        }
-        if (ownedMcpTool(name)) return { behavior: 'allow', updatedInput: input };
-        const allow = await authorize(name, input, info.toolUseID);
-        return allow
-          ? { behavior: 'allow', updatedInput: input }
-          : { behavior: 'deny', message: 'Denied by AnyAgent policy.' };
-      },
+      canUseTool: async () => ({ behavior: 'deny', message: 'Text-only session' }),
     };
     let session: ReturnType<CodeBuddyModule['unstable_v2_createSession']> | undefined;
     const cancel = () => {
@@ -226,7 +153,6 @@ export class CodeBuddyAdapter implements AgentAdapter {
     };
     context.signal.addEventListener('abort', cancel, { once: true });
     if (context.signal.aborted) cancel();
-    const tools = new Map<string, string>();
     try {
       context.signal.throwIfAborted();
       const savedId = string(context.state.sessionId);
@@ -244,19 +170,14 @@ export class CodeBuddyAdapter implements AgentAdapter {
             context.emit({ type: 'message.delta', text: string(delta.text) });
         }
         // The init message lists the whole tool catalog even when `tools` is empty.
-        if (
-          textOnly &&
-          message.type === 'system' &&
-          message.subtype === 'init' &&
-          message.mcp_servers?.length
-        )
+        if (message.type === 'system' && message.subtype === 'init' && message.mcp_servers?.length)
           throw new AnyAgentError(
             'UNEXPECTED_TOOLS',
             'CodeBuddy connected MCP servers in a text-only session.',
           );
         if (message.type === 'assistant') {
           const parts = message.message.content;
-          if (textOnly && parts.some((p) => p.type === 'tool_use'))
+          if (parts.some((p) => p.type === 'tool_use'))
             throw new AnyAgentError(
               'UNEXPECTED_TOOLS',
               'CodeBuddy requested a tool in a text-only session.',
@@ -273,32 +194,6 @@ export class CodeBuddyAdapter implements AgentAdapter {
               context.emit({ type: 'message.completed', text });
             }
           }
-          for (const part of parts)
-            if (part.type === 'tool_use' && !ownedMcpTool(part.name)) {
-              tools.set(part.id, part.name);
-              context.emit({
-                type: 'tool.started',
-                callId: part.id,
-                name: part.name,
-                input: part.input,
-              });
-            }
-        }
-        if (message.type === 'user' && Array.isArray(message.message.content)) {
-          for (const part of message.message.content)
-            if (part.type === 'tool_result') {
-              const name = tools.get(part.tool_use_id);
-              if (name)
-                context.emit({
-                  type: 'tool.completed',
-                  callId: part.tool_use_id,
-                  name,
-                  result: {
-                    ...toolResult(part.content),
-                    ...(part.is_error === undefined ? {} : { isError: part.is_error }),
-                  },
-                });
-            }
         }
         if (message.type === 'result') {
           gotResult = true;
@@ -329,7 +224,6 @@ export class CodeBuddyAdapter implements AgentAdapter {
     } finally {
       context.signal.removeEventListener('abort', cancel);
       session?.close();
-      await bridge?.close();
     }
   }
 }

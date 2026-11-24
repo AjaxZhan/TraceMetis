@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import {
-  goalBatches,
   checkGoals,
   parseGoalSnapshot,
   type Action,
@@ -161,35 +159,5 @@ test('checks ordering cycles including mixed dependency and precedence direction
     !codes({ ...snapshot, relations: snapshot.relations.slice(0, 1) }).includes(
       'goal.relation-cycle',
     ),
-  );
-});
-
-test('G5-C published snapshot covers all 128 actions and passes structural checks', async () => {
-  const snapshot = parseGoalSnapshot(
-    JSON.parse(
-      await readFile(new URL('../examples/g5c/session.goals.json', import.meta.url), 'utf8'),
-    ) as unknown,
-  );
-  const input = (
-    await readFile(new URL('../examples/g5c/session.actions.jsonl', import.meta.url), 'utf8')
-  )
-    .trim()
-    .split('\n')
-    .map((s) => JSON.parse(s) as Action);
-  assert.equal(input.length, 128);
-  const batches = goalBatches(input, 8, 14);
-  assert.equal(batches.length, 14);
-  assert.ok(snapshot.goals.length > 1);
-  assert.equal(snapshot.assignments.length, 128);
-  assert.ok(snapshot.constraints.length >= 1);
-  assert.ok(Array.isArray(snapshot.uncertainties));
-  assert.deepEqual(
-    checkGoals(snapshot, input, {
-      ...context,
-      revision: batches.length,
-      runId: snapshot.runId,
-      sessionId: snapshot.sessionId,
-    }),
-    [],
   );
 });

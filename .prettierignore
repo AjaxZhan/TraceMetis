@@ -3,25 +3,9 @@ node_modules/
 package-lock.json
 coverage/
 *.tsbuildinfo
-# Historical research and prototype artifacts are outside this scaffold.
-examples/
-skills/
-.claude/
 docs/theory/
-docs/IDEA.md
 docs/RELATED_WORK.md
-docs/MIGRATION.md
-docs/MIGRATION_ZOOM.md
-DISPLAY_TEXT.md
-GOAL_DEFINITION.md
-PLAN.md
-README.python.md
-incremental/
-integrations/echo_controller/
-panel/
-# Kept byte-for-byte from the original Python/Skill instructions.
-plugins/presentation/prompts/
+# Goal-analysis standards and locale text reach models byte for byte; the catalogs are generated from them.
 packages/cli/standards/
-# Locale text reaches models byte for byte; the catalogs are generated from it.
 **/locales/**/*.md
 **/src/locales.gen.ts

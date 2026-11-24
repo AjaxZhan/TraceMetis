@@ -142,7 +142,7 @@ async function mountService(root: HTMLElement) {
             h(
               'span',
               null,
-              'The service no longer accepts this page’s access token, as after "tracemetis serve --rotate_token". ' +
+              'The service no longer accepts this page’s access token, as after "tracemetis serve --rotate-token". ' +
                 'Open the address it printed in your terminal; this page reconnects once that address is open.',
             ),
           ]

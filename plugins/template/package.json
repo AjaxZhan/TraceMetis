@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Compile-checked plugin authoring template; not a working check.",
+  "license": "MIT",
   "engines": {
     "node": ">=24"
   },

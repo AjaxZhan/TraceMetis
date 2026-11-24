@@ -14,7 +14,7 @@ const context: SessionStageContext = {
   runId: 'run',
   sessionId: '',
   revision: 1,
-  locale: 'zh-CN',
+  locale: 'en',
   signal: new AbortController().signal,
   budget: {
     maxModelCalls: 20,
@@ -37,25 +37,25 @@ const section = (prompt: string, heading: RegExp) => {
   if (start < 0) return [];
   const rest = prompt.slice(start).split('\n').slice(1);
   const end = rest.findIndex((l) => l.startsWith('## '));
-  return rest.slice(0, end < 0 ? undefined : end).filter((l) => /^\d+\. |^- 动作 /u.test(l));
+  return rest.slice(0, end < 0 ? undefined : end).filter((l) => /^\d+\. |^- Action /u.test(l));
 };
 /** Answers the labeler with ops read off batch.md and the namer with one box per node. */
 function answer(prompt: string, state: { failures: number; rejects: number }, labels: Input[]) {
-  if (prompt.includes('按 NAMES.md 写 names.json')) {
+  if (prompt.includes('Write `names.json` per `NAMES.md`')) {
     const ids = [...prompt.matchAll(/\*\*(g\d+)\*\*/gu)].map((m) => m[1]!);
     return (
       '```json\n' +
       JSON.stringify({
-        names: Object.fromEntries(ids.map((id) => [id, '完成任务'])),
+        names: Object.fromEntries(ids.map((id) => [id, 'Complete task'])),
         results: Object.fromEntries(ids.map((id) => [id, ''])),
       }) +
       '\n```'
     );
   }
-  const range = /第 (\d+) 批动作（动作 (\d+)–(\d+)）/u.exec(prompt)!;
+  const range = /Batch (\d+) \(actions (\d+)–(\d+)\)/u.exec(prompt)!;
   const [k, from, to] = [Number(range[1]), Number(range[2]), Number(range[3])];
-  const last = prompt.includes('这是最后一批');
-  const updated = section(prompt, /^## 证据有更新的已标动作/mu);
+  const last = prompt.includes('This is the final batch');
+  const updated = section(prompt, /^## Previously Labeled Actions with Updated Evidence/mu);
   labels.push({ k, from, to, last, updated, prompt });
   if (state.failures-- > 0) throw new Error('fixture model interrupted');
   const ops: object[] = [];
@@ -64,40 +64,40 @@ function answer(prompt: string, state: { failures: number; rejects: number }, la
       op: 'add',
       id: 'g1',
       parent: null,
-      name: '完成任务',
+      name: 'Complete task',
       summary: '',
-      progress: '开始',
+      progress: 'Started',
       evidence: [{ action: 1 }],
     });
-  if (state.rejects-- > 0) ops.push({ op: 'label', action: from, goal: 'g9', why: '不存在' });
+  if (state.rejects-- > 0) ops.push({ op: 'label', action: from, goal: 'g9', why: 'Missing' });
   for (let n = from; n <= to; n++)
     ops.push({
       op: 'label',
       action: n,
       goal: 'g1',
-      why: '动作 ' + n,
-      ...(k === 1 && n === 1 && !last ? { pending: '等待后续结果' } : {}),
+      why: 'Action ' + n,
+      ...(k === 1 && n === 1 && !last ? { pending: 'later results' } : {}),
     });
   for (const line of updated)
     ops.push({
       op: 'label',
       action: Number(line.split('.')[0]),
       goal: 'g1',
-      why: '新证据：' + line,
+      why: 'New evidence: ' + line,
     });
   if (last)
-    for (const line of section(prompt, /^## 还没定下来的动作/mu))
+    for (const line of section(prompt, /^## Pending Actions/mu))
       ops.push({
         op: 'label',
-        action: Number(/动作 (\d+)/u.exec(line)![1]),
+        action: Number(/Action (\d+)/u.exec(line)![1]),
         goal: 'g1',
-        why: '结果已确认',
+        why: 'Result confirmed',
       });
   ops.push({
     op: 'set',
     id: 'g1',
-    progress: '已观察 ' + to + ' 个动作',
-    ...(last ? { summary: '任务完成' } : {}),
+    progress: 'Observed ' + to + ' actions',
+    ...(last ? { summary: 'Task complete' } : {}),
   });
   return '```ops\n' + ops.map((o) => JSON.stringify(o)).join('\n') + '\n```';
 }
@@ -127,7 +127,7 @@ const message = (n: number) => ({
   sessionId: 'live',
   uuid: 'm' + n,
   type: 'assistant',
-  message: { content: [{ type: 'text', text: '动作 ' + n }] },
+  message: { content: [{ type: 'text', text: 'Step ' + n }] },
 });
 const jsonl = (rows: readonly unknown[]) => rows.map((r) => JSON.stringify(r) + '\n').join('');
 async function fixture(t: TestContext) {
@@ -192,7 +192,7 @@ test('complete replay and appended reads publish the same successive trees witho
     f.model.labels.map((i) => i.to),
     [8, 16, 24, 25],
   );
-  assert.doesNotMatch(f.model.labels[0]!.prompt, /动作 8\b/);
+  assert.doesNotMatch(f.model.labels[0]!.prompt, /Step 8\b/);
   await writeFile(f.file, jsonl(rows.slice(0, 3)));
   let live = await f.open('live');
   assert.equal((await live.update()).batches.length, 0);
@@ -269,7 +269,7 @@ test('late tool results revise an existing assignment while action count is unch
   assert.equal(input.updated.length, 1);
   assert.match(input.updated[0]!, /^1\. .*failed/u);
   const labels = run.view.batches.at(-1)!.result.state.labels.labels;
-  assert.match(String(labels.find((l) => l.action === 1)!.why), /^新证据/u);
+  assert.match(String(labels.find((l) => l.action === 1)!.why), /^New evidence/u);
   const restored = await f.open();
   await restored.update();
   assert.equal(restored.view.batches.length, 2);
@@ -298,8 +298,10 @@ test('a completed tree can continue after an append that extends its last action
 
 test('incomplete trailing UTF-8 and JSON stay buffered and prevent finalization', async (t) => {
   const f = await fixture(t);
-  const bytes = Buffer.from(jsonl([message(1)]));
-  const split = bytes.indexOf(Buffer.from('动作')) + 1;
+  const row = message(1);
+  row.message.content[0]!.text = 'Step 1 — 完成';
+  const bytes = Buffer.from(jsonl([row]));
+  const split = bytes.indexOf(Buffer.from('完成')) + 1;
   await writeFile(f.file, bytes.subarray(0, split));
   let run = await f.open();
   await run.update();
@@ -337,7 +339,7 @@ test('source rewrites and truncation fail before any new model call', async (t) 
   await run.update();
   const bytes = await readFile(f.file, 'utf8');
   const count = f.model.labels.length;
-  await writeFile(f.file, bytes.replace('动作 0', '动作 X'));
+  await writeFile(f.file, bytes.replace('Step 0', 'Step X'));
   await assert.rejects(run.update(), /trace bytes changed/);
   await writeFile(f.file, '');
   await assert.rejects(run.update(), /trace bytes changed/);
@@ -370,23 +372,21 @@ test('CLI watch publishes each batch with names, stops without finalizing, and r
     f.file,
     '--out',
     join(f.root, 'session.goals.json'),
-    '--run_dir',
+    '--run-dir',
     join(f.root, 'cli'),
-    '--standards_dir',
-    process.cwd(),
     '--engine',
     'cli',
     '--model',
     'fixture',
-    '--batch_min',
+    '--batch-min',
     '8',
-    '--batch_max',
+    '--batch-max',
     '14',
   ];
   const states: { revision: number; finished: boolean; current?: { stage: string } }[] = [];
   let appending: Promise<void> | undefined;
   const code = await runGoalAnalysis(
-    [...args, '--watch', '--poll_ms', '5'],
+    [...args, '--watch', '--poll-ms', '5'],
     {
       stdout(text) {
         const state = JSON.parse(text) as {
@@ -431,7 +431,7 @@ test('CLI watch publishes each batch with names, stops without finalizing, and r
   const display = JSON.parse(
     await readFile(join(f.root, 'session.goals.display.json'), 'utf8'),
   ) as { goals: Record<string, { short?: string }> };
-  assert.equal(display.goals.g1!.short, '完成任务');
+  assert.equal(display.goals.g1!.short, 'Complete task');
 });
 
 test('Codex complete replay and append resume use identical incremental snapshots', async (t) => {
@@ -540,10 +540,10 @@ test('CLI persists model calls and the source audit accepts completed and reopen
     `#!/usr/bin/env node
 let prompt = ''; for await (const chunk of process.stdin) prompt += chunk;
 let value;
-if (prompt.includes('按 NAMES.md 写 names.json') || prompt.includes('Write \`names.json\` per \`NAMES.md\`'))
+if (prompt.includes('Write \`names.json\` per \`NAMES.md\`'))
   value = '\`\`\`json\\n' + JSON.stringify({ names: { g1: 'Run task' }, results: { g1: 'Observed' } }) + '\\n\`\`\`';
 else {
-  const m = /(?:（动作 |\\(actions )(\\d+)–(\\d+)(?:）|\\))/.exec(prompt), ops = [];
+  const m = /\\(actions (\\d+)–(\\d+)\\)/.exec(prompt), ops = [];
   if (!prompt.includes('**g1**')) ops.push({ op: 'add', id: 'g1', parent: null, name: 'Run task', summary: 'Observed', progress: 'Observed', evidence: [{ action: 1 }] });
   for (let n = +m[1]; n <= +m[2]; n++) ops.push({ op: 'label', action: n, goal: 'g1', why: 'Action ' + n });
   value = '\`\`\`ops\\n' + ops.map((o) => JSON.stringify(o)).join('\\n') + '\\n\`\`\`';
@@ -566,15 +566,13 @@ process.stdout.write(JSON.stringify({is_error:false,subtype:'success',result:val
     'claude',
     '--model',
     'label',
-    '--standards_dir',
-    process.cwd(),
-    '--run_dir',
+    '--run-dir',
     join(f.root, 'cli'),
     '--out',
     out,
-    '--batch_min',
+    '--batch-min',
     '8',
-    '--batch_max',
+    '--batch-max',
     '14',
   ];
   await writeFile(f.file, jsonl([message(1)]));

@@ -161,7 +161,7 @@ export function jsonlSource(format: string, decode: Decode): TraceSource {
         const input = JSON.stringify([format, uri, String(stat.dev), String(stat.ino)]);
         const { offset, state, hash: savedHash } = resume(cursor, input, end);
         const locale = (context as Partial<SessionStageContext>).locale;
-        state.language = locale ? languageOf(locale) : 'zh';
+        state.language = locale ? languageOf(locale) : 'en';
         const hash = await prefixHash(file, offset, signal);
         if (savedHash && hash.copy().digest('hex') !== savedHash) throw new TraceRewrittenError();
         let consumed = offset;

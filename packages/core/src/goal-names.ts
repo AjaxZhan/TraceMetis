@@ -40,7 +40,7 @@ export interface NamingResult {
 }
 
 const NUM = /(?<![A-Za-z0-9_.\-/])\d+(?:\.\d+)?(?![A-Za-z0-9_\-/]|\.\d)/gu;
-// Python's \b is Unicode-aware: a digit followed by a CJK character is not a word boundary.
+// Not \b, which is ASCII-only: a digit followed by a CJK character is not a word boundary.
 const THOUSANDS = /(?<=\d),(?=\d{3}(?![\p{L}\p{N}_]))/gu;
 const RATIO = /(?<=\d)\/(?=\d)/gu;
 const PATH =
@@ -117,7 +117,7 @@ export function namingTodo(
     language?: MessageLanguage;
   } = {},
 ) {
-  const language = options.language ?? 'zh';
+  const language = options.language ?? 'en';
   const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
     t(key, params, language);
   const p = nodes(prev, options.previousState),
@@ -155,7 +155,7 @@ export function namingTree(
   why: ReturnType<typeof namingTodo>,
   options: { state?: WorkingState; zoom?: boolean; language?: MessageLanguage } = {},
 ): string {
-  const language = options.language ?? 'zh';
+  const language = options.language ?? 'en';
   const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>
     t(key, params, language);
   const N = nodes(L, options.state),
@@ -261,7 +261,7 @@ export function checkNames(
   D: Display,
   why: ReturnType<typeof namingTodo>,
   S?: WorkingState,
-  locale = 'zh-CN',
+  locale = 'en',
 ): { issues: string[]; display: Display } {
   const language = languageOf(locale);
   const msg = (key: MessageKey, params?: Readonly<Record<string, unknown>>) =>

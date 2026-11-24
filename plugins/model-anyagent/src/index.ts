@@ -250,7 +250,7 @@ export class AnyAgentModelProvider implements ModelProvider {
       store: new FileSessionStore(join(root, 'sessions')),
       ...(services ? { services } : {}),
     });
-    const definition = { name: role, instructions, textOnly: true };
+    const definition = { name: role, instructions };
     if (this.resumeId) {
       const agent = await runtime.resumeSession(this.resumeId, definition);
       if (
@@ -270,8 +270,7 @@ export class AnyAgentModelProvider implements ModelProvider {
         backend: client,
         ...(model === undefined ? {} : { model }),
         workspace,
-        policy: { mode: 'deny' },
-        requiredCapabilities: ['textOnly', 'resume', 'cancellation'],
+        requiredCapabilities: ['resume', 'cancellation'],
         ...(service ? { llm: service } : {}),
       });
       return { agent };

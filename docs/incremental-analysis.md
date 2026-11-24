@@ -4,9 +4,9 @@
 `GoalRun` owns reading, batch scheduling, durable checkpoints and publication;
 `analyzeGoalBatch` owns user-turn decisions, the `ops` call, program checks, fix
 rounds and consolidation; `nameBatch` writes the box names and results. The
-workflow follows [MIGRATION.md](MIGRATION.md) with the long-trajectory changes in
-[MIGRATION_ZOOM.md](MIGRATION_ZOOM.md), and the rules in
-`incremental/INCREMENTAL.md`, `incremental/OPS.md` and `incremental/NAMES.md`.
+models follow the rules in `packages/cli/standards/<language>/`: `GOAL_DEFINITION.md`,
+`skills/trace-goal-labeling/REQUIREMENTS.md`, `incremental/INCREMENTAL.md` (with the
+sections of `incremental/OPS.md` swapped in) and `incremental/NAMES.md`.
 
 ## One batch
 
@@ -15,12 +15,12 @@ workflow follows [MIGRATION.md](MIGRATION.md) with the long-trajectory changes i
    root or stays under an existing one.
 2. The program writes `batch.md`. Its size stays about the same however long the
    run gets:
-   - **Folded tree.** Goals advanced in the last 36 actions (`--compact_window`)
+   - **Folded tree.** Goals advanced in the last 36 actions (`--compact-window`)
      and their ancestors are shown in full. Quiet subtrees under them take one
      line. Earlier roots that a later main root superseded, and that have been
      quiet for 60 actions, are archived to one line, together with their early
      user messages. Long evidence lists keep their first and last entries with
-     the original numbers. `--compact_window 0` shows the whole tree instead.
+     the original numbers. `--compact-window 0` shows the whole tree instead.
    - **Working brief.** The labeler's own memo (`brief` op), digests of up to
      three governing documents and the last structured messages that scrolled
      out of view.
@@ -52,7 +52,7 @@ workflow follows [MIGRATION.md](MIGRATION.md) with the long-trajectory changes i
    changed. A violation gets one fix round in the
    same conversation; otherwise the consolidation is rolled back. Large
    containers have a cooldown of 95 new actions (50 in the last batch).
-   `--no_reorg` turns consolidation off.
+   `--no-reorg` turns consolidation off.
 7. The batch is committed even when issues remain. The issues are kept in
    `check.json` and shown to the next batch.
 8. `nameBatch` names new or changed boxes in `display.json` and checks them
@@ -60,7 +60,7 @@ workflow follows [MIGRATION.md](MIGRATION.md) with the long-trajectory changes i
    in the tree or the progress, unique names under one parent). The first answer
    uses low effort and its one fix round medium effort. Above 22 goals, `tree.md`
    shows only the boxes to write with their ancestors, siblings and children.
-   `--no_names` skips naming.
+   `--no-names` skips naming.
 
 Effort is passed to Claude (Agent SDK and CLI) and to the Codex CLI. Other
 backends keep their configured effort. Document facts come from the log alone:
@@ -79,7 +79,7 @@ incomplete trailing record. Neither means the agent finished.
 The scheduler observes normalized events in order, including when the entire
 file is already present. Thus complete replay and equivalent appends expose the
 same evidence to the same batches. Model inputs contain only the observed prefix.
-Natural batches contain 22–34 actions (`--batch_min`, `--batch_max`) and are cut
+Natural batches contain 22–34 actions (`--batch-min`, `--batch-max`) and are cut
 before a user message, an announcement or a plan update. An error-free waiting,
 clock or quota probe counts as a quarter action, and a batch holds at most twice
 the maximum. A stable next action establishes a boundary. Under `--watch` the
@@ -91,7 +91,7 @@ finish without a model call.
 | Invocation              | EOF behavior                                                     |
 | ----------------------- | ---------------------------------------------------------------- |
 | No lifecycle flag       | Treat the available input as complete and finalize it            |
-| `--watch [--poll_ms N]` | Poll for appended records; Ctrl-C returns 130 without finalizing |
+| `--watch [--poll-ms N]` | Poll for appended records; Ctrl-C returns 130 without finalizing |
 | `--finish`              | Process all available input and explicitly finalize              |
 | `--resume`              | Continue the same run; combine with either behavior above        |
 
@@ -181,5 +181,6 @@ model call. Tests cover complete-vs-append parity,
 late evidence, short tails, partial records, finish-only updates, reopening,
 interruption/restart, no-op reads, source mutation and CLI watching.
 
-Agent conversation storage is separate from goal-run checkpoints. See the
-[backend directory and resume configuration](../README.md#agent-backends-and-persistent-sessions).
+Agent conversation storage is separate from goal-run checkpoints. AnyAgent keeps each
+stage's sessions and event journals under `~/.tracemetis/agents/`, or under `agents/` in
+the directory given by `--state-dir`.

@@ -122,6 +122,14 @@ test('static pages are self-contained and cannot be broken out of by recorded te
   assert.match(html, /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/);
   assert.match(html, /<html lang="en"><head>/, 'without a theme the system decides');
   assert.ok(html.includes('localStorage.getItem("tracemetis.theme")'), 'the reader’s pick wins');
+  for (const notice of [
+    'Copyright (c) Microsoft Corporation',
+    'Lucide Icons and Contributors',
+    'Cole Bemis',
+    'Copyright (c) 2023 LobeHub',
+    'Copyright (c) 2023 Berri AI',
+  ])
+    assert.ok(html.includes(notice), `the page keeps the icon notice: ${notice}`);
   const dark = await renderStaticPage({
     title: 't',
     generatedAt: '2026-01-01T00:00:00.000Z',

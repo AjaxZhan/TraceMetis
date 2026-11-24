@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { AgentRun } from './run.js';
-import { ToolRegistry } from './tools.js';
 import { MemorySessionStore } from './store.js';
 import { defineAgent, definitionHash } from './definition.js';
 import { AnyAgentError, errorMessage } from './errors.js';
@@ -11,7 +10,6 @@ import type {
   AdapterContext,
   AgentAdapter,
   AgentDefinition,
-  ApprovalAction,
   RunResult,
   RunOptions,
   SessionOptions,
@@ -53,23 +51,6 @@ export class AnyAgent {
       if (!adapter.capabilities[key])
         throw new AnyAgentError('UNSUPPORTED_CAPABILITY', `${adapter.id} does not support ${key}.`);
     }
-    if (
-      agent.textOnly &&
-      (!adapter.capabilities.textOnly ||
-        agent.builtins ||
-        agent.tools?.length ||
-        agent.mcpServers?.length)
-    ) {
-      throw new AnyAgentError(
-        'UNSUPPORTED_CAPABILITY',
-        'Text-only sessions require a compatible adapter and no tools or MCP servers.',
-      );
-    }
-    if (agent.builtins && !adapter.capabilities.nativeTools)
-      throw new AnyAgentError(
-        'UNSUPPORTED_CAPABILITY',
-        `${adapter.id} does not provide built-in tools; use AnyAgent workspaceTools().`,
-      );
     if (options.llm !== undefined) {
       if (typeof options.llm !== 'string' || !options.llm)
         throw new AnyAgentError('INVALID_LLM_SERVICE', 'llm must be a configured service name.');
@@ -93,7 +74,6 @@ export class AnyAgent {
         ...options,
         model: options.model ?? binding?.model,
         workspace,
-        policy: options.policy ?? { mode: 'ask' },
       },
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -118,7 +98,7 @@ export class AnyAgent {
     if (snapshot.definitionHash !== definitionHash(agent))
       throw new AnyAgentError(
         'DEFINITION_CHANGED',
-        'Agent instructions, tools or MCP configuration changed. Start a new session to apply changes.',
+        'Agent instructions changed. Start a new session to apply changes.',
       );
     const adapter = this.validate(agent, snapshot.options);
     if (
@@ -132,7 +112,7 @@ export class AnyAgent {
     if (!adapter.capabilities.resume)
       throw new AnyAgentError('UNSUPPORTED_CAPABILITY', `${adapter.id} cannot resume sessions.`);
     await realpath(snapshot.options.workspace);
-    if (snapshot.lastRun?.status === 'running' || snapshot.lastRun?.status === 'waiting') {
+    if (snapshot.lastRun?.status === 'running') {
       snapshot.lastRun.status = 'interrupted';
       await this.store.save(snapshot);
     }
@@ -198,31 +178,12 @@ export class AgentSession {
     this.snapshot.messages.push({ role: 'user', text: prompt, runId: run.id });
     run.emit({ type: 'run.started', prompt, backend: this.adapter.id });
     void (async () => {
-      let registry: ToolRegistry | undefined;
       let output = '';
       let result: RunResult;
       let llm: ResolvedLlmService | undefined;
       try {
         llm = this.resolveLlm();
-        const currentRegistry = new ToolRegistry(this.agent.tools);
-        registry = currentRegistry;
         await this.store.save(this.snapshot);
-        await registry.connect(this.agent.mcpServers ?? [], run.signal);
-        const authorize = async (action: ApprovalAction): Promise<boolean> => {
-          if (this.agent.textOnly) return false;
-          const policy = this.snapshot.options.policy;
-          if (policy.denyTools?.includes(action.tool)) return false;
-          if (policy.mode === 'deny' && action.effect !== 'read') return false;
-          if (policy.allowTools?.includes(action.tool)) return true;
-          if (action.effect === 'read') return true;
-          if (policy.mode !== 'ask') return policy.mode === 'allow';
-          const answer = await run.interact({
-            kind: 'approval',
-            title: `Allow ${action.tool}?`,
-            action,
-          });
-          return 'approved' in answer && answer.approved;
-        };
         const context: AdapterContext = {
           signal: run.signal,
           maxOutputTokens,
@@ -233,19 +194,8 @@ export class AgentSession {
           model: this.snapshot.options.model,
           llm,
           options: this.snapshot.options.options ?? {},
-          policy: this.snapshot.options.policy,
           state: structuredClone(this.snapshot.state),
           prompt,
-          tools: registry.tools,
-          authorize,
-          interact: async (request) => {
-            if (this.agent.textOnly)
-              throw new AnyAgentError(
-                'UNEXPECTED_INTERACTION',
-                'Text-only runs cannot request user input.',
-              );
-            return run.interact(request);
-          },
           emit: (event) => {
             if (event.type === 'message.delta') output += event.text;
             if (event.type === 'message.completed') output = event.text;
@@ -260,7 +210,6 @@ export class AgentSession {
                 storageError ??= error;
               });
           },
-          callTool: (name, input, callId) => currentRegistry.execute(name, input, context, callId),
         };
         const completed = await this.adapter.run(context);
         run.signal.throwIfAborted();
@@ -292,8 +241,6 @@ export class AgentSession {
           output,
           ...(run.signal.aborted ? {} : { error: redactLlmError(errorMessage(error), llm) }),
         };
-      } finally {
-        await registry?.close();
       }
       this.snapshot.updatedAt = new Date().toISOString();
       if (output) this.snapshot.messages.push({ role: 'assistant', text: output, runId: run.id });

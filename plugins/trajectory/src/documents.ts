@@ -14,7 +14,7 @@ import { t, type MessageLanguage } from './locales.gen.js';
 
 const REDIRECT = /(?<![0-9&])>{1,2}\s*([^\s|&;<>()]+)|\btee\s+(?:-a\s+)?([^\s|&;<>()]+)/gu;
 const HEREDOC = /<<-?\s*['"]?(\w+)['"]?[^\n]*\n[\s\S]*?\n\s*\1\b/gu;
-// Python's single alternation is split: a JS backreference to an unmatched group matches ''.
+// Two expressions, not one alternation: a JS backreference to an unmatched group matches ''.
 const HEREDOC_CAT =
   /cat\s*(?:>{1,2}\s*([^\s|&;<>()]+))?\s*<<-?\s*['"]?(\w+)['"]?(?:\s*>{1,2}\s*([^\s|&;<>()]+))?[^\n]*\n([\s\S]*?)\n[ \t]*\2\b/gu;
 const HEREDOC_TEE =
@@ -74,7 +74,7 @@ export function outlineOf(
   path: string,
   content: string,
   limit = 110,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): string {
   if (!content) return '';
   const ext = extname(path);
@@ -222,7 +222,7 @@ class DocTracker {
   readonly records: DocumentSnapshot[] = [];
   constructor(
     private readonly root?: string,
-    private readonly language: MessageLanguage = 'zh',
+    private readonly language: MessageLanguage = 'en',
   ) {}
 
   path(p: string) {
@@ -442,7 +442,7 @@ const firstLine = (cmd: string) => words(cmd.split('\n', 1)[0]!);
 export function execCall(
   code: string,
   root?: string,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): { tool: string; label: string } {
   const names = [...code.matchAll(NESTED_TOOL)].map((m) => m[1]!);
   const cmds = [...code.matchAll(NESTED_CMD)].map((m) => unquote(m[1]!));
@@ -507,7 +507,7 @@ export function documentFacts(
   events: readonly TraceEvent[],
   actions: readonly Action[],
   root?: string,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): { facts: ActionFacts[]; documents: DocumentSnapshot[] } {
   const byId = new Map(events.map((e) => [e.id, e]));
   const tracker = new DocTracker(root, language);

@@ -49,7 +49,7 @@ export async function runGoals(args: readonly string[], output: CliOutput): Prom
       runId: snapshot.runId,
       sessionId: snapshot.sessionId,
       revision: snapshot.revision,
-      locale: 'zh-CN',
+      locale: 'en',
       signal: new AbortController().signal,
       budget: { maxModelCalls: 0, maxInputTokens: 0, maxOutputTokens: 0, maxRepairRounds: 0 },
     });

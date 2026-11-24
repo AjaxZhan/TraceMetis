@@ -4,7 +4,6 @@ import type {
   CreateAgentSessionOptions,
   FileEntry,
   ResourceLoader,
-  ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 import type * as PiSdkModule from '@earendil-works/pi-coding-agent';
 import type {
@@ -22,30 +21,20 @@ import { checkOptions, modelChoices } from './shared.js';
 type PiSdk = typeof PiSdkModule;
 type PiModelRuntime = Awaited<ReturnType<PiSdk['ModelRuntime']['create']>>;
 
-/** Embed Pi's complete AgentSession; AnyAgent owns tools, permissions and persistence. */
+/** Embed Pi's AgentSession with no tools; AnyAgent owns persistence. */
 export class PiAdapter implements AgentAdapter {
   readonly id = 'pi';
   readonly llmProtocols = ['chat-completions', 'anthropic-messages'] as const;
   readonly capabilities = {
-    textOnly: true,
     outputLimit: 'result' as const,
-    tools: true,
-    mcp: true,
     resume: true,
     cancellation: true,
-    nativeToolApproval: true,
-    nativeTools: true,
     textStreaming: true,
     customModelEndpoint: true,
   };
   constructor(private options: { agentDir?: string; load?: () => Promise<unknown> } = {}) {}
-  validate(agent: AgentDefinition, options: SessionOptions): void {
+  validate(_agent: AgentDefinition, options: SessionOptions): void {
     checkOptions(options.options ?? {}, ['thinkingLevel', 'contextWindow', 'maxTokens']);
-    if (agent.maxSteps !== undefined)
-      throw new AnyAgentError(
-        'UNSUPPORTED_CAPABILITY',
-        'Pi AgentSession does not expose a maxSteps limit. Use cancellation for an application deadline.',
-      );
     const thinking = options.options?.thinkingLevel;
     if (
       thinking !== undefined &&
@@ -191,54 +180,6 @@ export class PiAdapter implements AgentAdapter {
       extendResources: () => {},
       reload: async () => {},
     };
-    const shared = new Set(context.tools.map((t) => t.name));
-    const customTools: ToolDefinition[] = context.tools.map((tool) => ({
-      name: tool.name,
-      label: tool.name,
-      description: tool.description,
-      parameters: tool.inputSchema as ToolDefinition['parameters'],
-      execute: async (callId, input) => {
-        const result = await context.callTool(tool.name, input, callId);
-        if (result.isError) throw new Error(result.content.map((c) => c.text).join('\n'));
-        return { content: result.content, details: {} };
-      },
-    }));
-    if (context.agent.builtins) {
-      const native = [
-        sdk.createReadToolDefinition(context.workspace),
-        sdk.createBashToolDefinition(context.workspace),
-        sdk.createEditToolDefinition(context.workspace),
-        sdk.createWriteToolDefinition(context.workspace),
-        sdk.createGrepToolDefinition(context.workspace),
-        sdk.createFindToolDefinition(context.workspace),
-        sdk.createLsToolDefinition(context.workspace),
-      ];
-      for (const original of native as ToolDefinition[]) {
-        const name = `pi_${original.name}`;
-        if (shared.has(name))
-          throw new AnyAgentError(
-            'DUPLICATE_TOOL',
-            `${name} is reserved for Pi native tools when builtins is enabled.`,
-          );
-        const effect =
-          original.name === 'bash'
-            ? 'execute'
-            : ['edit', 'write'].includes(original.name)
-              ? 'write'
-              : 'read';
-        customTools.push({
-          ...original,
-          name,
-          promptGuidelines: [],
-          execute: async (callId, input, signal, onUpdate, ctx) => {
-            if (!(await context.authorize({ tool: name, input, effect })))
-              throw new Error(`Permission denied for ${name}.`);
-            context.signal.throwIfAborted();
-            return original.execute(callId, input, signal, onUpdate, ctx);
-          },
-        });
-      }
-    }
     // Read only model preferences; do not load project extensions, skills or commands.
     let defaults: Record<string, unknown> = {};
     if (!context.llm) {
@@ -258,9 +199,9 @@ export class PiAdapter implements AgentAdapter {
       >,
       sessionManager: manager,
       resourceLoader,
-      customTools,
+      customTools: [],
       noTools: 'all',
-      tools: customTools.map((t) => t.name),
+      tools: [],
       settingsManager: sdk.SettingsManager.inMemory({
         ...(typeof defaults.defaultProvider === 'string'
           ? { defaultProvider: defaults.defaultProvider }
@@ -306,12 +247,11 @@ export class PiAdapter implements AgentAdapter {
     const usage: Usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
     const unsubscribe = session.subscribe((event) => {
       if (
-        context.agent.textOnly &&
-        (event.type === 'tool_execution_start' ||
-          event.type === 'tool_execution_end' ||
-          (event.type === 'message_end' &&
-            event.message.role === 'assistant' &&
-            event.message.content.some((part) => part.type === 'toolCall')))
+        event.type === 'tool_execution_start' ||
+        event.type === 'tool_execution_end' ||
+        (event.type === 'message_end' &&
+          event.message.role === 'assistant' &&
+          event.message.content.some((part) => part.type === 'toolCall'))
       ) {
         failure = 'Pi requested a tool in a text-only session.';
         void session.abort().catch(() => {});
@@ -334,28 +274,6 @@ export class PiAdapter implements AgentAdapter {
         usage.outputTokens! += message.usage.output;
         usage.totalTokens! += message.usage.totalTokens;
         context.emit({ type: 'usage.updated', usage: { ...usage } });
-      }
-      if (event.type === 'tool_execution_start' && !shared.has(event.toolName))
-        context.emit({
-          type: 'tool.started',
-          callId: event.toolCallId,
-          name: event.toolName,
-          input: event.args,
-        });
-      if (event.type === 'tool_execution_end' && !shared.has(event.toolName)) {
-        const result = object(event.result);
-        context.emit({
-          type: 'tool.completed',
-          callId: event.toolCallId,
-          name: event.toolName,
-          result: {
-            isError: event.isError,
-            content: (Array.isArray(result.content) ? result.content : []).map((c) => ({
-              type: 'text',
-              text: string(object(c).text) || '[Non-text Pi tool result]',
-            })),
-          },
-        });
       }
       // Pi appends message_end entries after notifying listeners.
       if (event.type === 'message_end' || event.type === 'agent_settled') queueMicrotask(save);

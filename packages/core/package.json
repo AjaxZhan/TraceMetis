@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Framework-independent analysis ports and pipeline contracts.",
+  "license": "MIT",
   "engines": {
     "node": ">=24"
   },

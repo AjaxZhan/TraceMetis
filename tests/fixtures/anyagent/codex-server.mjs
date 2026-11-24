@@ -1,12 +1,9 @@
 import { createInterface } from 'node:readline';
 import assert from 'node:assert/strict';
 import process from 'node:process';
-import { URL } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 const send = (value) => process.stdout.write(JSON.stringify(value) + '\n');
 const notify = (method, params) => send({ method, params });
-let config;
+const scenario = process.env.FIXTURE_SCENARIO ?? 'text';
 const threadId = 'thread-fixture';
 const turnId = 'turn-fixture';
 const lines = createInterface({ input: process.stdin });
@@ -14,15 +11,6 @@ lines.on('close', () => process.exit(0));
 lines.on('line', (line) => {
   void (async () => {
     const message = JSON.parse(line);
-    if (message.id === 1001 && message.result) {
-      notify('item/completed', {
-        threadId,
-        turnId,
-        item: { id: 'a1', type: 'agentMessage', text: message.result.decision },
-      });
-      notify('turn/completed', { threadId, turn: { id: turnId, status: 'completed' } });
-      return;
-    }
     if (message.method === 'initialize')
       return send({ id: message.id, result: { userAgent: 'fixture' } });
     if (message.method === 'initialized') return;
@@ -40,7 +28,7 @@ lines.on('line', (line) => {
             },
       });
     if (message.method === 'thread/start' || message.method === 'thread/resume') {
-      if (process.env.FIXTURE_SCENARIO === 'external') {
+      if (scenario === 'external') {
         assert.ok(process.argv.includes('model_provider="anyagent_external"'));
         assert.ok(
           process.argv.includes(
@@ -57,23 +45,18 @@ lines.on('line', (line) => {
         assert.equal(process.env[provider.env_key], 'codex-external-key');
         assert.ok(!JSON.stringify(message).includes('codex-external-key'));
       }
-      if (process.env.FIXTURE_SCENARIO?.startsWith('text')) {
-        assert.deepEqual(message.params.environments, []);
-        assert.equal(message.params.config.features.shell_tool, false);
-        return send({
-          id: message.id,
-          result: { thread: { id: threadId }, model: 'resolved', instructionSources: [] },
-        });
-      }
-      config = message.params.config.mcp_servers.anyagent;
-      return send({ id: message.id, result: { thread: { id: threadId } } });
+      if (message.method === 'thread/start') assert.deepEqual(message.params.environments, []);
+      assert.deepEqual(message.params.config.mcp_servers, {});
+      assert.equal(message.params.config.features.shell_tool, false);
+      return send({
+        id: message.id,
+        result: { thread: { id: threadId }, model: 'resolved', instructionSources: [] },
+      });
     }
     if (message.method === 'mcpServerStatus/list')
       return send({
         id: message.id,
-        result: {
-          data: process.env.FIXTURE_SCENARIO === 'text-tools' ? [{ name: 'ambient' }] : [],
-        },
+        result: { data: scenario === 'text-tools' ? [{ name: 'ambient' }] : [] },
       });
     if (message.method === 'turn/interrupt') {
       send({ id: message.id, result: {} });
@@ -82,28 +65,16 @@ lines.on('line', (line) => {
     if (message.method === 'turn/start') {
       send({ id: message.id, result: { turn: { id: turnId } } });
       notify('turn/started', { threadId, turn: { id: turnId } });
-      if (process.env.FIXTURE_SCENARIO?.startsWith('text')) {
-        assert.deepEqual(message.params.environments, []);
-        if (process.env.FIXTURE_SCENARIO === 'text-input')
-          return send({
-            id: 1001,
-            method: 'item/tool/requestUserInput',
-            params: { threadId, turnId },
-          });
-        if (process.env.FIXTURE_SCENARIO !== 'text-usage')
-          notify('thread/tokenUsage/updated', {
-            threadId,
-            tokenUsage: {
-              last: {
-                inputTokens: 20,
-                outputTokens: process.env.FIXTURE_SCENARIO === 'text-cap' ? 11 : 2,
-              },
-            },
-          });
-        notify('item/completed', { threadId, item: { type: 'agentMessage', text: '{}' } });
-        return notify('turn/completed', { threadId, turn: { id: turnId, status: 'completed' } });
-      }
-      if (process.env.FIXTURE_SCENARIO === 'external') {
+      assert.deepEqual(message.params.environments, []);
+      if (scenario === 'wait')
+        return notify('item/agentMessage/delta', { threadId, turnId, delta: 'Working' });
+      if (scenario === 'text-input')
+        return send({
+          id: 1001,
+          method: 'item/tool/requestUserInput',
+          params: { threadId, turnId },
+        });
+      if (scenario === 'external') {
         notify('item/completed', {
           threadId,
           turnId,
@@ -111,34 +82,15 @@ lines.on('line', (line) => {
         });
         return notify('turn/completed', { threadId, turn: { id: turnId, status: 'completed' } });
       }
-      if (process.env.FIXTURE_SCENARIO === 'wait') return;
-      if (process.env.FIXTURE_SCENARIO === 'approval')
-        return send({
-          id: 1001,
-          method: 'item/commandExecution/requestApproval',
-          params: { threadId, turnId, itemId: 'exec1', command: 'touch result.txt' },
-        });
-      const client = new Client({ name: 'codex-fixture', version: '1' });
-      try {
-        await client.connect(
-          new StreamableHTTPClientTransport(new URL(config.url), {
-            requestInit: { headers: config.http_headers },
-          }),
-        );
-        const tools = await client.listTools();
-        if (!tools.tools.some((tool) => tool.name === 'multiply'))
-          throw new Error('Shared tool missing');
-        const result = await client.callTool({ name: 'multiply', arguments: { value: 3 } });
-        notify('item/agentMessage/delta', { threadId, turnId, itemId: 'a1', delta: 'Six.' });
-        notify('item/completed', {
+      if (scenario !== 'text-usage')
+        notify('thread/tokenUsage/updated', {
           threadId,
-          turnId,
-          item: { id: 'a1', type: 'agentMessage', text: `Six. ${result.content[0].text}` },
+          tokenUsage: {
+            last: { inputTokens: 20, outputTokens: scenario === 'text-cap' ? 11 : 2 },
+          },
         });
-        notify('turn/completed', { threadId, turn: { id: turnId, status: 'completed' } });
-      } finally {
-        await client.close();
-      }
+      notify('item/completed', { threadId, item: { type: 'agentMessage', text: '{}' } });
+      return notify('turn/completed', { threadId, turn: { id: turnId, status: 'completed' } });
     }
   })().catch((error) => notify('error', { error: { message: error.message }, willRetry: false }));
 });

@@ -20,7 +20,7 @@ function callText(
   name: string,
   input: JsonObject,
   root: string | undefined,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): string {
   const s = (key: string) => string(input[key]);
   switch (name) {
@@ -70,7 +70,7 @@ function notificationObservation(
   key: string,
   agent: string,
   text: string,
-  language: MessageLanguage = 'zh',
+  language: MessageLanguage = 'en',
 ): Observation | undefined {
   const note = parseTaskNotification(text);
   if (!note) return undefined;

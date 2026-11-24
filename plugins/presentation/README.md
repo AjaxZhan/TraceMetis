@@ -22,18 +22,17 @@ the audit directory; the host must serialize writers to it. Concurrency defaults
 to 3 (maximum 8); output limits default to 8,000 tokens per call. An explicitly
 larger `retryOutputTokens` cap (at most 32,000) applies only to new attempts of
 incomplete jobs; completed results remain reusable. The CLI exposes this as
-`--retry_output_tokens` for recovery. The CLI registers
+`--retry-output-tokens` for recovery. The CLI registers
 the stages explicitly; general plugin configuration loading is still separate
 work. The CLI binds AnyAgent; embedding hosts may inject another provider with
 `openConversation(context)`.
 
-## Original workflow and wire format
+## Workflow and wire format
 
-`locales/zh/prompts/` contains byte-for-byte copies of `DISPLAY_TEXT.md` and the three
-`panel/prompts/` instructions; `locales/en/prompts/` holds the English versions chosen by
-locale. `npm run locales` compiles `locales/` into `src/locales.gen.ts`.
-The only change to the third prompt is its last sentence, which asks for the card
-between `<card>` and `</card>`.
+`locales/<language>/prompts/` holds the four prompts, `display`, `questions`, `card` and
+`restructure`, in English and Chinese, chosen by locale. `npm run locales` compiles
+`locales/` into `src/locales.gen.ts`. `restructure` ends by asking for the card between
+`<card>` and `</card>`.
 
 1. **Display:** one independent conversation sees the fixed tree, actions and
    reference materials, and returns all short titles, conclusions and version
@@ -46,8 +45,7 @@ between `<card>` and `</card>`.
    uses this path.
 2. **Reader questions:** one new conversation per node, with no system prompt.
    The first message is the node's material, `---`, and the questions prompt
-   with the node's name filled in. The material is the zoom panel's `pack.py`
-   output: the node's fields, its next level, its actions with intents and
+   with the node's name filled in. The material is built by `src/pack.ts`: the node's fields, its next level, its actions with intents and
    commands, the actions of the levels below, the files its actions wrote (up to
    30,000 characters each, 60,000 in all) and the names of other related files.
 3. **Card:** the same conversation answers those questions in free Markdown.
@@ -73,10 +71,10 @@ and restarts all three turns in a **fresh** conversation. Partial native-session
 resume is not implemented here. Changed inputs, prompts or accepted content are
 rejected instead of silently reusing stale text.
 
-The CLI requires a fresh `--run_dir`, or explicit `--resume` with matching inputs,
+The CLI requires a fresh `--run-dir`, or explicit `--resume` with matching inputs,
 client, model and service binding. A `.running` lock prevents concurrent writers;
 remove a stale lock only after verifying its recorded process has stopped.
-AnyAgent records stay under `~/.tracemetis/agents/` (or `--state_dir`), separately
+AnyAgent records stay under `~/.tracemetis/agents/` (or `--state-dir`), separately
 from shareable run artifacts. Credentials are not written into the audit manifest.
 When using native authentication instead of a named service, the manifest records
 native mode; changes to external native configuration cannot be detected.
@@ -89,4 +87,4 @@ failed SDK calls is marked incomplete. Gateways may report zero input tokens.
 
 Model selection is optional: absent overrides use the Agent’s user configuration
 and authentication. Native configuration and transcript locations are unchanged
-by `--state_dir`.
+by `--state-dir`.

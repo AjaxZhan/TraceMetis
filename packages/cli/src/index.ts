@@ -9,31 +9,31 @@ Usage: tracemetis [--help | --version]
        tracemetis serve [--port 8765] [--open]
          Start the local web app: find sessions, run analyses, watch trees grow, edit settings.
        tracemetis sessions list | scan | import <file.jsonl> [--format <format>]
-       tracemetis config [--global] <key> [<value>]
+       tracemetis config <key> [<value>]
        tracemetis config --help
-       tracemetis trajectory <format> <file.jsonl> [--work_dir <directory>]
+       tracemetis trajectory <format> <file.jsonl> [--work-dir <directory>]
        tracemetis analyze <format> <trace.jsonl> --out <directory>
-         [--agent <agent>] [--model <model>] [--<stage>_agent <agent>] [--<stage>_model <model>]
-         [--material <file>] [--resume] [--watch | --finish] [--no_serve]
+         [--agent <agent>] [--model <model>] [--<stage>-agent <agent>] [--<stage>-model <model>]
+         [--material <file>] [--resume] [--watch | --finish] [--no-serve]
          Run the complete AnyAgent pipeline; see analyze --help for all options.
        tracemetis export <analysis-directory> [--out <page.html>] [--title <title>]
          Write an offline page with the tree, its details and timeline replay.
 
        tracemetis analyze-goals <format> <trace.jsonl> --out <session.goals.json>
-         [--standards_dir <repo>] [--engine cli|anyagent] [--rounds 3] [--watch | --finish] [--material <path>]
-         [--agent claude|codex|pi|cursor|codebuddy] [--model <model>] [--<stage>_agent <agent>] [--<stage>_model <model>]
-         [--no_names] [--run_dir <directory>] [--resume]
+         [--standards-dir <repo>] [--engine cli|anyagent] [--rounds 3] [--watch | --finish] [--material <path>]
+         [--agent claude|codex|pi|cursor|codebuddy] [--model <model>] [--<stage>-agent <agent>] [--<stage>-model <model>]
+         [--no-names] [--run-dir <directory>] [--resume]
        tracemetis goals <actions.jsonl> --candidate <snapshot.json> --out <session.goals.json>
        tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl>
-         --out <presentation.json> --run_dir <directory> [--html <session.html>]
+         --out <presentation.json> --run-dir <directory> [--html <session.html>]
          [--model <model>] [--agent claude|codex|pi|cursor|codebuddy] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--resume]
 
 <format> is claude-code, codex, cursor or workbuddy.
 Analyze trajectories in incremental batches. Use --finish when the run has ended,
---watch for continuous reads, and --resume --run_dir <directory> to continue.
+--watch for continuous reads, and --resume --run-dir <directory> to continue.
 The trajectory command extracts actions and resumes automatically after an append.
 The work directory defaults to ~/.tracemetis. Override with TRACEMETIS_WORK_DIR
-or --work_dir (takes precedence).
+or --work-dir (takes precedence).
 `;
 
 export function runCli(

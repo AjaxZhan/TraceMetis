@@ -213,38 +213,6 @@ test('Codex exec preserves command outcomes and reused item IDs across turns', a
   );
 });
 
-test('G5-C reproduces the Python action boundaries, tool families and failure counts', async () => {
-  const raw = new URL('../examples/g5c/raw/session.jsonl', import.meta.url);
-  const baseline: {
-    kind: 'USER' | 'SAY' | 'TOOL';
-    tool: string;
-    n: number;
-    err: number;
-    intent: string[];
-  }[] = JSON.parse(
-    await readFile(new URL('../examples/g5c/actions.json', import.meta.url), 'utf8'),
-  );
-  const { events } = await read(claudeCodeSource, { uri: raw.href, locator: 'file' });
-  const actions = groupActions(events);
-  const intents = await reviewIntents(events, actions);
-  const byId = new Map(events.map((e) => [e.id, e]));
-  assert.equal(byId.size, events.length);
-  assert.equal(actions.length, baseline.length);
-  for (const [i, a] of actions.entries()) {
-    const old = baseline[i]!;
-    assert.deepEqual(
-      intents.filter((intent) => intent.actionId === a.id).map((intent) => intent.text),
-      old.intent,
-    );
-    assert.equal(a.kind, { USER: 'user', SAY: 'assistant', TOOL: 'tool' }[old.kind]);
-    if (a.kind !== 'tool') continue;
-    const calls = a.eventIds.map((id) => byId.get(id)!).filter((e) => e.kind === 'tool-call');
-    assert.equal(calls.length, old.n);
-    assert.ok(a.description.startsWith(old.tool + (old.n > 1 ? ' ×' : ':')));
-    assert.equal(Number(/\[(\d+) failed\]$/.exec(a.description)?.[1] ?? 0), old.err);
-  }
-});
-
 test('review evidence respects agent boundaries, grouped calls and redactions', async (t) => {
   const thinking = (text: string) => ({ type: 'thinking', thinking: text });
   const { source } = await fixture(

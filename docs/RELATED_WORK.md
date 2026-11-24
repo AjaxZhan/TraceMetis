@@ -14,7 +14,7 @@
 没有人同时做到这三点：
 
 1. 从任意第三方 Agent 的现成日志事后重建结构，不要求 Agent 配合；
-2. 按"Agent 为了什么而做"定父子关系，有明确的判定标准（[GOAL_DEFINITION.md](../GOAL_DEFINITION.md)），区分子目标、尝试、循环、约束和意外；
+2. 按"Agent 为了什么而做"定父子关系，有明确的判定标准（[GOAL_DEFINITION.md](../packages/cli/standards/zh/GOAL_DEFINITION.md)），区分子目标、尝试、循环、约束和意外；
 3. 目的是让人读懂单次运行，并证明建出来的树准确、稳定。
 
 单独说"以目标为组织"不够新，TrajLens 已经有叫 Goal Tree 的视图，OrchVis 有目标层级。能站住的是上面三点的组合。

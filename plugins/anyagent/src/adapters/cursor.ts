@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type * as CursorSdk from '@grok/agent-sdk';
@@ -12,23 +12,17 @@ import type {
   Usage,
 } from '../core/types.js';
 import { AnyAgentError, abortable, object, string } from '../core/errors.js';
-import { toolResult } from '../core/definition.js';
 import { checkOptions, modelChoices } from './shared.js';
 
-type CursorAgentModule = Pick<typeof CursorSdk, 'serve' | 'defineAgent' | 'defineTool' | 'emptyFs'>;
+type CursorAgentModule = Pick<typeof CursorSdk, 'serve' | 'defineAgent' | 'emptyFs'>;
 const STATE_VERSION = 'cursor-agent-sdk-v1';
 /** Cursor's filesystem-first Agent SDK, documented at cursor.com/docs/agent-sdk. */
 export class CursorAdapter implements AgentAdapter {
   readonly id = 'cursor';
   readonly capabilities = {
-    textOnly: true,
     outputLimit: 'result' as const,
-    tools: true,
-    mcp: true,
     resume: true,
     cancellation: true,
-    nativeToolApproval: false,
-    nativeTools: true,
     textStreaming: true,
   };
   // The optional vendor's types must not leak into consumer declarations.
@@ -55,23 +49,8 @@ export class CursorAdapter implements AgentAdapter {
       description: m.description,
     }));
   }
-  validate(agent: AgentDefinition, options: SessionOptions): void {
+  validate(_agent: AgentDefinition, options: SessionOptions): void {
     checkOptions(options.options ?? {}, []);
-    if (agent.maxSteps !== undefined)
-      throw new AnyAgentError(
-        'UNSUPPORTED_CAPABILITY',
-        'Cursor Agent SDK does not expose a maxSteps limit. Use cancellation for an application deadline.',
-      );
-    if (
-      agent.builtins &&
-      (options.policy?.mode !== 'allow' ||
-        options.policy.denyTools?.length ||
-        options.policy.allowTools?.length)
-    )
-      throw new AnyAgentError(
-        'UNSUPPORTED_POLICY',
-        'Cursor Agent SDK cannot route every built-in tool through AnyAgent approvals. Use shared tools, or explicitly allow native tools with policy.mode="allow" and no tool filters.',
-      );
   }
   async run(context: AdapterContext): Promise<{ output: string; usage?: Usage | undefined }> {
     if (Object.keys(context.state).length && context.state.version !== STATE_VERSION)
@@ -117,53 +96,24 @@ export class CursorAdapter implements AgentAdapter {
       return value;
     };
     try {
-      await mkdir(join(directory, 'bot', 'tools'), { recursive: true });
+      await mkdir(join(directory, 'bot'), { recursive: true });
       await mkdir(stateRoot, { recursive: true, mode: 0o700 });
       const model = context.model ?? process.env.CURSOR_MODEL;
       const config: AgentConfig = {
         name: context.agent.name,
         ...(model ? { model } : {}),
-        ...(context.agent.builtins
-          ? { local: { workspaceDir: context.workspace } }
-          : { tools: [], fs: sdk.emptyFs(), skills: false }),
+        tools: [],
+        fs: sdk.emptyFs(),
+        skills: false,
       };
-      const modules = new Map<string, unknown>();
-      const sharedTools = new Set<string>();
-      const reservedNames = new Set(context.tools.map((tool) => tool.name));
-      modules.set(join(directory, 'bot', 'agent.ts'), sdk.defineAgent(config));
-      for (const tool of context.tools) {
-        // Agent SDK reserves "__" for extension contributions. Keep a stable,
-        // collision-checked alias for canonical MCP names such as docs__search.
-        let name = tool.name;
-        if (name.includes('__')) {
-          const base = `aa_${name.replace(/_+/g, '_').slice(0, 28)}_${createHash('sha256').update(name).digest('hex').slice(0, 20)}`;
-          name = base;
-          for (let suffix = 1; reservedNames.has(name); suffix++) name = `${base}_${suffix}`;
-        }
-        reservedNames.add(name);
-        sharedTools.add(name);
-        modules.set(
-          join(directory, 'bot', 'tools', `${name}.ts`),
-          sdk.defineTool({
-            description:
-              name === tool.name
-                ? tool.description
-                : `AnyAgent tool ${tool.name}. ${tool.description}`,
-            inputSchema: tool.inputSchema,
-            effect: tool.effect === 'read' ? 'read' : 'write',
-            // The registry owns validation, approval, events and execution, including upstream MCP.
-            execute: (input, sdkContext) =>
-              context.callTool(tool.name, input, sdkContext.toolCallId),
-          }),
-        );
-      }
+      const agentModule = join(directory, 'bot', 'agent.ts');
+      const definition = sdk.defineAgent(config);
       await writeFile(join(directory, 'bot', 'instructions.md'), context.agent.instructions, {
         mode: 0o600,
       });
-      for (const path of modules.keys())
-        await writeFile(path, '// Loaded by AnyAgent through the Agent SDK discovery API.\n', {
-          mode: 0o600,
-        });
+      await writeFile(agentModule, '// Loaded by AnyAgent through the Agent SDK discovery API.\n', {
+        mode: 0o600,
+      });
       server = await sdk.serve(directory, {
         mode: 'single',
         host: '127.0.0.1',
@@ -177,8 +127,8 @@ export class CursorAdapter implements AgentAdapter {
         logger: () => {},
         discovery: {
           importModule: async (path) => {
-            const definition = modules.get(resolve(path));
-            if (!definition) throw new Error(`Unexpected generated Agent SDK module: ${path}`);
+            if (resolve(path) !== agentModule)
+              throw new Error(`Unexpected generated Agent SDK module: ${path}`);
             return { default: definition };
           },
         },
@@ -247,30 +197,11 @@ export class CursorAdapter implements AgentAdapter {
           output = event.data.text;
           context.emit({ type: 'message.completed', text: output });
         }
-        if (
-          context.agent.textOnly &&
-          (event.type === 'actions.requested' || event.type === 'action.result')
-        )
+        if (event.type === 'actions.requested' || event.type === 'action.result')
           throw new AnyAgentError(
             'UNEXPECTED_TOOLS',
             'Cursor requested a tool in a text-only session.',
           );
-        if (event.type === 'actions.requested')
-          for (const call of event.data.calls)
-            if (!sharedTools.has(call.toolName))
-              context.emit({
-                type: 'tool.started',
-                callId: call.callId,
-                name: call.toolName,
-                input: call.args,
-              });
-        if (event.type === 'action.result' && !sharedTools.has(event.data.toolName))
-          context.emit({
-            type: 'tool.completed',
-            callId: event.data.callId,
-            name: event.data.toolName,
-            result: { ...toolResult(event.data.output), isError: event.data.isError },
-          });
         if (event.type === 'turn.failed') {
           terminal = true;
           throw new AnyAgentError('BACKEND_FAILED', event.data.message);

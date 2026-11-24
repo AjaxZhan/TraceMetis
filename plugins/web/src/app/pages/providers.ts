@@ -119,7 +119,6 @@ function withProvider(
     };
   };
   return {
-    ...(view.engine ? { engine: view.engine } : {}),
     ...(view.prefill ? { prefill: view.prefill } : {}),
     ...(view.language ? { language: view.language } : {}),
     ...(view.details ? { details: view.details } : {}),

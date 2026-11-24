@@ -3,9 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile, writeFile, mkdir, access } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { AnyAgent, PiAdapter, defineTool, FileSessionStore } from '@tracemetis/anyagent';
-import { readBody } from '../plugins/anyagent/dist/core/mcp-bridge.js';
+import { AnyAgent, PiAdapter, FileSessionStore } from '@tracemetis/anyagent';
 import { temporary, collect } from './anyagent-helpers.ts';
 
 type Request = {
@@ -20,7 +18,9 @@ async function modelServer(t: TestContext, reply: (body: Request) => Reply, prot
   const requests: Array<{ path: string; key: string | undefined; body: Request }> = [];
   const server = createServer((req, res) => {
     void (async () => {
-      const body = (await readBody(req)) as Request;
+      let text = '';
+      for await (const chunk of req) text += chunk;
+      const body = JSON.parse(text) as Request;
       requests.push({
         path: req.url!,
         key: req.headers.authorization ?? (req.headers['x-api-key'] as string | undefined),
@@ -99,65 +99,39 @@ async function modelServer(t: TestContext, reply: (body: Request) => Reply, prot
     baseURL: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`,
   };
 }
-const agent = { name: 'Pi test', instructions: 'Use the supplied tools.' };
+const agent = { name: 'Pi test', instructions: 'Answer briefly.' };
 const service = (baseURL: string) => ({ baseURL, apiKey: 'pi-test-secret', model: 'pi-fixture' });
 
-test('real Pi SDK executes a shared tool once, streams usage, and restores its tree across runtimes', async (t) => {
+test('real Pi SDK streams usage, restores its tree across runtimes and keeps the key out of the store', async (t) => {
   const workspace = await temporary(t);
-  const server = await modelServer(t, (body) =>
-    body.messages.at(-1)?.role === 'tool' ? 'Six.' : { tool: 'multiply', input: { value: 3 } },
-  );
-  let calls = 0;
-  const definition = {
-    ...agent,
-    tools: [
-      defineTool<{ value: number }>({
-        name: 'multiply',
-        description: 'Double',
-        effect: 'write',
-        inputSchema: {
-          type: 'object',
-          properties: { value: { type: 'number' } },
-          required: ['value'],
-        },
-        execute: ({ value }) => {
-          calls++;
-          return value * 2;
-        },
-      }),
-    ],
-  };
+  const server = await modelServer(t, () => 'Six.');
   const store = new FileSessionStore(join(workspace, 'sessions'));
   let runtime = new AnyAgent({
     adapters: [new PiAdapter()],
     store,
     services: { gateway: service(server.baseURL) },
   });
-  const session = await runtime.createSession(definition, {
+  const session = await runtime.createSession(agent, {
     backend: 'pi',
     workspace,
     llm: 'gateway',
   });
   const run = session.start('Remember first turn and double 3');
-  const events = await collect(run, { approved: true });
+  await collect(run);
   assert.equal((await run.result()).status, 'completed', (await run.result()).error);
   assert.equal((await run.result()).output, 'Six.');
-  assert.equal(calls, 1);
-  assert.equal(events.filter((e) => e.type === 'tool.started').length, 1);
-  assert.equal(events.filter((e) => e.type === 'tool.completed').length, 1);
-  assert.equal((await run.result()).usage?.totalTokens, 26);
+  assert.equal((await run.result()).usage?.totalTokens, 13);
   await runtime.close();
   runtime = new AnyAgent({
     adapters: [new PiAdapter()],
     store,
     services: { gateway: service(server.baseURL) },
   });
-  const resumed = await runtime.resumeSession(session.id, definition);
+  const resumed = await runtime.resumeSession(session.id, agent);
   const second = resumed.start('Double again');
-  await collect(second, { approved: true });
+  await collect(second);
   assert.equal((await second.result()).status, 'completed', (await second.result()).error);
-  assert.equal(calls, 2);
-  assert.match(JSON.stringify(server.requests[2]?.body.messages), /Remember first turn/);
+  assert.match(JSON.stringify(server.requests[1]?.body.messages), /Remember first turn/);
   assert.ok(
     server.requests.every(
       (r) => r.key === 'Bearer pi-test-secret' && r.body.model === 'pi-fixture',
@@ -168,44 +142,6 @@ test('real Pi SDK executes a shared tool once, streams usage, and restores its t
     /pi-test-secret|apiKey|baseURL/,
   );
   await runtime.close();
-});
-
-test('Pi discovers and calls upstream MCP tools and preserves a denied shared-tool result', async (t) => {
-  const workspace = await temporary(t);
-  const server = await modelServer(t, (body) => {
-    if (body.messages.at(-1)?.role === 'tool') {
-      return JSON.stringify(body.messages.at(-1)).includes('Permission denied')
-        ? 'Denied.'
-        : 'hello';
-    }
-    assert.ok(body.tools?.some((tool) => tool.function.name === 'fixture__echo'));
-    return { tool: 'fixture__echo', input: { text: 'hello' } };
-  });
-  const runtime = new AnyAgent({
-    adapters: [new PiAdapter()],
-    services: { gateway: service(server.baseURL) },
-  });
-  const session = await runtime.createSession(
-    {
-      ...agent,
-      mcpServers: [
-        {
-          name: 'fixture',
-          transport: 'stdio',
-          command: process.execPath,
-          args: [fileURLToPath(new URL('./fixtures/anyagent/mcp-server.mjs', import.meta.url))],
-        },
-      ],
-    },
-    { backend: 'pi', workspace, llm: 'gateway' },
-  );
-  for (const approved of [false, true]) {
-    const run = session.start('Echo');
-    const events = await collect(run, { approved });
-    assert.equal((await run.result()).output, approved ? 'hello' : 'Denied.');
-    assert.equal(events.filter((e) => e.type === 'tool.started').length, approved ? 1 : 0);
-    assert.equal(events.filter((e) => e.type === 'tool.completed').length, 1);
-  }
 });
 
 test('Pi supports direct Anthropic Messages services', async (t) => {
@@ -253,69 +189,6 @@ test('concurrent Pi sessions isolate external provider configuration and credent
   assert.equal(second.requests[0]?.key, 'Bearer second-key');
   assert.equal(second.requests[0]?.body.model, 'second-model');
 });
-
-test('Pi native writes require AnyAgent approval and are absent in portable mode', async (t) => {
-  const workspace = await temporary(t);
-  const server = await modelServer(t, (body) => {
-    if (!body.tools?.some((tool) => tool.function.name === 'pi_write')) {
-      assert.equal(body.tools?.length ?? 0, 0);
-      return 'No native tools.';
-    }
-    return body.messages.at(-1)?.role === 'tool'
-      ? 'Finished.'
-      : { tool: 'pi_write', input: { path: 'result.txt', content: 'approved' } };
-  });
-  const runtime = new AnyAgent({
-    adapters: [new PiAdapter()],
-    services: { gateway: service(server.baseURL) },
-  });
-  const options = { backend: 'pi', workspace, llm: 'gateway' };
-  for (const approved of [false, true]) {
-    const run = (await runtime.createSession({ ...agent, builtins: true }, options)).start('Write');
-    await collect(run, { approved });
-    assert.equal((await run.result()).status, 'completed', (await run.result()).error);
-    if (approved) assert.equal(await readFile(join(workspace, 'result.txt'), 'utf8'), 'approved');
-    else await assert.rejects(access(join(workspace, 'result.txt')));
-  }
-  const portable = (await runtime.createSession(agent, options)).start('Inspect');
-  await collect(portable);
-  assert.equal((await portable.result()).output, 'No native tools.');
-});
-
-test(
-  'Pi cancellation during approval stops without execution and permits a follow-up turn',
-  { timeout: 15000 },
-  async (t) => {
-    const workspace = await temporary(t);
-    let calls = 0;
-    const server = await modelServer(t, () => ({ tool: 'change', input: {} }));
-    const runtime = new AnyAgent({
-      adapters: [new PiAdapter()],
-      services: { gateway: service(server.baseURL) },
-    });
-    const session = await runtime.createSession(
-      {
-        ...agent,
-        tools: [
-          defineTool({
-            name: 'change',
-            description: 'Change',
-            inputSchema: { type: 'object' },
-            execute: () => ++calls,
-          }),
-        ],
-      },
-      { backend: 'pi', workspace, llm: 'gateway' },
-    );
-    for (let turn = 0; turn < 2; turn++) {
-      const run = session.start('Go');
-      for await (const event of run.events())
-        if (event.type === 'interaction.requested') run.cancel();
-      assert.equal((await run.result()).status, 'cancelled');
-    }
-    assert.equal(calls, 0);
-  },
-);
 
 test(
   'Pi aborts an active model stream that has not produced any text',
@@ -419,10 +292,6 @@ test('Pi rejects unsupported limits/options and reports a missing optional SDK',
     ],
   });
   await assert.rejects(
-    runtime.createSession({ ...agent, maxSteps: 2 }, { backend: 'pi', workspace }),
-    /maxSteps/,
-  );
-  await assert.rejects(
     runtime.createSession(agent, { backend: 'pi', workspace, options: { unknown: true } }),
     /Unsupported backend option/,
   );
@@ -440,7 +309,7 @@ test('Pi text-only sessions keep durable history, advertise no tools and enforce
     assert.ok(!body.tools?.length);
     return 'Text only.';
   });
-  const definition = { name: 'analysis', instructions: 'Return text.', textOnly: true };
+  const definition = { name: 'analysis', instructions: 'Return text.' };
   const runtime = () =>
     new AnyAgent({
       adapters: [new PiAdapter({ agentDir })],
@@ -479,7 +348,7 @@ test('Pi asks an external service for the requested output limit, else 16384 tok
     services: { gateway: service(server.baseURL) },
   });
   const session = await runtime.createSession(
-    { name: 'analysis', instructions: 'Text', textOnly: true },
+    { name: 'analysis', instructions: 'Text' },
     { backend: 'pi', workspace, llm: 'gateway' },
   );
   assert.equal(
@@ -502,7 +371,7 @@ test('Pi rejects tool requests in text-only sessions', async (t) => {
     services: { gateway: service(server.baseURL) },
   });
   const session = await runtime.createSession(
-    { name: 'analysis', instructions: 'Text', textOnly: true },
+    { name: 'analysis', instructions: 'Text' },
     { backend: 'pi', workspace, llm: 'gateway' },
   );
   const result = await session.start('go', { maxOutputTokens: 10 }).result();

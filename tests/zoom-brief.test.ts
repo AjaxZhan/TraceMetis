@@ -88,10 +88,15 @@ const system = labelingSystem({
 });
 
 test('the brief op persists a run memo that the working brief shows with governing documents', () => {
-  const t = new GoalTree({
-    goals: [{ id: 'g1', parent: null, name: '研究任务', evidence: [{ action: 1 }] }],
-    labels: [{ action: 1, goal: 'g1', why: '用户输入' }],
-  });
+  const t = new GoalTree(
+    {
+      goals: [{ id: 'g1', parent: null, name: '研究任务', evidence: [{ action: 1 }] }],
+      labels: [{ action: 1, goal: 'g1', why: '用户输入' }],
+    },
+    {},
+    [],
+    'zh',
+  );
   assert.deepEqual(
     t.apply(
       [{ op: 'brief', text: '阶段：1.准备 2.三轮对比(A/B_cold/B_warm/C) 3.优化' }],
@@ -156,7 +161,7 @@ test('naming large trees shows the targets with all siblings and folds distant b
   };
   const why = namingTodo(prev, L, D);
   assert.deepEqual(Object.keys(why.names), ['g28']);
-  const md = namingTree(L, D, why);
+  const md = namingTree(L, D, why, { language: 'zh' });
   assert.match(md, /\*\*g21\*\*/);
   assert.match(md, /\*\*g28\*\*/);
   assert.doesNotMatch(md, /\*\*g5\*\*/);
@@ -236,7 +241,7 @@ const relabel = (L: WorkingLabels, moves: Record<number, string>) =>
 
 test('consolidation must fix old issues inside its subtree but not old ones elsewhere', () => {
   const check = (candidate: WorkingLabels) =>
-    sanitizeSubtree('g1', twoRoots, candidate, {}, twoRootActions, () => '').violations;
+    sanitizeSubtree('g1', twoRoots, candidate, {}, twoRootActions, () => '', 'zh').violations;
   assert.deepEqual(check(relabel(twoRoots, { 6: 'g2' })), []);
   const kept = check(twoRoots);
   assert.equal(kept.length, 1);
@@ -291,12 +296,10 @@ test('names accept thousands separators and ratios but still reject paths', () =
     also: {},
     results: { g1: result },
   });
-  assert.deepEqual(checkNames(answer('1158条观测172/172过'), L, emptyDisplay(), why).issues, []);
-  assert.ok(
-    checkNames(answer('见 src/main.py'), L, emptyDisplay(), why).issues.some((x) =>
-      x.includes('路径或文件名'),
-    ),
-  );
+  const check = (result: string) =>
+    checkNames(answer(result), L, emptyDisplay(), why, undefined, 'zh-CN').issues;
+  assert.deepEqual(check('1158条观测172/172过'), []);
+  assert.ok(check('见 src/main.py').some((x) => x.includes('路径或文件名')));
 });
 
 test('a tidy list of parallel leaves is recognized from topology alone', () => {
@@ -339,6 +342,8 @@ test('the folded tree archives superseded roots, folds quiet subtrees and reopen
       ],
     },
     { g4: { progress: '早期完成' } },
+    [],
+    'zh',
   );
   const folded = renderCompactTree(tree, new Map(), 101, 36);
   assert.match(folded.text, /^- \*\*g1\*\* 旧任务 \[已归档根目标，含 1 个子目标，动作 1–10\]$/mu);
@@ -692,7 +697,7 @@ test('document facts rebuild files, outlines and snapshots from Claude Code and 
     ...call('Write', { file_path: '/work/bad.md', content: '# 坏掉的写入' }, 'denied', true),
   ];
   const actions = groupActions(claude);
-  const { facts, documents } = documentFacts(claude, actions, '/work');
+  const { facts, documents } = documentFacts(claude, actions, '/work', 'zh');
   assert.deepEqual(
     facts.map((f) => [f.writes, f.reads, f.outlines]),
     [
@@ -734,7 +739,7 @@ test('document facts rebuild files, outlines and snapshots from Claude Code and 
       'Chunk ID: 1\nWall time: 0.1s\nProcess exited with code 0\nOutput:\n# 记录\n## 步骤\n- 一，然后是二，最后是三\n',
     ),
   ];
-  const codexFacts = documentFacts(codex, groupActions(codex), '/work');
+  const codexFacts = documentFacts(codex, groupActions(codex), '/work', 'zh');
   assert.deepEqual(
     codexFacts.facts.map((f) => [f.writes, f.reads, f.outlines]),
     [
@@ -746,13 +751,18 @@ test('document facts rebuild files, outlines and snapshots from Claude Code and 
 });
 
 test('labeling operations cannot put a locked root under another goal', () => {
-  const tree = new GoalTree({
-    goals: [
-      { id: 'g1', parent: null, name: '开发模块' },
-      { id: 'g2', parent: 'g1', name: '写代码' },
-      { id: 'g3', parent: null, name: '做网页插件' },
-    ],
-  });
+  const tree = new GoalTree(
+    {
+      goals: [
+        { id: 'g1', parent: null, name: '开发模块' },
+        { id: 'g2', parent: 'g1', name: '写代码' },
+        { id: 'g3', parent: null, name: '做网页插件' },
+      ],
+    },
+    {},
+    [],
+    'zh',
+  );
   tree.lockedRoots.add('g1');
   tree.lockedRoots.add('g3');
   const errors = tree.apply(

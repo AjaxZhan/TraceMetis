@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -38,8 +37,6 @@ test('config reads and writes across processes, masks listed secrets and replace
   const { config, run, file } = await sandbox(t);
   assert.equal((await config('--list')).stdout, '');
   await assert.rejects(stat(file), { code: 'ENOENT' });
-  assert.equal((await config('--global', 'engine', 'anyagent')).code, 0);
-  assert.equal((await config('engine')).stdout, 'anyagent\n');
   assert.equal((await config('prefill', 'settings')).code, 0);
   assert.equal((await config('prefill')).stdout, 'settings\n');
   assert.equal((await config('unset', 'prefill')).code, 0);
@@ -53,10 +50,7 @@ test('config reads and writes across processes, masks listed secrets and replace
   assert.equal((await config('theme', 'dark')).code, 0);
   assert.equal((await config('theme')).stdout, 'dark\n');
   assert.equal((await config('unset', 'theme')).code, 0);
-  assert.equal(
-    (await config('set', '--global', 'provider.Team.baseurl', 'https://gateway.example')).code,
-    0,
-  );
+  assert.equal((await config('set', 'provider.Team.baseurl', 'https://gateway.example')).code, 0);
   assert.equal(
     (await run(['config', 'set', '--stdin', 'provider.Team.apiKey'], 'temporary-demo-key\n')).code,
     0,
@@ -67,7 +61,6 @@ test('config reads and writes across processes, masks listed secrets and replace
   assert.doesNotMatch(listed, /temporary-demo-key/);
   assert.equal((await stat(file)).mode & 0o777, 0o600);
   assert.equal((await config('provider.Team.apiKeyEnv', 'TEAM_KEY')).code, 0);
-  assert.match((await config('model.fast.model', 'x')).stderr, /removed/);
   assert.equal((await config('stage.name.provider', 'Team')).code, 0);
   assert.equal((await config('stage.name.model', 'any-name/even-unlisted')).code, 0);
   assert.equal((await config('stage.name.effort', 'low')).code, 0);
@@ -187,20 +180,21 @@ test('failed, interrupted and competing edits preserve the config and do not pri
   const { file, config } = await sandbox(t);
   await mkdir(dirname(file));
   await writeFile(file, '{"apiKey":"hidden-value",');
-  const bad = await config('engine', 'cli');
+  const bad = await config('prefill', 'settings');
   assert.equal(bad.code, 1);
   assert.doesNotMatch(bad.stderr, /hidden-value/);
   assert.equal(await readFile(file, 'utf8'), '{"apiKey":"hidden-value",');
   await writeFile(file, '{}\n');
   await writeFile(file + '.lock', 'pending-owner');
-  assert.equal((await config('set', 'engine', 'cli')).code, 1);
+  assert.equal((await config('set', 'prefill', 'settings')).code, 1);
   assert.equal(await readFile(file + '.lock', 'utf8'), 'pending-owner');
   await rm(file + '.lock');
   assert.equal(
     (await config('provider.a.baseurl', 'https://user:hidden-value@example.org')).code,
     1,
   );
-  assert.equal((await config('engine', 'bogus')).code, 1);
+  assert.equal((await config('engine', 'cli')).code, 1, 'the engine is a flag of analyze-goals');
+  assert.equal((await config('model.fast.model', 'x')).code, 1);
   assert.equal((await config('prefill', 'sometimes')).code, 1);
   assert.equal((await config('language', 'fr')).code, 1);
   assert.equal((await config('details', 'some')).code, 1);
@@ -209,34 +203,23 @@ test('failed, interrupted and competing edits preserve the config and do not pri
   await assert.rejects(stat(file + '.lock'), { code: 'ENOENT' });
 });
 
-test('analyze-goals resolves saved models per stage, resumes after key rotation and from older runs, and honors stage flags', async (t) => {
+test('analyze-goals resolves saved models per stage, resumes after key rotation and honors stage flags', async (t) => {
   const { dir, file, config, run } = await sandbox(t);
   const runDir = join(dir, 'run');
   const out = join(dir, 'session.goals.json');
   const trace = join(dir, 'trace.jsonl');
   await writeFile(trace, '');
-  const args = [
-    'analyze-goals',
-    'claude-code',
-    trace,
-    '--standards_dir',
-    process.cwd(),
-    '--out',
-    out,
-    '--run_dir',
-    runDir,
-  ];
+  const args = ['analyze-goals', 'claude-code', trace, '--out', out, '--run-dir', runDir];
   await mkdir(dirname(file));
   await writeFile(
     file,
     JSON.stringify({
       engine: 'anyagent',
       review_model: 'fixture-reviewer',
-      agent: { model: 'labeling' },
+      agent: { provider: 'test', model: 'fixture-labeler' },
       providers: {
         test: { protocol: 'litellm', baseURL: 'https://gateway.example', apiKey: 'test-key-one' },
       },
-      models: { labeling: { provider: 'test', model: 'fixture-labeler' } },
     }),
   );
   assert.equal((await run(args)).code, 0);
@@ -249,32 +232,17 @@ test('analyze-goals resolves saved models per stage, resumes after key rotation 
   const analyze = (...extra: string[]) => run([...args, '--resume', ...extra]);
   assert.equal((await analyze()).code, 0);
 
-  // Runs from before model configurations were removed named their service after one.
-  const older = structuredClone(manifest);
-  for (const stage of Object.keys(older.agents))
-    if (older.agents[stage])
-      older.agents[stage] = { ...older.agents[stage], config: 'labeling', service: 'labeling' };
-  older.serviceHash = createHash('sha256')
-    .update(
-      JSON.stringify({
-        labeling: { baseURL: 'https://gateway.example', model: 'fixture-labeler', type: 'litellm' },
-      }),
-    )
-    .digest('hex');
-  await writeFile(manifestPath, JSON.stringify(older));
-  assert.equal((await analyze()).code, 0, 'an older run resumes');
-
   assert.equal((await config('provider.test.apiKey', 'test-key-two')).code, 0);
   assert.equal((await analyze()).code, 0, 'a rotated key does not change the run');
   assert.equal((await config('stage.label.model', 'on-its-own-login')).code, 0);
   assert.match((await analyze()).stderr, /do not match manifest/);
   assert.equal(
-    (await analyze('--label_provider', 'test', '--label_model', 'fixture-labeler')).code,
+    (await analyze('--label-provider', 'test', '--label-model', 'fixture-labeler')).code,
     0,
     'flags beat saved stages',
   );
   assert.equal((await config('unset', 'stage.label.model')).code, 0);
-  assert.match((await analyze('--name_model', 'different')).stderr, /do not match manifest/);
+  assert.match((await analyze('--name-model', 'different')).stderr, /do not match manifest/);
   assert.equal((await config('provider.test.baseURL', 'https://changed.example')).code, 0);
   assert.match((await analyze()).stderr, /do not match manifest/);
   await writeFile(manifestPath, JSON.stringify({ ...manifest, version: 5 }));

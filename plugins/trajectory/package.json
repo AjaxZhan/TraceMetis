@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Claude Code, Codex, Cursor and WorkBuddy JSONL source adapters and deterministic action grouping.",
+  "license": "MIT",
   "engines": {
     "node": ">=24"
   },

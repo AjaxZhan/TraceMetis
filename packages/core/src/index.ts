@@ -9,7 +9,7 @@ export {
   type ActionIntent,
   type ActionReviewInputs,
 } from './action-intent-check.js';
-export { parseGoalSnapshot, checkGoals, goalRuleCheck } from './goal-analysis.js';
+export { parseGoalSnapshot, checkGoals } from './goal-analysis.js';
 export {
   defaultPresentation,
   parseActions,
