@@ -1,11 +1,18 @@
 :root {
   color-scheme: light dark;
   --bg: #f3f5f3;
+  --surface-root: #ffffff;
   --surface: #ffffff;
   --surface-2: #f7f9f8;
   --surface-3: #ebf0ed;
   --border: #dde4e0;
   --border-strong: #c4cec9;
+  --d0-border: var(--border);
+  --modal-border: var(--border);
+  --backdrop: rgb(15 17 21 / 45%);
+  --backdrop-blur: none;
+  --canvas-dot: color-mix(in srgb, var(--border-strong) 60%, transparent);
+  --flow-line-mix: color-mix(in srgb, var(--muted) 38%, var(--border-strong));
   --text: #15201c;
   --muted: #5c6b65;
   --faint: #92a099;
@@ -13,6 +20,7 @@
   --accent-soft: #e4f2ec;
   --accent-text: #0f5546;
   --on-accent: #ffffff;
+  --on-st: #ffffff;
   --ok: #16a34a;
   --ok-soft: #dcfce7;
   --warn: #d97706;
@@ -21,6 +29,7 @@
   --bad-soft: #fee2e2;
   --run: #2563eb;
   --run-soft: #dbeafe;
+  --abandoned: #8b93a1;
   --subagent: #7c5cc4;
   --subagent-soft: #f2eefb;
   --subagent-border: #d3c5f0;
@@ -29,6 +38,8 @@
   --codex: #6a5cf0;
   --cursor: #6b7671;
   --workbuddy: #04a873;
+  --brand-qwen: #082dff;
+  --brand-zhipu: #3859ff;
   --live: #e11d48;
   --shadow: 0 1px 2px rgb(16 40 30 / 6%), 0 1px 3px rgb(16 40 30 / 8%);
   --shadow-lg: 0 12px 32px rgb(16 40 30 / 16%);
@@ -48,74 +59,96 @@
 /* The same colors as the next block, for when Dark is chosen. */
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #0c1210;
-  --surface: #131a17;
-  --surface-2: #18201d;
-  --surface-3: #1f2a26;
-  --border: #27332e;
-  --border-strong: #36443e;
-  --text: #e2ebe6;
-  --muted: #93a39c;
-  --faint: #66756e;
-  --accent: #4cc497;
-  --accent-soft: #143329;
-  --accent-text: #9de2c5;
+  --bg: #080d0b;
+  --surface-root: #0f1714;
+  --surface: #15201c;
+  --surface-2: #1f2d28;
+  --surface-3: #2a3c35;
+  --border: #3b5149;
+  --border-strong: #547066;
+  --d0-border: color-mix(in srgb, var(--border-strong) 55%, var(--border));
+  --modal-border: var(--border-strong);
+  --backdrop: rgb(4 8 7 / 72%);
+  --backdrop-blur: blur(2px);
+  --canvas-dot: color-mix(in srgb, var(--border-strong) 72%, transparent);
+  --flow-line-mix: color-mix(in srgb, var(--muted) 56%, var(--border-strong));
+  --text: #eef5f1;
+  --muted: #a9bbb3;
+  --faint: #83978f;
+  --accent: #4fd1a1;
+  --accent-soft: #16392d;
+  --accent-text: #aaeede;
   --on-accent: #052019;
+  --on-st: #07140f;
   --ok: #34d399;
-  --ok-soft: #12352a;
+  --ok-soft: #13392c;
   --warn: #fbbf24;
-  --warn-soft: #3a2d0d;
+  --warn-soft: #3f300e;
   --bad: #f87171;
-  --bad-soft: #3d1717;
+  --bad-soft: #421919;
   --run: #60a5fa;
-  --run-soft: #172b49;
-  --subagent: #b39cf0;
-  --subagent-soft: #231d36;
-  --subagent-border: #463a6b;
-  --subagent-text: #cdbdf7;
+  --run-soft: #193052;
+  --abandoned: #94a3b8;
+  --subagent: #bba6f5;
+  --subagent-soft: #28213f;
+  --subagent-border: #554682;
+  --subagent-text: #dcd0fb;
   --claude: #e88f63;
   --codex: #a99ff8;
   --cursor: #a3aea9;
   --workbuddy: #2fd69e;
+  --brand-qwen: #5c7cfa;
+  --brand-zhipu: #6b8afd;
   --live: #fb7185;
-  --shadow: 0 1px 2px rgb(0 0 0 / 30%);
-  --shadow-lg: 0 12px 32px rgb(0 0 0 / 45%);
+  --shadow: 0 1px 0 0 rgb(255 255 255 / 4%) inset, 0 2px 6px rgb(0 0 0 / 42%);
+  --shadow-lg: 0 1px 0 0 rgb(255 255 255 / 6%) inset, 0 16px 38px rgb(0 0 0 / 62%);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
-    --bg: #0c1210;
-    --surface: #131a17;
-    --surface-2: #18201d;
-    --surface-3: #1f2a26;
-    --border: #27332e;
-    --border-strong: #36443e;
-    --text: #e2ebe6;
-    --muted: #93a39c;
-    --faint: #66756e;
-    --accent: #4cc497;
-    --accent-soft: #143329;
-    --accent-text: #9de2c5;
+    --bg: #080d0b;
+    --surface-root: #0f1714;
+    --surface: #15201c;
+    --surface-2: #1f2d28;
+    --surface-3: #2a3c35;
+    --border: #3b5149;
+    --border-strong: #547066;
+    --d0-border: color-mix(in srgb, var(--border-strong) 55%, var(--border));
+    --modal-border: var(--border-strong);
+    --backdrop: rgb(4 8 7 / 72%);
+    --backdrop-blur: blur(2px);
+    --canvas-dot: color-mix(in srgb, var(--border-strong) 72%, transparent);
+    --flow-line-mix: color-mix(in srgb, var(--muted) 56%, var(--border-strong));
+    --text: #eef5f1;
+    --muted: #a9bbb3;
+    --faint: #83978f;
+    --accent: #4fd1a1;
+    --accent-soft: #16392d;
+    --accent-text: #aaeede;
     --on-accent: #052019;
+    --on-st: #07140f;
     --ok: #34d399;
-    --ok-soft: #12352a;
+    --ok-soft: #13392c;
     --warn: #fbbf24;
-    --warn-soft: #3a2d0d;
+    --warn-soft: #3f300e;
     --bad: #f87171;
-    --bad-soft: #3d1717;
+    --bad-soft: #421919;
     --run: #60a5fa;
-    --run-soft: #172b49;
-    --subagent: #b39cf0;
-    --subagent-soft: #231d36;
-    --subagent-border: #463a6b;
-    --subagent-text: #cdbdf7;
+    --run-soft: #193052;
+    --abandoned: #94a3b8;
+    --subagent: #bba6f5;
+    --subagent-soft: #28213f;
+    --subagent-border: #554682;
+    --subagent-text: #dcd0fb;
     --claude: #e88f63;
     --codex: #a99ff8;
     --cursor: #a3aea9;
     --workbuddy: #2fd69e;
+    --brand-qwen: #5c7cfa;
+    --brand-zhipu: #6b8afd;
     --live: #fb7185;
-    --shadow: 0 1px 2px rgb(0 0 0 / 30%);
-    --shadow-lg: 0 12px 32px rgb(0 0 0 / 45%);
+    --shadow: 0 1px 0 0 rgb(255 255 255 / 4%) inset, 0 2px 6px rgb(0 0 0 / 42%);
+    --shadow-lg: 0 1px 0 0 rgb(255 255 255 / 6%) inset, 0 16px 38px rgb(0 0 0 / 62%);
   }
 }
 
@@ -625,6 +658,14 @@ a:focus-visible,
 .agent-mark .tile-logo {
   width: 100%;
   height: 100%;
+}
+
+.brand-qwen path {
+  fill: var(--brand-qwen);
+}
+
+.brand-zhipu path {
+  fill: var(--brand-zhipu);
 }
 
 /* The agent that wrote a session, in the main color of its logo. */
@@ -3396,7 +3437,7 @@ html:has(dialog.modal[open]) {
   width: min(560px, calc(100vw - 32px));
   max-height: calc(100vh - 64px);
   padding: 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--modal-border);
   border-radius: 14px;
   background: var(--surface);
   color: var(--text);
@@ -3409,7 +3450,8 @@ html:has(dialog.modal[open]) {
 }
 
 .modal::backdrop {
-  background: rgb(15 17 21 / 45%);
+  background: var(--backdrop);
+  backdrop-filter: var(--backdrop-blur);
 }
 
 .modal-head {
@@ -3460,7 +3502,7 @@ html:has(dialog.modal[open]) {
 
 .toast.error {
   background: var(--bad);
-  color: #fff;
+  color: var(--on-st);
 }
 
 .toast.leaving {
@@ -3693,10 +3735,7 @@ html:has(dialog.modal[open]) {
   overflow: auto;
   outline: none;
   background-color: var(--bg);
-  background-image: radial-gradient(
-    color-mix(in srgb, var(--border-strong) 60%, transparent) 1px,
-    transparent 1px
-  );
+  background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px);
   background-size: 18px 18px;
   cursor: grab;
 }
@@ -4156,7 +4195,7 @@ html:has(dialog.modal[open]) {
 }
 
 .st-abandoned {
-  --st: #8b93a1;
+  --st: var(--abandoned);
 }
 
 .st-not-attempted,
@@ -4168,8 +4207,10 @@ html:has(dialog.modal[open]) {
   min-width: 360px;
   margin-bottom: 18px;
   padding: 12px 14px 14px;
+  border-color: var(--d0-border);
   border-radius: 14px;
   border-top: 3px solid var(--st);
+  background: var(--surface-root);
   box-shadow: var(--shadow);
 }
 
@@ -4336,7 +4377,7 @@ html:has(dialog.modal[open]) {
   margin-top: 0;
   border-radius: 50%;
   background: var(--st);
-  color: #fff;
+  color: var(--on-st);
   font-size: 11px;
   font-weight: 800;
   line-height: 1;
@@ -4526,7 +4567,7 @@ html:has(dialog.modal[open]) {
 }
 
 .kids.columns {
-  --flow-line: color-mix(in srgb, var(--muted) 38%, var(--border-strong));
+  --flow-line: var(--flow-line-mix);
   display: flex;
   align-items: flex-start;
   gap: 36px;
@@ -4789,7 +4830,7 @@ html:has(dialog.modal[open]) {
   height: 14px;
   border-radius: 50%;
   background: var(--st);
-  color: #fff;
+  color: var(--on-st);
   font-size: 9px;
   font-weight: 800;
   flex: none;
@@ -4914,7 +4955,7 @@ html:has(dialog.modal[open]) {
   padding: 0 7px;
   border-radius: 999px;
   background: var(--mark, var(--run));
-  color: #fff;
+  color: var(--on-st);
   font-size: 10.5px;
   font-weight: 650;
   line-height: 16px;

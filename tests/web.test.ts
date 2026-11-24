@@ -629,6 +629,63 @@ test('the saved theme reaches the host and colors the page before its script run
   assert.match(await page(), /<html lang="en">/);
 });
 
+test('dark theme tokens stay in sync with auto dark mode and keep readable contrast', async (t) => {
+  const { port } = await serve(t);
+  const css = (await call(port, '/app.css')).body;
+  const parseVars = (block: string) => {
+    const out = new Map<string, string>();
+    for (const m of block.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
+      out.set(m[1]!, m[2]!.trim().replace(/\s+/g, ' '));
+    }
+    return out;
+  };
+  const explicitMatch = css.match(/:root\[data-theme='dark'\]\s*\{([^}]+)\}/);
+  const autoMatch = css.match(
+    /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme\]\)\s*\{([^}]+)\}/,
+  );
+  assert.ok(explicitMatch, 'explicit dark theme block exists');
+  assert.ok(autoMatch, 'system dark theme block exists');
+  const explicitVars = parseVars(explicitMatch[1]!);
+  const autoVars = parseVars(autoMatch[1]!);
+  assert.deepEqual(autoVars, explicitVars, 'auto dark mode matches explicit dark mode tokens');
+
+  const lum = (hex: string) => {
+    const clean = hex.replace('#', '');
+    const [r, g, b] = [0, 2, 4].map((i) => {
+      const c = parseInt(clean.slice(i, i + 2), 16) / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  const contrast = (a: string, b: string) => {
+    const [l1, l2] = [lum(a), lum(b)].sort((x, y) => y - x);
+    return (l1! + 0.05) / (l2! + 0.05);
+  };
+
+  // Distinct strictly ascending surface elevation ladder: bg < surface-root < surface < surface-2 < surface-3
+  const ladder = ['--bg', '--surface-root', '--surface', '--surface-2', '--surface-3'].map((k) =>
+    lum(explicitVars.get(k)!),
+  );
+  for (let i = 1; i < ladder.length; i++) {
+    assert.ok(ladder[i]! > ladder[i - 1]!, `surface step ${i} is lighter than step ${i - 1}`);
+  }
+
+  // Secondary and faint text remain WCAG AA readable (>= 4.5:1) even on elevated nested cards
+  const s2 = explicitVars.get('--surface-2')!;
+  assert.ok(contrast(explicitVars.get('--text')!, s2) >= 10);
+  assert.ok(contrast(explicitVars.get('--muted')!, s2) >= 6.5);
+  assert.ok(contrast(explicitVars.get('--faint')!, s2) >= 4.5);
+
+  // Status badge foreground (--on-st) stays crisp on every filled status circle
+  const onSt = explicitVars.get('--on-st')!;
+  for (const st of ['--ok', '--warn', '--bad', '--run', '--abandoned', '--faint']) {
+    assert.ok(
+      contrast(onSt, explicitVars.get(st)!) >= 4.5,
+      `${st} keeps >= 4.5:1 contrast with --on-st`,
+    );
+  }
+});
+
 test('start choices, controls, detail requests and health checks reach the host as sent', async (t) => {
   const { port, token, state } = await serve(t);
   const post = (path: string, value: unknown) =>
