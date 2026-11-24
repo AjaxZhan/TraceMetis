@@ -10,7 +10,12 @@ import type { DiscoveredTrace } from '@tracemetis/core';
 import { claudeCodeSource, codexSource } from '@tracemetis/trajectory';
 import { SessionLibrary } from '../packages/cli/dist/library.js';
 import { completePath, expandHome } from '../packages/cli/dist/paths.js';
-import { configView, discoverModels, saveConfigView } from '../packages/cli/dist/config-editor.js';
+import {
+  configView,
+  discoverAgentModels,
+  discoverModels,
+  saveConfigView,
+} from '../packages/cli/dist/config-editor.js';
 import { readConfig, serializeConfig } from '../packages/cli/dist/config.js';
 import { reportModelCall } from '../packages/cli/dist/health.js';
 import { Workbench } from '../packages/cli/dist/workbench.js';
@@ -683,6 +688,53 @@ test('model discovery asks the provider with its protocol and never echoes the k
   );
   assert.match(failure!, /rejected the API key \(HTTP 401\).*Type the model name/);
   assert.ok(!failure!.includes(secret));
+});
+
+test('an agent lists the models of its own login, and a failure says what went wrong', async () => {
+  const asked: string[] = [];
+  const listed = await discoverAgentModels({ client: 'codex' }, async (client, signal) => {
+    asked.push(client);
+    assert.equal(signal.aborted, false);
+    return [{ id: 'gpt-a', name: 'GPT A', isDefault: true }];
+  });
+  assert.deepEqual(listed, { models: [{ id: 'gpt-a', name: 'GPT A', isDefault: true }] });
+  assert.deepEqual(asked, ['codex']);
+
+  const failure = (error: unknown, client = 'claude') =>
+    discoverAgentModels({ client }, async () => {
+      throw error;
+    }).then(
+      () => '',
+      (e: Error) => e.message,
+    );
+  const coded = (code: string, message: string) => Object.assign(new Error(message), { code });
+  assert.match(
+    await failure(new DOMException('timed out', 'TimeoutError')),
+    /^Claude did not answer within 30 seconds\. Type the model name instead\.$/,
+  );
+  assert.match(await failure(coded('ENOENT', 'spawn codex ENOENT'), 'codex'), /^The codex command/);
+  assert.match(
+    await failure(
+      coded('AUTHENTICATION_REQUIRED', 'Not signed in to Cursor; run npx agent-sdk login.'),
+      'cursor',
+    ),
+    /^Not signed in to Cursor; run npx agent-sdk login\. Type the model name instead\.$/,
+  );
+  assert.match(
+    await failure(new Error('Backend exited (1).\nstack line')),
+    /^Claude could not list its models: Backend exited \(1\)\. Type/,
+  );
+  assert.match(
+    await discoverAgentModels({ client: 'pi' }, async () => []).then(
+      () => '',
+      (e: Error) => e.message,
+    ),
+    /^Pi listed no models for your login/,
+  );
+  await assert.rejects(
+    discoverAgentModels({ client: 'gemini' }, async () => []),
+    /Unknown agent/,
+  );
 });
 
 test('start dialog choices become analysis flags, are validated and are remembered', async (t) => {

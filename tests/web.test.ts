@@ -182,6 +182,7 @@ function fakeHost() {
     consent: boolean;
     started: StartAnalysesRequest[];
     checked: (HealthTarget | undefined)[];
+    listed: string[];
     details: [string, DetailRequest][];
     deleted: string[];
     theme: Theme;
@@ -192,6 +193,7 @@ function fakeHost() {
     consent: false,
     started: [],
     checked: [],
+    listed: [],
     details: [],
     deleted: [],
     theme: 'auto',
@@ -278,6 +280,10 @@ function fakeHost() {
     config: unsupported,
     saveConfig: unsupported,
     discoverModels: unsupported,
+    async agentModels({ client }) {
+      state.listed.push(client);
+      return { models: [{ id: 'opus', name: 'Opus', isDefault: true }] };
+    },
     async checkHealth(target) {
       state.checked.push(target);
       return [];
@@ -534,6 +540,15 @@ test('start choices, detail requests and health checks reach the host as sent', 
   assert.equal((await post('/api/health', {})).status, 200);
   assert.equal((await post('/api/health', { kind: 'disk', id: 'x' })).status, 400);
   assert.deepEqual(state.checked, [{ kind: 'provider', id: 'gw' }, undefined]);
+
+  const listing = await post('/api/config/agent-models', { client: 'claude' });
+  assert.equal(listing.status, 200);
+  assert.deepEqual(JSON.parse(listing.body), {
+    models: [{ id: 'opus', name: 'Opus', isDefault: true }],
+  });
+  for (const client of [undefined, '', 3])
+    assert.equal((await post('/api/config/agent-models', { client })).status, 400);
+  assert.deepEqual(state.listed, ['claude']);
 });
 
 test('analysis streams start with the committed state and append each new batch', async (t) => {

@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import type { AgentCall, AgentClient } from '@tracemetis/model-anyagent';
+import { listAgentModels, type AgentCall, type AgentClient } from '@tracemetis/model-anyagent';
 import { HostError, type HealthState } from '@tracemetis/web';
 import type { ProviderConfig } from './config.js';
-import { listModels } from './config-editor.js';
+import { listModels, type AgentModelLister } from './config-editor.js';
 
 /** Agents whose login the service shows; the others have no local status command. */
 export const HEALTH_AGENTS = ['claude', 'codex', 'cursor'] as const;
@@ -134,6 +135,34 @@ async function cursorLogin(): Promise<Probe> {
     return { state: 'down', detail: 'Cursor refused the stored credential; sign in again' };
   return { state: 'unknown', detail: 'agent-sdk whoami gave no answer' };
 }
+
+/**
+ * The models of the key Cursor runs use, as `Cursor.models.list` rows. Agent SDK does not export
+ * its key resolver, but only it knows the order of the key sources and where `agent-sdk login`
+ * stores its key. The key is never shown.
+ */
+export async function cursorAccountModels(): Promise<unknown> {
+  const failure = (code: string, message: string) => Object.assign(new Error(message), { code });
+  let resolveApiKey: () => Promise<{ apiKey: string } | undefined>;
+  let sdk: { Cursor: { models: { list(options: { apiKey: string }): Promise<unknown> } } };
+  try {
+    const base = import.meta.resolve('@grok/agent-sdk');
+    ({ resolveApiKey } = (await import(new URL('internal/cursor/credentials.js', base).href)) as {
+      resolveApiKey: typeof resolveApiKey;
+    });
+    sdk = createRequire(base)('@cursor/sdk') as typeof sdk;
+  } catch {
+    throw failure('SDK_UNAVAILABLE', 'The Cursor Agent SDK is not installed');
+  }
+  const key = await resolveApiKey();
+  if (!key)
+    throw failure('AUTHENTICATION_REQUIRED', 'Not signed in to Cursor; run npx agent-sdk login');
+  return sdk.Cursor.models.list({ apiKey: key.apiKey });
+}
+
+/** Asks the agents themselves, as an analysis on their own logins would set them up. */
+export const listOwnModels: AgentModelLister = (client, signal) =>
+  listAgentModels(client, signal, { cursorModels: cursorAccountModels });
 
 /** Lists the provider's models: no tokens are spent, and the key is never shown. */
 async function providerReach(provider: ProviderConfig): Promise<Probe> {

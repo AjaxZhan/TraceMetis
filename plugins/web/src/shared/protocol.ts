@@ -505,6 +505,24 @@ export interface DiscoverModelsResult {
   readonly models: readonly string[];
 }
 
+/** Lists the models an agent's own login offers; nothing is saved. */
+export interface AgentModelsRequest {
+  readonly client: string;
+}
+
+export interface AgentModel {
+  /** What the Model field takes. */
+  readonly id: string;
+  readonly name?: string;
+  readonly description?: string;
+  /** The model the agent uses when none is named. */
+  readonly isDefault?: boolean;
+}
+
+export interface AgentModelsResult {
+  readonly models: readonly AgentModel[];
+}
+
 /** Rough model usage of one analysis, for the confirmation dialog only. */
 export function estimateTokens(conversion: ConversionSummary | undefined): {
   readonly input: number;

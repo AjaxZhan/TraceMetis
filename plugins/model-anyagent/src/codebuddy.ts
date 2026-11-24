@@ -5,6 +5,7 @@ type Options = { readonly [key: string]: unknown };
 interface CodeBuddySdk {
   unstable_v2_createSession(options: Options): unknown;
   unstable_v2_resumeSession(id: string, options: Options): unknown;
+  query?(params: Options): unknown;
 }
 
 /**
@@ -27,6 +28,7 @@ export function codebuddyAdapter(
           sdk.unstable_v2_createSession(withEffort(options)),
         unstable_v2_resumeSession: (id: string, options: Options) =>
           sdk.unstable_v2_resumeSession(id, withEffort(options)),
+        ...(sdk.query ? { query: (params: Options) => sdk.query!(params) } : {}),
       } satisfies CodeBuddySdk;
     },
   });

@@ -187,11 +187,21 @@ export interface AdapterContext extends ToolContext, RunOptions {
   /** Persistable session state, including continuation keys but no vendor credentials or per-run bearer tokens. */
   setState(state: JsonObject): void;
 }
+/** A model the backend's own login offers; `id` is what `model` accepts. */
+export interface ModelChoice {
+  id: string;
+  name?: string;
+  description?: string;
+  /** The model the backend uses when none is named. */
+  isDefault?: boolean;
+}
 export interface AgentAdapter {
   readonly id: string;
   readonly capabilities: Capabilities;
   readonly llmProtocols?: readonly LlmProtocol[];
   validate?(agent: AgentDefinition, options: SessionOptions): void;
+  /** Lists the models of the backend's own login without starting a turn. */
+  listModels?(signal: AbortSignal): Promise<ModelChoice[]>;
   run(
     context: AdapterContext,
   ): Promise<{ output: string; usage?: Usage | undefined; reportedModel?: string | undefined }>;

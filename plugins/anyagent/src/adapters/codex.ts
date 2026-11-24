@@ -1,14 +1,16 @@
+import { tmpdir } from 'node:os';
 import type {
   AdapterContext,
   AgentAdapter,
   AgentDefinition,
+  ModelChoice,
   SessionOptions,
   Usage,
 } from '../core/types.js';
 import { startToolBridge } from '../core/mcp-bridge.js';
 import { AnyAgentError, abortable, object, string } from '../core/errors.js';
 import { toolResult } from '../core/definition.js';
-import { askQuestions, checkOptions } from './shared.js';
+import { askQuestions, checkOptions, modelChoices } from './shared.js';
 import { JsonRpcProcess } from './jsonrpc.js';
 
 export class CodexAdapter implements AgentAdapter {
@@ -43,6 +45,44 @@ export class CodexAdapter implements AgentAdapter {
       )
     ) {
       throw new AnyAgentError('INVALID_OPTION', 'Unsupported Codex reasoning effort.');
+    }
+  }
+  async listModels(signal: AbortSignal): Promise<ModelChoice[]> {
+    signal.throwIfAborted();
+    const rpc = new JsonRpcProcess(
+      this.processOptions.command ?? 'codex',
+      [...(this.processOptions.args ?? ['app-server', '--listen', 'stdio://'])],
+      tmpdir(),
+      this.processOptions.env ?? process.env,
+    );
+    const ask = (method: string, params: unknown) =>
+      abortable(rpc.request(method, params, 30_000), signal);
+    try {
+      await ask('initialize', {
+        clientInfo: { name: 'anyagent', title: 'AnyAgent', version: '0.1.0' },
+        capabilities: {},
+      });
+      rpc.notify('initialized');
+      const rows: unknown[] = [];
+      let cursor: string | undefined;
+      // A server that repeats its cursor must not keep the list open forever.
+      for (let page = 0; page < 20; page++) {
+        const result = object(await ask('model/list', cursor ? { cursor } : {}));
+        if (Array.isArray(result.data)) rows.push(...result.data);
+        cursor = string(result.nextCursor) || undefined;
+        if (!cursor) break;
+      }
+      return modelChoices(
+        rows.filter((m) => object(m).hidden !== true),
+        (m) => ({
+          id: m.model ?? m.id,
+          name: m.displayName,
+          description: m.description,
+          isDefault: m.isDefault,
+        }),
+      );
+    } finally {
+      await rpc.close();
     }
   }
   async run(

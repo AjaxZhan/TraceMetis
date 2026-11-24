@@ -23,6 +23,8 @@ import {
   type ConfigInput,
   type DeletedAnalysis,
   type DetailRequest,
+  type AgentModelsRequest,
+  type AgentModelsResult,
   type DiscoverModelsRequest,
   type DiscoverModelsResult,
   type ConfigView,
@@ -69,9 +71,16 @@ import {
   type Language,
   type UserConfig,
 } from './config.js';
-import { configView, discoverModels, saveConfigView } from './config-editor.js';
+import {
+  configView,
+  discoverAgentModels,
+  discoverModels,
+  saveConfigView,
+  type AgentModelLister,
+} from './config-editor.js';
 import {
   HEALTH_AGENTS,
+  listOwnModels,
   observeModelCalls,
   type CallOutcome,
   type HealthAgent,
@@ -109,6 +118,8 @@ export interface WorkbenchOptions {
    * checked.
    */
   readonly health?: HealthProbes;
+  /** Replaces asking the agents themselves which models their logins offer. */
+  readonly agentModels?: AgentModelLister;
 }
 
 /** A followed session continues at once with this many new actions, the default batch minimum. */
@@ -650,6 +661,11 @@ export class Workbench implements WebHost {
   discoverModels(request: DiscoverModelsRequest): Promise<DiscoverModelsResult> {
     this.requireLibrary();
     return discoverModels(this.options.configPath, request);
+  }
+
+  agentModels(request: AgentModelsRequest): Promise<AgentModelsResult> {
+    this.requireLibrary();
+    return discoverAgentModels(request, this.options.agentModels ?? listOwnModels);
   }
 
   /* Analyses */

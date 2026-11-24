@@ -469,6 +469,11 @@ export async function startWebServer(
           await host.discoverModels({ provider } as unknown as DiscoverModelsRequest),
         );
       }
+      case 'POST config/agent-models': {
+        const { client } = record(await body(req));
+        if (typeof client !== 'string' || !client) throw new HostError('client must name an agent');
+        return json(res, 200, await host.agentModels({ client }));
+      }
       case 'POST health': {
         const input = (await body(req)) ?? {};
         const { kind, id } = record(input);

@@ -1,6 +1,8 @@
 import type {
   ActionDetail,
   AgentFormat,
+  AgentModelsRequest,
+  AgentModelsResult,
   AnalysisControl,
   AnalysisSnapshot,
   AnalysisSummary,
@@ -85,6 +87,8 @@ export interface WebHost {
   saveConfig(input: ConfigInput): Promise<ConfigView>;
   /** Asks a provider which models it serves; fails when it does not list them. */
   discoverModels(request: DiscoverModelsRequest): Promise<DiscoverModelsResult>;
+  /** Asks an agent which models its own login offers; no turn runs. */
+  agentModels(request: AgentModelsRequest): Promise<AgentModelsResult>;
   /** Checks one agent login or provider, or all of them, and returns every entry. */
   checkHealth(target?: HealthTarget): Promise<readonly HealthEntry[]>;
   /** `analysis` events say that committed state may have changed; the server rereads it. */

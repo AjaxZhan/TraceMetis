@@ -12,11 +12,12 @@ import type {
   AgentAdapter,
   AgentDefinition,
   JsonObject,
+  ModelChoice,
   SessionOptions,
   Usage,
 } from '../core/types.js';
 import { AnyAgentError, object, string } from '../core/errors.js';
-import { checkOptions } from './shared.js';
+import { checkOptions, modelChoices } from './shared.js';
 
 type PiSdk = typeof PiSdkModule;
 type PiModelRuntime = Awaited<ReturnType<PiSdk['ModelRuntime']['create']>>;
@@ -63,10 +64,9 @@ export class PiAdapter implements AgentAdapter {
         );
     }
   }
-  async run(context: AdapterContext): Promise<{ output: string; usage?: Usage | undefined }> {
-    let sdk: PiSdk;
+  private async sdk(): Promise<PiSdk> {
     try {
-      sdk = (await (
+      return (await (
         this.options.load ?? (() => import('@earendil-works/pi-coding-agent'))
       )()) as PiSdk;
     } catch (error) {
@@ -75,6 +75,25 @@ export class PiAdapter implements AgentAdapter {
         `Install @earendil-works/pi-coding-agent (Node.js 22.19+). ${String(error)}`,
       );
     }
+  }
+  /** Models whose provider has a stored login or key, as `provider/model`. */
+  async listModels(signal: AbortSignal): Promise<ModelChoice[]> {
+    const sdk = await this.sdk();
+    signal.throwIfAborted();
+    const agentDir = this.options.agentDir ?? sdk.getAgentDir();
+    const runtime = await sdk.ModelRuntime.create({
+      authPath: join(agentDir, 'auth.json'),
+      modelsPath: join(agentDir, 'models.json'),
+      allowModelNetwork: false,
+      signal,
+    });
+    return modelChoices(await runtime.getAvailable(undefined, { signal }), (m) => ({
+      id: `${string(m.provider)}/${string(m.id)}`,
+      name: m.name,
+    }));
+  }
+  async run(context: AdapterContext): Promise<{ output: string; usage?: Usage | undefined }> {
+    const sdk = await this.sdk();
     context.signal.throwIfAborted();
     const agentDir = this.options.agentDir ?? sdk.getAgentDir();
     const modelRuntime = await sdk.ModelRuntime.create(

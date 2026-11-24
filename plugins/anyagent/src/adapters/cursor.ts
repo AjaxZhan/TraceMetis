@@ -7,16 +7,16 @@ import type {
   AdapterContext,
   AgentAdapter,
   AgentDefinition,
+  ModelChoice,
   SessionOptions,
   Usage,
 } from '../core/types.js';
-import { AnyAgentError, object, string } from '../core/errors.js';
+import { AnyAgentError, abortable, object, string } from '../core/errors.js';
 import { toolResult } from '../core/definition.js';
-import { checkOptions } from './shared.js';
+import { checkOptions, modelChoices } from './shared.js';
 
 type CursorAgentModule = Pick<typeof CursorSdk, 'serve' | 'defineAgent' | 'defineTool' | 'emptyFs'>;
 const STATE_VERSION = 'cursor-agent-sdk-v1';
-
 /** Cursor's filesystem-first Agent SDK, documented at cursor.com/docs/agent-sdk. */
 export class CursorAdapter implements AgentAdapter {
   readonly id = 'cursor';
@@ -37,8 +37,24 @@ export class CursorAdapter implements AgentAdapter {
       stateRoot?: string;
       load?: () => Promise<unknown>;
       http?: typeof fetch;
+      /**
+       * Lists the account's models as `Cursor.models.list` rows. Agent SDK keeps its stored
+       * login internal, so the host that can reach it supplies this.
+       */
+      models?: () => Promise<unknown>;
     } = {},
   ) {}
+  async listModels(signal: AbortSignal): Promise<ModelChoice[]> {
+    signal.throwIfAborted();
+    if (!this.options.models)
+      throw new AnyAgentError('SDK_UNAVAILABLE', 'No way to list Cursor models was given.');
+    const rows = await abortable(this.options.models(), signal);
+    return modelChoices(rows, (m) => ({
+      id: m.id,
+      name: m.displayName,
+      description: m.description,
+    }));
+  }
   validate(agent: AgentDefinition, options: SessionOptions): void {
     checkOptions(options.options ?? {}, []);
     if (agent.maxSteps !== undefined)

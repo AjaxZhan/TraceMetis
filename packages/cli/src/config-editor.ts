@@ -1,6 +1,9 @@
 import { access } from 'node:fs/promises';
+import type { AgentClient, ModelChoice } from '@tracemetis/model-anyagent';
 import {
   HostError,
+  type AgentModelsRequest,
+  type AgentModelsResult,
   type ConfigInput,
   type ConfigIssue,
   type ConfigView,
@@ -333,6 +336,42 @@ export async function discoverModels(
       throw new HostError(error.message + '. Type the model name instead.');
     throw error;
   }
+}
+
+const AGENT_LISTING_TIMEOUT_MS = 30_000;
+
+export type AgentModelLister = (client: AgentClient, signal: AbortSignal) => Promise<ModelChoice[]>;
+
+/** Lists the models an agent's own login offers; a HostError says what went wrong. */
+export async function discoverAgentModels(
+  request: AgentModelsRequest,
+  list: AgentModelLister,
+): Promise<AgentModelsResult> {
+  const agent = options.agents.find((a) => a.id === request?.client);
+  if (!agent) throw new HostError('Unknown agent ' + String(request?.client));
+  let models: ModelChoice[];
+  try {
+    models = await list(agent.id as AgentClient, AbortSignal.timeout(AGENT_LISTING_TIMEOUT_MS));
+  } catch (error) {
+    throw new HostError(listingFailure(agent, error) + '. Type the model name instead.');
+  }
+  if (!models.length)
+    throw new HostError(
+      `${agent.label} listed no models for your login. Type the model name instead.`,
+    );
+  return { models };
+}
+
+function listingFailure(agent: { id: string; label: string }, error: unknown): string {
+  const { name, code } = (error ?? {}) as { name?: unknown; code?: unknown };
+  const message = error instanceof Error ? error.message : String(error);
+  if (name === 'TimeoutError')
+    return `${agent.label} did not answer within ${AGENT_LISTING_TIMEOUT_MS / 1000} seconds`;
+  if (code === 'ENOENT') return `The ${agent.id} command is not installed`;
+  if (code === 'SDK_UNAVAILABLE') return `The ${agent.label} SDK is not installed`;
+  if (code === 'AUTHENTICATION_REQUIRED') return message.replace(/\.$/, '');
+  const line = message.split('\n')[0]!.trim().replace(/\.$/, '').slice(0, 200);
+  return `${agent.label} could not list its models${line ? ': ' + line : ''}`;
 }
 
 /** Model names a provider lists; a HostError names the address and what went wrong. */

@@ -1,16 +1,25 @@
+import { tmpdir } from 'node:os';
 import type * as ClaudeSdk from '@anthropic-ai/claude-agent-sdk';
 import type { Options } from '@anthropic-ai/claude-agent-sdk';
 import type {
   AdapterContext,
   AgentAdapter,
   AgentDefinition,
+  ModelChoice,
   SessionOptions,
   Usage,
 } from '../core/types.js';
 import { startToolBridge } from '../core/mcp-bridge.js';
-import { AnyAgentError, object, string } from '../core/errors.js';
+import { AnyAgentError, abortable, object, string } from '../core/errors.js';
 import { toolResult } from '../core/definition.js';
-import { askQuestions, checkOptions, nativeEffect, ownedMcpTool } from './shared.js';
+import {
+  askQuestions,
+  checkOptions,
+  modelChoices,
+  nativeEffect,
+  ownedMcpTool,
+  silentPrompt,
+} from './shared.js';
 
 type ClaudeModule = Pick<typeof ClaudeSdk, 'query'>;
 export class ClaudeAdapter implements AgentAdapter {
@@ -35,12 +44,9 @@ export class ClaudeAdapter implements AgentAdapter {
   validate(_agent: AgentDefinition, options: SessionOptions): void {
     checkOptions(options.options ?? {}, []);
   }
-  async run(
-    context: AdapterContext,
-  ): Promise<{ output: string; usage?: Usage | undefined; reportedModel?: string | undefined }> {
-    let sdk: ClaudeModule;
+  private async sdk(): Promise<ClaudeModule> {
     try {
-      sdk = (await (
+      return (await (
         this.options.load ?? (() => import('@anthropic-ai/claude-agent-sdk'))
       )()) as ClaudeModule;
     } catch (error) {
@@ -49,6 +55,43 @@ export class ClaudeAdapter implements AgentAdapter {
         `Install @anthropic-ai/claude-agent-sdk. ${String(error)}`,
       );
     }
+  }
+  async listModels(signal: AbortSignal): Promise<ModelChoice[]> {
+    const sdk = await this.sdk();
+    signal.throwIfAborted();
+    const silent = silentPrompt();
+    const abortController = new AbortController();
+    const stop = () => abortController.abort(signal.reason);
+    signal.addEventListener('abort', stop, { once: true });
+    const session = sdk.query({
+      prompt: silent.prompt,
+      options: {
+        cwd: tmpdir(),
+        ...(this.options.env ? { env: { ...process.env, ...this.options.env } } : {}),
+        tools: [],
+        settingSources: [],
+        strictMcpConfig: true,
+        mcpServers: {},
+        abortController,
+      },
+    });
+    try {
+      return modelChoices(await abortable(session.supportedModels(), signal), (m) => ({
+        id: m.value,
+        name: m.displayName,
+        description: m.description,
+        isDefault: m.value === 'default',
+      }));
+    } finally {
+      signal.removeEventListener('abort', stop);
+      silent.end();
+      session.close();
+    }
+  }
+  async run(
+    context: AdapterContext,
+  ): Promise<{ output: string; usage?: Usage | undefined; reportedModel?: string | undefined }> {
+    const sdk = await this.sdk();
     const textOnly = context.agent.textOnly;
     const bridge = textOnly ? undefined : await startToolBridge(context);
     let reportedModel: string | undefined;

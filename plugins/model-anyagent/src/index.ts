@@ -12,6 +12,7 @@ import {
   type AgentAdapter,
   type AgentSession,
   type LlmServiceConfig,
+  type ModelChoice,
 } from '@tracemetis/anyagent';
 import type {
   Effort,
@@ -25,6 +26,7 @@ import { claudeAdapter } from './claude.js';
 import { codebuddyAdapter } from './codebuddy.js';
 
 export type AgentClient = 'claude' | 'codex' | 'pi' | 'cursor' | 'codebuddy';
+export type { ModelChoice };
 export type Services = Record<string, LlmServiceConfig>;
 
 /** The SDK validates URLs, service names and compatible protocols before opening a session. */
@@ -65,6 +67,28 @@ export function validateServiceBindings(
     if (service && !available.find((s) => s.id === service)?.backends.includes(client))
       throw new Error(`Model service ${service} is not compatible with ${client}`);
   }
+}
+
+/**
+ * The models an agent's own login offers, asked of the agent as an analysis on that login sets
+ * it up. No turn starts, so no tokens are spent. Cursor needs `cursorModels`, the host's call
+ * that lists its account's models.
+ */
+export async function listAgentModels(
+  client: AgentClient,
+  signal: AbortSignal,
+  options: { cursorModels?: () => Promise<unknown> } = {},
+): Promise<ModelChoice[]> {
+  const adapters: Record<AgentClient, () => AgentAdapter> = {
+    claude: () => claudeAdapter(true),
+    codex: () => new CodexAdapter(),
+    pi: () => new PiAdapter(),
+    cursor: () => new CursorAdapter(options.cursorModels ? { models: options.cursorModels } : {}),
+    codebuddy: () => codebuddyAdapter(),
+  };
+  const chosen = adapters[client]();
+  if (!chosen.listModels) throw new Error(`${client} cannot list its models`);
+  return chosen.listModels(signal);
 }
 
 export interface AgentCall {

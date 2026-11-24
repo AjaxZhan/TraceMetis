@@ -1,23 +1,33 @@
+import { tmpdir } from 'node:os';
 import type * as CodeBuddySdk from '@tencent-ai/agent-sdk';
 import type { SessionOptions as Options } from '@tencent-ai/agent-sdk';
 import type {
   AdapterContext,
   AgentAdapter,
   AgentDefinition,
+  ModelChoice,
   SessionOptions,
   Usage,
 } from '../core/types.js';
 import { startToolBridge } from '../core/mcp-bridge.js';
 import { AnyAgentError, abortable, object, string } from '../core/errors.js';
 import { toolResult } from '../core/definition.js';
-import { askQuestions, checkOptions, nativeEffect, ownedMcpTool } from './shared.js';
+import {
+  askQuestions,
+  checkOptions,
+  modelChoices,
+  nativeEffect,
+  ownedMcpTool,
+  silentPrompt,
+} from './shared.js';
 
 const nativeTools = ['Read', 'Glob', 'Grep', 'LS', 'Bash', 'Edit', 'Write', 'AskUserQuestion'];
 
 type CodeBuddyModule = Pick<
   typeof CodeBuddySdk,
   'unstable_v2_createSession' | 'unstable_v2_resumeSession'
->;
+> &
+  Partial<Pick<typeof CodeBuddySdk, 'query'>>;
 export class CodeBuddyAdapter implements AgentAdapter {
   readonly id = 'codebuddy';
   readonly llmProtocols = ['chat-completions'] as const;
@@ -49,17 +59,53 @@ export class CodeBuddyAdapter implements AgentAdapter {
     )
       throw new AnyAgentError('INVALID_OPTION', 'Unsupported CodeBuddy effort.');
   }
-  async run(
-    context: AdapterContext,
-  ): Promise<{ output: string; usage?: Usage | undefined; reportedModel?: string | undefined }> {
-    let sdk: CodeBuddyModule;
+  private async sdk(): Promise<CodeBuddyModule> {
     try {
-      sdk = (await (
+      return (await (
         this.options.load ?? (() => import('@tencent-ai/agent-sdk'))
       )()) as CodeBuddyModule;
     } catch (error) {
       throw new AnyAgentError('SDK_UNAVAILABLE', `Install @tencent-ai/agent-sdk. ${String(error)}`);
     }
+  }
+  async listModels(signal: AbortSignal): Promise<ModelChoice[]> {
+    const { query } = await this.sdk();
+    if (!query)
+      throw new AnyAgentError('SDK_UNAVAILABLE', 'This CodeBuddy SDK cannot list models.');
+    signal.throwIfAborted();
+    const silent = silentPrompt();
+    const abortController = new AbortController();
+    const session = query({
+      prompt: silent.prompt,
+      options: {
+        cwd: tmpdir(),
+        env: { ...this.options.env, CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS: '1' },
+        ...(this.options.pathToCodebuddyCode
+          ? { pathToCodebuddyCode: this.options.pathToCodebuddyCode }
+          : {}),
+        tools: [],
+        settingSources: [],
+        strictMcpConfig: true,
+        mcpServers: {},
+        abortController,
+      },
+    });
+    try {
+      // The CLI answers with `id` and `name`, unlike the `value` its declarations name.
+      return modelChoices(await abortable(session.supportedModels(), signal), (m) => ({
+        id: m.value ?? m.id,
+        name: m.displayName ?? m.name,
+        description: m.description,
+      }));
+    } finally {
+      silent.end();
+      abortController.abort();
+    }
+  }
+  async run(
+    context: AdapterContext,
+  ): Promise<{ output: string; usage?: Usage | undefined; reportedModel?: string | undefined }> {
+    const sdk = await this.sdk();
     context.signal.throwIfAborted();
     const textOnly = context.agent.textOnly;
     const bridge = textOnly ? undefined : await startToolBridge(context);

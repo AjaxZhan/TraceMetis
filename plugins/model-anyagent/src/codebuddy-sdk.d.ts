@@ -8,3 +8,4 @@ export declare function unstable_v2_resumeSession(
   sessionId: string,
   options: SessionOptions,
 ): unknown;
+export declare function query(params: SessionOptions): unknown;

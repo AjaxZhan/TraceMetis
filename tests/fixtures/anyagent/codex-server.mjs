@@ -26,6 +26,19 @@ lines.on('line', (line) => {
     if (message.method === 'initialize')
       return send({ id: message.id, result: { userAgent: 'fixture' } });
     if (message.method === 'initialized') return;
+    if (message.method === 'model/list')
+      return send({
+        id: message.id,
+        result: message.params.cursor
+          ? { data: [{ id: 'gpt-b', model: 'gpt-b', displayName: 'gpt-b' }], nextCursor: null }
+          : {
+              data: [
+                { id: 'gpt-a', model: 'gpt-a', displayName: 'GPT A', isDefault: true },
+                { id: 'gpt-old', model: 'gpt-old', displayName: 'Old', hidden: true },
+              ],
+              nextCursor: 'page-2',
+            },
+      });
     if (message.method === 'thread/start' || message.method === 'thread/resume') {
       if (process.env.FIXTURE_SCENARIO === 'external') {
         assert.ok(process.argv.includes('model_provider="anyagent_external"'));
