@@ -562,6 +562,11 @@ export class Viewer {
     const model = this.shown;
     if (!model) return;
     const request = this.summary?.canRequestDetails ? this.source.requestDetail : undefined;
+    const zh =
+      this.summary?.language === 'zh' ||
+      (this.summary?.language === undefined &&
+        (this.presentation?.locale ?? '').toLowerCase().startsWith('zh'));
+    const writing = this.summary?.state === 'running' && this.summary.phase === 'presentation';
     renderDetail(this.detail, {
       requestDetail: request && ((target) => request.call(this.source, target)),
       model,
@@ -570,10 +575,13 @@ export class Viewer {
       actions: this.actions,
       presentation: this.index === this.frames.length - 1 ? this.presentation : undefined,
       pending: this.pending,
-      pendingLabel:
-        this.summary?.state === 'running' && this.summary.phase === 'presentation'
+      pendingLabel: writing
+        ? zh
           ? '详情生成中'
-          : '详情未生成',
+          : 'Writing details'
+        : zh
+          ? '详情未生成'
+          : 'Details pending',
       select: (key) => this.select(key),
       seek: (index) => {
         this.pause();

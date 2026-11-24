@@ -1,5 +1,9 @@
-import { buildFlowUnits, type FlowExpr, type FlowUnit } from '../../shared/flow.js';
-import { solveChildDirections, type OrientNodeInput } from '../../shared/orient.js';
+import { buildFlowUnits, layoutFlowUnit, type FlowUnit } from '../../shared/flow.js';
+import {
+  isCjkPredominant,
+  solveChildDirections,
+  type OrientNodeInput,
+} from '../../shared/orient.js';
 import type { SubagentSummary } from '../../shared/protocol.js';
 import { h, plural, reducedMotion, type Child } from '../dom.js';
 import { icon, iconic } from '../icons.js';
@@ -50,50 +54,50 @@ interface Box {
 }
 
 interface PendingWireGroup {
+  readonly unit: FlowUnit;
   readonly unitEl: HTMLElement;
   readonly svg: SVGSVGElement;
   readonly slotEls: readonly HTMLElement[];
-  readonly edges: readonly (readonly [number, number])[];
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-function relativeOffset(el: HTMLElement, ancestor: HTMLElement): { x: number; y: number } {
-  let x = 0;
-  let y = 0;
-  let cur: HTMLElement | null = el;
-  while (cur && cur !== ancestor) {
-    x += cur.offsetLeft;
-    y += cur.offsetTop;
-    cur = cur.offsetParent as HTMLElement | null;
-  }
-  return { x, y };
-}
-
-function drawFlowWires(group: PendingWireGroup): void {
-  const { unitEl, svg, slotEls, edges } = group;
-  if (!unitEl.isConnected || !edges.length) return;
-  const boxes = new Map<number, { left: number; right: number; y: number }>();
-  const usedSlots = new Set<number>();
-  for (const [u, v] of edges) {
-    usedSlots.add(u);
-    usedSlots.add(v);
-  }
-  for (const s of usedSlots) {
+function syncBranchedUnit(group: PendingWireGroup): void {
+  const { unit, unitEl, svg, slotEls } = group;
+  if (!unitEl.isConnected) return;
+  const measured = new Map<number, { w: number; h: number; anchorY: number }>();
+  for (const s of unit.slots) {
     const el = slotEls[s];
     if (!el) return;
     const w = el.offsetWidth;
     const h = el.offsetHeight;
     if (!w || !h) return;
-    const pos = relativeOffset(el, unitEl);
-    const y = pos.y + (el.classList.contains('stub') ? Math.round(h / 2) : 18);
-    boxes.set(s, { left: pos.x, right: pos.x + w, y });
+    const anchorY = el.classList.contains('stub') ? Math.round(h / 2) : 18;
+    measured.set(s, { w, h, anchorY });
+  }
+
+  const layout = layoutFlowUnit(unit, (s) => measured.get(s)!);
+  for (const s of unit.slots) {
+    const el = slotEls[s]!;
+    const pos = layout.positions.get(s)!;
+    el.style.left = `${pos.x}px`;
+    el.style.top = `${pos.y}px`;
+  }
+  unitEl.style.width = `${layout.width}px`;
+  unitEl.style.height = `${layout.height}px`;
+
+  if (!unit.edges.length) return;
+  const boxes = new Map<number, { left: number; right: number; y: number }>();
+  for (const s of unit.slots) {
+    const pos = layout.positions.get(s)!;
+    const m = measured.get(s)!;
+    boxes.set(s, { left: pos.x, right: pos.x + m.w, y: pos.y + m.anchorY });
   }
 
   const outDeg = new Map<number, number>();
   const inDeg = new Map<number, number>();
   const minTargetLeft = new Map<number, number>();
-  for (const [u, v] of edges) {
+  for (const [u, v] of unit.edges) {
     outDeg.set(u, (outDeg.get(u) ?? 0) + 1);
     inDeg.set(v, (inDeg.get(v) ?? 0) + 1);
     const vLeft = boxes.get(v)!.left;
@@ -112,7 +116,7 @@ function drawFlowWires(group: PendingWireGroup): void {
   heads.setAttribute('fill', 'var(--flow-line)');
 
   const headTargets = new Set<number>();
-  for (const [u, v] of edges) {
+  for (const [u, v] of unit.edges) {
     const ub = boxes.get(u)!;
     const vb = boxes.get(v)!;
     const xStart = ub.right + 2;
@@ -306,10 +310,9 @@ export class TreeView {
 
   private syncWires() {
     for (const group of this.pendingWires) {
-      drawFlowWires(group);
-      const observer = new ResizeObserver(() => drawFlowWires(group));
-      observer.observe(group.unitEl);
-      for (const s of new Set(group.edges.flatMap(([u, v]) => [u, v]))) {
+      syncBranchedUnit(group);
+      const observer = new ResizeObserver(() => syncBranchedUnit(group));
+      for (const s of group.unit.slots) {
         const el = group.slotEls[s];
         if (el) observer.observe(el);
       }
@@ -436,6 +439,10 @@ export class TreeView {
     };
     for (const key of roots) visit(key);
     for (const key of side) visit(key);
+    this.content.classList.toggle(
+      'is-cjk',
+      isCjkPredominant(Array.from(r.model.goals.values(), (g) => g.title)),
+    );
     this.rowGoals = solveChildDirections({ roots, side, nodes: orientNodes });
   }
 
@@ -510,7 +517,7 @@ export class TreeView {
           { class: 'st', title: STATUS_LABEL[goal.status] },
           STATUS_ICON[goal.status] ?? '',
         ),
-      h('span', { class: 'title' }, node.title, this.userMark(node)),
+      this.renderTitle(node),
       h(
         'span',
         { class: 'chips' },
@@ -624,6 +631,35 @@ export class TreeView {
     return chip;
   }
 
+  /**
+   * Glues `user-mark` (`👤`) to the final word (or final code point for CJK / long tokens)
+   * inside a `nowrap` span so the tiny icon never wraps onto a second line by itself.
+   */
+  private renderTitle(node: GoalNode): HTMLElement {
+    const mark = this.userMark(node);
+    if (!mark) return h('span', { class: 'title' }, node.title);
+    const trimmed = node.title.trimEnd();
+    if (!trimmed) return h('span', { class: 'title' }, mark);
+    const ws = trimmed.search(/\S+$/);
+    const wordTail = ws > 0 ? trimmed.slice(ws) : '';
+    if (wordTail && wordTail.length <= 16) {
+      return h(
+        'span',
+        { class: 'title' },
+        trimmed.slice(0, ws),
+        h('span', { class: 'title-tail' }, wordTail, mark),
+      );
+    }
+    const chars = Array.from(trimmed);
+    const last = chars.pop()!;
+    return h(
+      'span',
+      { class: 'title' },
+      chars.join(''),
+      h('span', { class: 'title-tail' }, last, mark),
+    );
+  }
+
   private userMark(node: GoalNode) {
     const count = node.users.length;
     if (!count) return null;
@@ -680,17 +716,6 @@ export class TreeView {
     );
 
     if (horizontal) {
-      const buildHorizontalExpr = (expr: FlowExpr): HTMLElement => {
-        if (expr.kind === 'slot') return slotEls[expr.slotIndex]!;
-        if (expr.kind === 'series') {
-          return h('div', { class: 'flow-series' }, expr.items.map(buildHorizontalExpr));
-        }
-        return h(
-          'div',
-          { class: `flow-branches align-${expr.align}` },
-          expr.branches.map(buildHorizontalExpr),
-        );
-      };
       for (const unit of units) {
         if (!unit.edges.length) {
           container.append(slotEls[unit.slots[0]!]!);
@@ -709,9 +734,9 @@ export class TreeView {
             'div',
             { class: 'flow-unit flow-branched' },
             svg,
-            buildHorizontalExpr(unit.root),
+            unit.slots.map((s) => slotEls[s]!),
           );
-          this.pendingWires.push({ unitEl, svg, slotEls, edges: unit.edges });
+          this.pendingWires.push({ unit, unitEl, svg, slotEls });
           container.append(unitEl);
         }
       }
@@ -737,7 +762,7 @@ export class TreeView {
       h('span', { class: 'stub-dots' }, '⋯'),
       h(
         'span',
-        null,
+        { class: 'stub-label' },
         `${plural(keys.length, 'more step')}${actions ? ` · ${plural(actions, 'action')}` : ''}`,
       ),
       subagents > 0 &&
@@ -747,12 +772,12 @@ export class TreeView {
           icon('robot'),
           String(subagents),
         ),
-      this.strip(r, keys),
+      this.strip(r, keys, 10),
     );
   }
 
-  private strip(r: TreeRender, keys: readonly string[]) {
-    const shown = keys.slice(0, 18);
+  private strip(r: TreeRender, keys: readonly string[], maxItems = 14) {
+    const shown = keys.slice(0, maxItems);
     return h(
       'span',
       { class: 'strip', 'aria-hidden': 'true' },
