@@ -2194,10 +2194,14 @@ table.sessions {
 }
 
 .sessions .c-main .title .icon,
-.session-block-head .row-title .icon {
+.analysis-list .row-title .icon {
   margin-right: 7px;
   vertical-align: -3px;
   color: var(--muted);
+}
+
+.analysis-list .row-title .agent-mark {
+  margin: -3px 8px -1px 0;
 }
 
 .sessions .sub {
@@ -2573,6 +2577,14 @@ input.path-input {
 
 /* One column grid for the whole list; blocks and rows share it as subgrids so
    titles, progress bars and buttons line up from row to row and block to block. */
+.filters.analysis-filters {
+  margin-bottom: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
 .analysis-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 240px auto auto;
@@ -2705,6 +2717,43 @@ input.path-input {
   align-items: center;
   gap: 10px;
   min-width: 0;
+}
+
+.block-title .row-title {
+  min-width: 0;
+}
+
+.block-title .chip,
+.block-title .started {
+  flex: none;
+}
+
+.block-title .started {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* A session analyzed once: its row carries the title, so the block has no header. */
+.session-block:not(.several) .analysis-row {
+  padding-top: 14px;
+}
+
+/* The analyses of a project, under a header as on Sessions */
+.project-group {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  row-gap: 10px;
+}
+
+.project-group + .project-group {
+  margin-top: 8px;
+}
+
+.project-head {
+  grid-column: 1 / -1;
+  padding: 2px 4px;
 }
 
 /*

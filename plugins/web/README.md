@@ -19,7 +19,7 @@ tracemetis serve --open     # also opens the browser
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Home     | Scans this computer, adds one session file, shows the folders a scan reads, and lists the analysis engines with their state and the providers        |
 | Sessions | Lists converted sessions, adds one file, shows the actions a session converts to                                                                     |
-| Analyses | Every analysis the service or the command line started, with its state and log                                                                       |
+| Analyses | Every analysis the service or the command line started, with its state and log; a search and a state filter narrow the list                          |
 | Analysis | The tree as it is built (new boxes green, updated blue), progress, the agents and models used, details, actions with raw events, replay, HTML export |
 
 The first visit opens Home, and so does the TraceMetis name in the header. Sessions opens Home

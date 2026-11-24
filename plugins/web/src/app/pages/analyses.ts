@@ -1,9 +1,15 @@
-import { AGENT_NAMES, type AnalysisControl, type AnalysisSummary } from '../../shared/protocol.js';
+import {
+  AGENT_NAMES,
+  type AnalysisControl,
+  type AnalysisSummary,
+  type SessionEntry,
+} from '../../shared/protocol.js';
 import { api } from '../api.js';
 import type { Page } from '../app.js';
-import { h, plural, relative, stamp, toast } from '../dom.js';
+import { h, plural, relative, replace, stamp, toast } from '../dom.js';
 import { agentStrip, totalActions } from '../agents.js';
 import { icon } from '../icons.js';
+import { FORMAT_LOGOS, logo } from '../logos.js';
 import {
   active,
   analysisButtons,
@@ -11,14 +17,61 @@ import {
   confirmDeleteAnalysis,
   describe,
   errorBlock,
+  projectKey,
   runsBySession,
   showLog,
   stateBadge,
 } from './common.js';
+import { hostChip } from './ssh.js';
+import { basename } from './start.js';
+
+const COLLAPSED_KEY = 'tracemetis.analyses.collapsed';
+
+const STATE_FILTERS = [
+  { id: 'all', label: 'All states', test: () => true },
+  { id: 'active', label: 'In progress', test: active },
+  { id: 'complete', label: 'Complete', test: (s) => s.state === 'complete' },
+  { id: 'stopped', label: 'Stopped', test: (s) => s.state === 'stopped' },
+  { id: 'failed', label: 'Failed', test: (s) => s.state === 'failed' },
+  { id: 'cancelled', label: 'Cancelled', test: (s) => s.state === 'cancelled' },
+] as const satisfies readonly {
+  id: string;
+  label: string;
+  test: (s: AnalysisSummary) => boolean;
+}[];
+type StateFilter = (typeof STATE_FILTERS)[number]['id'];
 
 /** `session` limits the list to the analyses of one library session. */
 export const analysesPage: Page = (container, ctx, session) => {
   const list = h('div', { class: 'analysis-list' });
+  const filter: { text: string; state: StateFilter } = { text: '', state: 'all' };
+  const search = h('input', {
+    type: 'search',
+    placeholder: 'Search title, project, agent or model',
+    'aria-label': 'Search analyses',
+    oninput: () => {
+      filter.text = search.value.trim().toLowerCase();
+      render();
+    },
+  });
+  const stateFilter = h('select', {
+    'aria-label': 'State',
+    title: 'Show only the analyses in this state',
+    onchange: () => {
+      filter.state = stateFilter.value as StateFilter;
+      render();
+    },
+  });
+  const shown = h('span', { class: 'muted small' });
+  const filters = h(
+    'div',
+    { class: 'filters analysis-filters', hidden: true },
+    search,
+    stateFilter,
+    h('span', { class: 'grow' }),
+    shown,
+  );
+  const filtering = () => !!filter.text || filter.state !== 'all';
   const heading = h('h1', null, icon('type-hierarchy'), 'Analyses');
   let includeSubagents = false;
   const subagentToggle = h(
@@ -64,6 +117,7 @@ export const analysesPage: Page = (container, ctx, session) => {
           'Analyze sessions',
         ),
     ),
+    filters,
     list,
   );
   // Only service mode can delete; a running analysis must be stopped before it can be picked.
@@ -74,7 +128,28 @@ export const analysesPage: Page = (container, ctx, session) => {
 
   let all: readonly AnalysisSummary[] = [];
   let analyses: readonly AnalysisSummary[] = [];
+  /** The analyses the search and the state filter let through. */
+  let visible: readonly AnalysisSummary[] = [];
   let runs = new Map<string, AnalysisSummary[]>();
+  /** The library's sessions by ID, for the project of each analysis. */
+  let sessions = new Map<string, SessionEntry>();
+  /** Projects whose analyses are folded away, kept across visits. */
+  const collapsed = new Set<string>(
+    (() => {
+      try {
+        return JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]') as string[];
+      } catch {
+        return [];
+      }
+    })(),
+  );
+  const saveCollapsed = () => {
+    try {
+      localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
+    } catch {
+      // Private windows may refuse storage; folding still works for this visit.
+    }
+  };
   const update = (items: readonly AnalysisSummary[]) => {
     all = items;
     runs = runsBySession(all);
@@ -95,12 +170,40 @@ export const analysesPage: Page = (container, ctx, session) => {
       icon('type-hierarchy'),
       session ? `Analyses of “${title ?? 'this session'}”` : 'Analyses',
     );
-    for (const id of [...selected]) {
-      const s = analyses.find((a) => a.id === id);
-      if (!s || active(s)) selected.delete(id);
-    }
+    replace(
+      stateFilter,
+      STATE_FILTERS.map((f) =>
+        h(
+          'option',
+          { value: f.id },
+          `${f.label} (${f.id === 'all' ? analyses.length : analyses.filter(f.test).length})`,
+        ),
+      ),
+    );
+    stateFilter.value = filter.state;
+    filters.hidden = !analyses.length;
     render();
   };
+  /** What a search reads of an analysis: its title, session, project, host, agents and models. */
+  const searchText = (s: AnalysisSummary) => {
+    const owner = (s.parentAnalysis && all.find((a) => a.id === s.parentAnalysis)) || s;
+    const entry = owner.session ? sessions.get(owner.session) : undefined;
+    return [
+      s.title,
+      s.id,
+      s.source,
+      s.format && AGENT_NAMES[s.format],
+      entry?.directory,
+      entry?.remote?.target,
+      ...(s.agents ?? []).flatMap((a) => [a.client, a.provider, a.model, a.reportedModel]),
+    ]
+      .filter(Boolean)
+      .join('\n')
+      .toLowerCase();
+  };
+  const matches = (s: AnalysisSummary) =>
+    STATE_FILTERS.find((f) => f.id === filter.state)!.test(s) &&
+    (!filter.text || filter.text.split(/\s+/).every((word) => searchText(s).includes(word)));
   /**
    * Selects or unselects every analysis of `items` that can be deleted. The label takes clicks
    * on the whole left edge of its header or row.
@@ -129,7 +232,7 @@ export const analysesPage: Page = (container, ctx, session) => {
     );
   };
   const renderBar = () => {
-    const chosen = analyses.filter((s) => selected.has(s.id));
+    const chosen = visible.filter((s) => selected.has(s.id));
     bar.hidden = !chosen.length;
     if (!chosen.length) return;
     bar.replaceChildren(
@@ -189,6 +292,15 @@ export const analysesPage: Page = (container, ctx, session) => {
     return element;
   };
   const render = () => {
+    visible = analyses.filter(matches);
+    // A hidden analysis is not deleted with the shown ones.
+    for (const id of [...selected]) {
+      const s = visible.find((a) => a.id === id);
+      if (!s || active(s)) selected.delete(id);
+    }
+    shown.textContent = filtering()
+      ? `${visible.length} of ${plural(analyses.length, 'analysis', 'analyses')}`
+      : plural(analyses.length, 'analysis', 'analyses');
     renderBar();
     if (!analyses.length) {
       list.replaceChildren(
@@ -205,58 +317,144 @@ export const analysesPage: Page = (container, ctx, session) => {
       );
       return;
     }
+    if (!visible.length) {
+      list.replaceChildren(
+        h(
+          'div',
+          { class: 'empty' },
+          h('h2', null, 'No analyses match'),
+          h(
+            'button',
+            {
+              class: 'button',
+              title: 'Clear the search and show every state',
+              onclick: () => {
+                search.value = filter.text = '';
+                stateFilter.value = filter.state = 'all';
+                render();
+              },
+            },
+            'Clear the filters',
+          ),
+        ),
+      );
+      return;
+    }
     // One block per session, newest activity first; its analyses newest first.
     const blocks = new Map<string, AnalysisSummary[]>();
-    for (const s of analyses) {
+    for (const s of visible) {
       const key = s.session ?? s.source ?? s.id;
       (blocks.get(key) ?? blocks.set(key, []).get(key)!).push(s);
     }
-    list.replaceChildren(
-      ...[...blocks.values()].map((items) => {
-        const first = items[0]!;
-        const several = items.length > 1;
-        const all = first.session ? runs.get(first.session) : undefined;
-        const head = h(
-          'header',
-          { class: 'session-block-head' },
+    if (session) {
+      list.replaceChildren(...[...blocks.values()].map(block));
+      return;
+    }
+    // The blocks are grouped by project as on Sessions, in the order of their latest analysis.
+    const groups = new Map<string, AnalysisSummary[][]>();
+    for (const items of blocks.values()) {
+      const key = projectOf(items[0]!);
+      (groups.get(key) ?? groups.set(key, []).get(key)!).push(items);
+    }
+    list.replaceChildren(...[...groups].map(([key, items]) => group(key, items)));
+  };
+  /** The project of the session analyzed; a subagent's analysis is in its parent's. */
+  const projectOf = (s: AnalysisSummary) => {
+    const owner = (s.parentAnalysis && all.find((a) => a.id === s.parentAnalysis)) || s;
+    const entry = owner.session ? sessions.get(owner.session) : undefined;
+    return entry ? projectKey(entry) : '';
+  };
+  const group = (key: string, blocks: readonly AnalysisSummary[][]) => {
+    const entry = [...sessions.values()].find((s) => projectKey(s) === key);
+    const directory = entry?.directory;
+    const host = entry?.remote?.target;
+    // A search shows its matches in folded projects too.
+    const folded = collapsed.has(key) && !filtering();
+    const count = blocks.reduce((n, items) => n + items.length, 0);
+    return h(
+      'section',
+      { class: `project-group${folded ? ' folded' : ''}` },
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'group-toggle project-head',
+          'aria-expanded': String(!folded),
+          title: folded ? 'Show these analyses' : 'Fold these analyses',
+          onclick: () => {
+            if (collapsed.has(key)) collapsed.delete(key);
+            else collapsed.add(key);
+            saveCollapsed();
+            render();
+          },
+        },
+        icon(folded ? 'chevron-right' : 'chevron-down'),
+        icon(folded ? 'folder' : 'folder-opened'),
+        h('b', null, directory ? basename(directory) : 'No working directory'),
+        host && hostChip(host, `Sessions copied from ${host} over SSH`),
+        directory &&
           h(
-            'div',
-            { class: 'block-title' },
-            service &&
-              picker(
-                items,
-                several ? 'Select every analysis of this session' : 'Select the analysis',
-              ),
-            h(
-              'a',
-              {
-                class: 'row-title',
-                href: `#/analysis/${encodeURIComponent(first.id)}`,
-                title: several ? 'Open the latest analysis' : 'Open the analysis',
-              },
-              icon('comment-discussion'),
-              first.title ?? first.id,
-            ),
+            'span',
+            { class: 'dir-path', title: host ? `${host}:${directory}` : directory },
+            directory,
           ),
-          h(
-            'div',
-            { class: 'row-sub' },
-            first.format &&
-              h('span', { class: `chip agent ${first.format}` }, AGENT_NAMES[first.format]),
-            several && h('span', { class: 'chip' }, `${items.length} analyses`),
-            first.source && h('span', { class: 'path', title: first.source }, first.source),
-          ),
-        );
-        const block = h(
+        h('span', { class: 'muted small' }, plural(count, 'analysis', 'analyses')),
+      ),
+      !folded && blocks.map(block),
+    );
+  };
+  /** The title of an analysis after the logo of the agent that wrote its session. */
+  const titleLink = (s: AnalysisSummary, title: string) =>
+    h(
+      'a',
+      { class: 'row-title', href: `#/analysis/${encodeURIComponent(s.id)}`, title },
+      s.format
+        ? h(
+            'span',
+            {
+              class: 'agent-mark',
+              role: 'img',
+              title: AGENT_NAMES[s.format],
+              'aria-label': AGENT_NAMES[s.format],
+            },
+            logo(FORMAT_LOGOS[s.format]),
+          )
+        : icon('comment-discussion'),
+      s.title ?? s.id,
+    );
+  /** A session's analyses; one analysis is a single row that carries the title. */
+  const block = (items: readonly AnalysisSummary[]) => {
+    const first = items[0]!;
+    const several = items.length > 1;
+    const all = first.session ? runs.get(first.session) : undefined;
+    const rows = items.map((s) => row(s, all ? all.indexOf(s) + 1 : 0, several));
+    if (!several)
+      return openable(
+        h(
           'section',
           {
-            class: `session-block${several ? ' several' : ''}${!several && selected.has(first.id) ? ' selected' : ''}${service ? ' picking' : ''}`,
+            class: `session-block${selected.has(first.id) ? ' selected' : ''}${service ? ' picking' : ''}`,
           },
-          several ? openable(head, first.id) : head,
-          items.map((s) => row(s, all ? all.indexOf(s) + 1 : 0, several)),
-        );
-        return several ? block : openable(block, first.id);
-      }),
+          rows,
+        ),
+        first.id,
+      );
+    const head = h(
+      'header',
+      { class: 'session-block-head' },
+      h(
+        'div',
+        { class: 'block-title' },
+        service && picker(items, 'Select every analysis of this session'),
+        titleLink(first, 'Open the latest analysis'),
+        h('span', { class: 'chip' }, `${items.length} analyses`),
+      ),
+    );
+    return h(
+      'section',
+      { class: `session-block several${service ? ' picking' : ''}` },
+      openable(head, first.id),
+      rows,
     );
   };
   /** `run` numbers the analyses of a session from its first; 0 when unknown. */
@@ -274,16 +472,21 @@ export const analysesPage: Page = (container, ctx, session) => {
         { class: 'row-main' },
         h(
           'div',
-          { class: 'row-sub run-line' },
-          service && several && picker([s], 'Select this analysis'),
-          several &&
-            h(
-              'a',
-              { class: 'run-name', href: `#/analysis/${encodeURIComponent(s.id)}` },
-              run ? `Run ${run}` : 'Analysis',
-            ),
+          { class: several ? 'row-sub run-line' : 'block-title run-line' },
+          service && picker([s], several ? 'Select this analysis' : 'Select the analysis'),
+          several
+            ? h(
+                'a',
+                { class: 'run-name', href: `#/analysis/${encodeURIComponent(s.id)}` },
+                run ? `Run ${run}` : 'Analysis',
+              )
+            : titleLink(s, 'Open the analysis'),
           s.mode === 'live' && h('span', { class: 'chip live' }, 'live session'),
-          h('span', { title: stamp(s.createdAt) }, `started ${relative(s.createdAt)}`),
+          h(
+            'span',
+            { class: 'started', title: stamp(s.createdAt) },
+            `started ${relative(s.createdAt)}`,
+          ),
         ),
         agentStrip(s),
         s.error && errorBlock(s.error),
@@ -317,17 +520,32 @@ export const analysesPage: Page = (container, ctx, session) => {
     );
     return several ? openable(article, s.id) : article;
   };
+  /** Without the sessions the analyses are still listed, in one group. */
+  const loadSessions = () =>
+    api.get<SessionEntry[]>('/api/sessions').then(
+      (list) => {
+        sessions = new Map(list.map((s) => [s.id, s]));
+      },
+      () => undefined,
+    );
   const load = () =>
-    api
-      .get<AnalysisSummary[]>('/api/analyses')
-      .then(update, (error: unknown) => toast((error as Error).message, 'error'));
+    Promise.all([api.get<AnalysisSummary[]>('/api/analyses'), loadSessions()]).then(
+      ([list]) => update(list),
+      (error: unknown) => toast((error as Error).message, 'error'),
+    );
   void load();
   const timer = setInterval(render, 30_000);
+  let reload: ReturnType<typeof setTimeout> | undefined;
   const off = ctx.on((event) => {
     if (event.type === 'analyses') update(event.analyses);
+    else if (event.type === 'sessions') {
+      clearTimeout(reload);
+      reload = setTimeout(() => void loadSessions().then(render), 400);
+    }
   });
   return () => {
     off();
     clearInterval(timer);
+    clearTimeout(reload);
   };
 };
