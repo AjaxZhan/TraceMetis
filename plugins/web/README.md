@@ -25,8 +25,8 @@ tracemetis serve --open     # also opens the browser
 The first visit opens Home, and so do its tab and the TraceMetis name in the header. Sessions
 opens Home too while no session has been scanned or added, and Analyses while there is also no
 analysis. **Settings**, the gear at the right of the header, opens over the page: what new
-analyses propose, each stage's agent, provider, model (with **Discover models**) and effort,
-the providers and the budgets in `~/.tracemetis/config.json`. API keys never reach the browser. Every change saves
+analyses propose, each stage's agent, provider, model and effort, the providers and the
+budgets in `~/.tracemetis/config.json`. API keys never reach the browser. Every change saves
 by itself half a second after the last edit, and the bottom bar says when it is saved; a field
 that is not valid is marked and holds the save back. Closing Settings saves what waits, and
 asks first only when a change cannot be saved.
@@ -107,9 +107,10 @@ The agents table in Settings and in the start dialog has a row for the default a
 stage: an agent, a provider (empty is the agent's own login), a model name and a thinking
 effort. Empty fields fall back to the default row, and their labels say to what. A provider
 and its model go together, so a row that types only a model runs it on the agent's own login.
-Choosing a provider asks it for its models, once per provider until it is edited, and
-**Discover models** asks again; the model field then lists them and still takes any typed name,
-and every row on that provider offers the same list.
+Choosing a provider asks it for its models, once per provider until it is edited. The model
+field's list ends with **Discover models**, which asks again and reads "Discovering…" while it
+does; the list then holds the models found, filtered as you type, and still takes any typed
+name, and every row on that provider offers the same list.
 
 Adding, editing or removing a provider in Settings saves it on its own, from the provider's
 dialog. **Restore defaults** asks first, then clears the agents table, the language and

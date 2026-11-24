@@ -262,6 +262,15 @@ select {
   cursor: pointer;
 }
 
+.custom-select select option .option-source {
+  margin-left: 6px;
+  color: var(--muted);
+}
+
+.custom-select select selectedcontent .option-source {
+  display: none;
+}
+
 .custom-select select option::checkmark {
   order: 1;
   margin-left: auto;

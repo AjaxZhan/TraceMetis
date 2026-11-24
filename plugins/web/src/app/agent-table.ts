@@ -1,4 +1,5 @@
 import type {
+  AgentModelsResult,
   AgentSetting,
   AnalysisStage,
   ConfigOption,
@@ -8,7 +9,7 @@ import type {
   ProviderView,
 } from '../shared/protocol.js';
 import { api } from './api.js';
-import { combo } from './combo.js';
+import { combo, type ComboAction, type ComboOption } from './combo.js';
 import { h, replace, type Child } from './dom.js';
 import { helpTip } from './tooltip.js';
 
@@ -118,40 +119,73 @@ export function savedProviderInput(p: ProviderView): ProviderInput {
   };
 }
 
-/** What a discovery found for a provider; every row on that provider offers it. */
+/** What a discovery found for a provider or a login; every row on it offers it. */
 export interface Discovery {
   busy: boolean;
-  found?: readonly string[];
+  found?: readonly ComboOption[];
   message?: string;
   failed?: boolean;
 }
 
-/** Discoveries by provider name; `forget` drops a provider's after it is edited. */
+/** Where an agent's own login keeps its discovery; provider names cannot contain a colon. */
+export const loginKey = (client: string) => `login:${client}`;
+
+/**
+ * Discoveries by provider name, or by `loginKey` for an agent's own login; `forget` drops a
+ * provider's after it is edited.
+ */
 export function discoveries(input: (provider: string) => ProviderInput | undefined) {
   const known = new Map<string, Discovery>();
+  /** Calls `done` once when the answer arrives, and before, to show the progress. */
+  async function ask(
+    key: string,
+    asking: string,
+    request: () => Promise<readonly ComboOption[]>,
+    done: () => void,
+  ) {
+    known.set(key, { busy: true, message: asking });
+    done();
+    try {
+      const found = await request();
+      known.set(key, {
+        busy: false,
+        found,
+        message: `${found.length} models found. Choose one, or type any name.`,
+      });
+    } catch (e) {
+      known.set(key, { busy: false, failed: true, message: (e as Error).message });
+    }
+    done();
+  }
   return {
-    get: (provider: string) => known.get(provider),
+    get: (key: string) => known.get(key),
     forget: (provider: string) => known.delete(provider),
     clear: () => known.clear(),
-    /** Calls `done` once when the answer arrives, and before, to show the progress. */
     async run(provider: string, done: () => void) {
       const form = input(provider);
       if (!form) return;
-      known.set(provider, { busy: true, message: 'Asking the provider…' });
-      done();
-      try {
-        const { models } = await api.post<DiscoverModelsResult>('/api/config/models', {
-          provider: form,
-        });
-        known.set(provider, {
-          busy: false,
-          found: models,
-          message: `${models.length} models found. Choose one, or type any name.`,
-        });
-      } catch (e) {
-        known.set(provider, { busy: false, failed: true, message: (e as Error).message });
-      }
-      done();
+      await ask(
+        provider,
+        'Asking the provider…',
+        async () =>
+          (await api.post<DiscoverModelsResult>('/api/config/models', { provider: form })).models,
+        done,
+      );
+    },
+    /** Asks the agent itself, so it can take a few seconds. */
+    async runLogin(client: string, label: string, done: () => void) {
+      await ask(
+        loginKey(client),
+        `Asking ${label}…`,
+        async () =>
+          (await api.post<AgentModelsResult>('/api/config/agent-models', { client })).models.map(
+            (m) => {
+              const note = [m.name, m.isDefault && 'default'].filter(Boolean).join(' · ');
+              return note ? { value: m.id, note } : m.id;
+            },
+          ),
+        done,
+      );
     },
   };
 }
@@ -209,12 +243,27 @@ export function agentTable(o: AgentTableOptions) {
       sources[field] = from ? `${from} (${shown})` : own;
       return from ? shown.charAt(0).toUpperCase() + shown.slice(1) : own;
     };
+    /** The open list also names the source, so the option differs from choosing that value. */
+    const firstOption = (select: HTMLSelectElement, field: Field | undefined, text: string) => {
+      const from = dialog && field && o.fallback(stage).from(field);
+      replace(
+        select.options[0]!,
+        text,
+        from &&
+          h(
+            'span',
+            { class: 'option-source' },
+            ` · ${from.charAt(0).toLowerCase()}${from.slice(1)}`,
+          ),
+      );
+    };
 
     const client = h('select', {
       'aria-label': `Agent ${scope}`,
       onchange: () => {
         r.client = client.value;
-        o.changed(false);
+        // On the agent's own login the model suggestions are the agent's.
+        o.changed(!r.provider);
       },
     });
     replace(
@@ -231,7 +280,7 @@ export function agentTable(o: AgentTableOptions) {
         o.changed(true);
         const known = r.provider ? o.discoveries.get(r.provider) : undefined;
         if (r.provider && !known?.busy && !known?.found)
-          void o.discoveries.run(r.provider, () => o.changed(true));
+          void o.discoveries.run(r.provider, () => o.changed(false));
       },
     });
     const names = o.providers();
@@ -244,7 +293,9 @@ export function agentTable(o: AgentTableOptions) {
     );
     provider.value = r.provider;
 
-    const found = r.provider ? o.discoveries.get(r.provider) : undefined;
+    /** The agent that serves the row, whose own login is used when no provider is chosen. */
+    const agentOf = () => r.client || o.fallback(stage).base.client || BUILT_IN.client;
+    const discovered = () => o.discoveries.get(r.provider || loginKey(agentOf()));
     const model = h('input', {
       type: 'text',
       value: r.model,
@@ -256,19 +307,30 @@ export function agentTable(o: AgentTableOptions) {
         o.changed(false);
       },
     });
-    const discover =
-      r.provider &&
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'button small',
-          disabled: !!found?.busy,
-          title: `Ask ${r.provider} which models it serves`,
-          onclick: () => void o.discoveries.run(r.provider, () => o.changed(true)),
-        },
-        found?.busy ? 'Discovering…' : 'Discover models',
-      );
+    /** The list's own row asks for the models, says while it waits, then offers asking again. */
+    const discoverAction = (found: Discovery | undefined): ComboAction => {
+      const agent = agentOf();
+      return {
+        label: found?.busy
+          ? 'Discovering models…'
+          : found?.found
+            ? 'Discover models again'
+            : 'Discover models',
+        title: r.provider
+          ? `Ask ${r.provider} which models it serves`
+          : `Ask ${agentLabel(agent)} which models your login offers; no model is called`,
+        busy: !!found?.busy,
+        run: () =>
+          void (r.provider
+            ? o.discoveries.run(r.provider, () => o.changed(false))
+            : o.discoveries.runLogin(agent, agentLabel(agent), () => o.changed(false))),
+      };
+    };
+    const found = discovered();
+    const models = combo(model, found?.found ?? [], {
+      fuzzy: true,
+      action: discoverAction(found),
+    });
 
     const effort = h('select', {
       'aria-label': `Thinking effort ${scope}`,
@@ -286,6 +348,7 @@ export function agentTable(o: AgentTableOptions) {
 
     const providerError = h('div', { class: 'field-error', hidden: true });
     const modelError = h('div', { class: 'field-error', hidden: true });
+    const discovery = h('div', { class: 'discovery failed', hidden: true });
     /** Labels of the default row's fields in the dialog, saying when Settings decide. */
     const tags: Partial<Record<Field, HTMLElement>> =
       dialog && !stage
@@ -293,15 +356,23 @@ export function agentTable(o: AgentTableOptions) {
         : {};
     refreshers.push(() => {
       const { base } = o.fallback(stage);
-      client.options[0]!.textContent = labelled(
+      const now = discovered();
+      models.update(now?.found ?? [], discoverAction(now));
+      discovery.textContent = now?.failed ? (now.message ?? '') : '';
+      discovery.hidden = !now?.failed;
+      firstOption(
+        client,
         'client',
-        agentLabel(base.client),
-        agentLabel(BUILT_IN.client),
+        labelled('client', agentLabel(base.client), agentLabel(BUILT_IN.client)),
       );
       const ownModel = !!r.model.trim();
-      provider.options[0]!.textContent = ownModel
-        ? 'Agent’s own login'
-        : labelled('provider', base.provider || 'agent’s own login', 'Agent’s own login');
+      if (ownModel) firstOption(provider, undefined, 'Agent’s own login');
+      else
+        firstOption(
+          provider,
+          'provider',
+          labelled('provider', base.provider || 'agent’s own login', 'Agent’s own login'),
+        );
       model.placeholder = r.provider
         ? 'Model name'
         : labelled(
@@ -309,10 +380,14 @@ export function agentTable(o: AgentTableOptions) {
             [base.provider, base.model || 'agent’s default model'].filter(Boolean).join(' · '),
             'Agent’s default model',
           );
-      effort.options[0]!.textContent = labelled(
+      firstOption(
+        effort,
         'effort',
-        base.effort ? effortLabel(base.effort) : 'pipeline decides',
-        'Pipeline decides',
+        labelled(
+          'effort',
+          base.effort ? effortLabel(base.effort) : 'pipeline decides',
+          'Pipeline decides',
+        ),
       );
       if (dialog) {
         const inherited: Record<Field, boolean> = {
@@ -340,19 +415,11 @@ export function agentTable(o: AgentTableOptions) {
     const description = stage
       ? (view.options.stages.find((s) => s.id === stage)?.description ?? '')
       : 'Every stage without its own choice';
-    const discovery =
-      found?.message &&
-      h('div', { class: `discovery${found.failed ? ' failed' : ''}` }, found.message);
     /** Each field's control and the messages about it. */
     const cells: [string, HTMLElement, Field, Child[]][] = [
       ['Agent', client, 'client', []],
       ['Provider', provider, 'provider', [providerError]],
-      [
-        'Model',
-        h('div', { class: 'inline tight' }, combo(model, found?.found ?? []).element, discover),
-        'model',
-        [discovery, modelError],
-      ],
+      ['Model', models.element, 'model', [discovery, modelError]],
       ['Thinking effort', effort, 'effort', []],
     ];
     const cellClass = (field: Field) => (field === 'model' ? 'model-cell' : undefined);
