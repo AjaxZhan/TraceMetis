@@ -62,6 +62,41 @@ interface PendingWireGroup {
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
+function roundedOrthogonalPath(pts: readonly (readonly [number, number])[]): string {
+  if (pts.length === 0) return '';
+  const p0 = pts[0]!;
+  if (pts.length === 1) return `M ${p0[0]} ${p0[1]}`;
+  if (pts.length === 2) {
+    const p1 = pts[1]!;
+    return `M ${p0[0]} ${p0[1]} L ${p1[0]} ${p1[1]}`;
+  }
+  const cmds: string[] = [`M ${p0[0]} ${p0[1]}`];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const prev = pts[i - 1]!;
+    const cur = pts[i]!;
+    const next = pts[i + 1]!;
+    const dx1 = cur[0] - prev[0];
+    const dy1 = cur[1] - prev[1];
+    const dx2 = next[0] - cur[0];
+    const dy2 = next[1] - cur[1];
+    const len1 = Math.hypot(dx1, dy1);
+    const len2 = Math.hypot(dx2, dy2);
+    const r = Math.min(6, len1 / 2, len2 / 2);
+    if (r > 0.5 && len1 > 0 && len2 > 0) {
+      const ix = cur[0] - (dx1 / len1) * r;
+      const iy = cur[1] - (dy1 / len1) * r;
+      const ox = cur[0] + (dx2 / len2) * r;
+      const oy = cur[1] + (dy2 / len2) * r;
+      cmds.push(`L ${ix} ${iy}`, `Q ${cur[0]} ${cur[1]} ${ox} ${oy}`);
+    } else {
+      cmds.push(`L ${cur[0]} ${cur[1]}`);
+    }
+  }
+  const last = pts[pts.length - 1]!;
+  cmds.push(`L ${last[0]} ${last[1]}`);
+  return cmds.join(' ');
+}
+
 function syncBranchedUnit(group: PendingWireGroup): void {
   const { unit, unitEl, svg, slotEls } = group;
   if (!unitEl.isConnected) return;
@@ -100,20 +135,8 @@ function syncBranchedUnit(group: PendingWireGroup): void {
 
   const headTargets = new Map<string, { xTip: number; y: number }>();
   for (const route of layout.routes) {
-    const { xStart, y1, xRail, y2, xTip, v } = route;
-    const xEnd = Math.max(xStart + 1, xTip - 4.5);
-    const dy = y2 - y1;
-    let d: string;
-    if (Math.abs(dy) < 1) {
-      d = `M ${xStart} ${y1} L ${xEnd} ${y1}`;
-    } else {
-      const s = dy > 0 ? 1 : -1;
-      const r = Math.max(0, Math.min(6, Math.abs(dy) / 2, xRail - xStart - 1, xEnd - xRail - 1));
-      d =
-        r > 0.5
-          ? `M ${xStart} ${y1} L ${xRail - r} ${y1} Q ${xRail} ${y1} ${xRail} ${y1 + s * r} L ${xRail} ${y2 - s * r} Q ${xRail} ${y2} ${xRail + r} ${y2} L ${xEnd} ${y2}`
-          : `M ${xStart} ${y1} L ${xRail} ${y1} L ${xRail} ${y2} L ${xEnd} ${y2}`;
-    }
+    const { points, y2, xTip, v } = route;
+    const d = roundedOrthogonalPath(points);
     const path = document.createElementNS(SVG_NS, 'path');
     path.setAttribute('d', d);
     lines.append(path);

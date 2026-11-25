@@ -186,6 +186,74 @@ function flattenSeries(a: FlowExpr, b: FlowExpr): FlowExpr {
   return { kind: 'series', items: [...left, ...right] };
 }
 
+/**
+ * Computes individual slot columns for any branched DAG:
+ * 1. Forward longest-path ranking places every predecessor strictly left of its successors.
+ * 2. Backward sink-proximity pull (`inDeg === 0 -> minTargetRank - 1`) keeps independent entry
+ *    roots right next to the first stage they feed instead of stretching multi-column wires.
+ * 3. Forward source-proximity pull (`outDeg === 0 -> maxSourceRank + 1`) keeps terminal leaf
+ *    branches right next to their parent fork.
+ */
+function assignDagRanks(
+  topoSlots: readonly number[],
+  compEdges: readonly (readonly [number, number])[],
+): Map<number, number> {
+  const outMap = new Map<number, number[]>(topoSlots.map((s) => [s, []]));
+  const inMap = new Map<number, number[]>(topoSlots.map((s) => [s, []]));
+  for (const [u, v] of compEdges) {
+    outMap.get(u)!.push(v);
+    inMap.get(v)!.push(u);
+  }
+
+  const ranks = new Map<number, number>();
+  for (const s of topoSlots) {
+    let r = 0;
+    for (const u of inMap.get(s) ?? []) {
+      const ru = (ranks.get(u) ?? 0) + 1;
+      if (ru > r) r = ru;
+    }
+    ranks.set(s, r);
+  }
+
+  for (let i = topoSlots.length - 1; i >= 0; i--) {
+    const s = topoSlots[i]!;
+    const ins = inMap.get(s)!;
+    const outs = outMap.get(s)!;
+    if (ins.length === 0 && outs.length > 0) {
+      let minSucc = Infinity;
+      for (const v of outs) {
+        const rv = ranks.get(v)!;
+        if (rv < minSucc) minSucc = rv;
+      }
+      if (Number.isFinite(minSucc) && minSucc - 1 > ranks.get(s)!) {
+        ranks.set(s, minSucc - 1);
+      }
+    }
+  }
+
+  for (const s of topoSlots) {
+    const ins = inMap.get(s)!;
+    const outs = outMap.get(s)!;
+    if (outs.length === 0 && ins.length > 0) {
+      let maxPred = 0;
+      for (const u of ins) {
+        const ru = ranks.get(u)!;
+        if (ru > maxPred) maxPred = ru;
+      }
+      ranks.set(s, maxPred + 1);
+    }
+  }
+
+  let minRank = Infinity;
+  for (const r of ranks.values()) {
+    if (r < minRank) minRank = r;
+  }
+  if (minRank > 0 && Number.isFinite(minRank)) {
+    for (const [s, r] of ranks) ranks.set(s, r - minRank);
+  }
+  return ranks;
+}
+
 function decomposeComponent(
   topoSlots: readonly number[],
   compEdges: readonly (readonly [number, number])[],
@@ -346,56 +414,23 @@ function decomposeComponent(
   if (blocks.length === 1) {
     root = blocks[0]!.expr;
   } else {
-    // Non-series-parallel fallback: arrange remaining blocks into topological rank columns.
-    const n = blocks.length;
-    const preds = Array.from({ length: n }, () => new Set<number>());
-    const indeg = new Array<number>(n).fill(0);
-    for (let i = 0; i < n; i++) {
-      const outI = extOut(blocks[i]!);
-      for (let j = 0; j < n; j++) {
-        if (i === j) continue;
-        for (const m of blocks[j]!.members) {
-          if (outI.has(m)) {
-            if (!preds[j]!.has(i)) {
-              preds[j]!.add(i);
-              indeg[j]!++;
-            }
-            break;
-          }
-        }
-      }
-    }
-    const ranks = new Array<number>(n).fill(0);
-    const q = blocks
-      .map((_, i) => i)
-      .filter((i) => indeg[i] === 0)
-      .sort((i, j) => blocks[i]!.start - blocks[j]!.start || blocks[i]!.order - blocks[j]!.order);
-    const seen = new Set(q);
-    while (q.length) {
-      const u = q.shift()!;
-      for (let v = 0; v < n; v++) {
-        if (!preds[v]!.has(u)) continue;
-        ranks[v] = Math.max(ranks[v]!, ranks[u]! + 1);
-        indeg[v]!--;
-        if (indeg[v] === 0 && !seen.has(v)) {
-          seen.add(v);
-          q.push(v);
-        }
-      }
-    }
-    const maxRank = Math.max(0, ...ranks);
+    // Non-series-parallel DAG: rank individual slots directly (not pre-merged multi-card chains)
+    // so a long sequential tail never inflates an earlier parallel column's width.
+    const ranks = assignDagRanks(topoSlots, compEdges);
+    const maxRank = Math.max(0, ...ranks.values());
+    const orderIdx = new Map(topoSlots.map((s, idx) => [s, idx]));
     const cols: FlowExpr[] = [];
     for (let r = 0; r <= maxRank; r++) {
-      const colBlocks = blocks
-        .filter((_, i) => ranks[i] === r)
-        .sort((x, y) => x.start - y.start || x.order - y.order);
-      if (!colBlocks.length) continue;
+      const colSlots = topoSlots
+        .filter((s) => ranks.get(s) === r)
+        .sort((a, b) => firstOf(a) - firstOf(b) || orderIdx.get(a)! - orderIdx.get(b)!);
+      if (!colSlots.length) continue;
       cols.push(
-        colBlocks.length === 1
-          ? colBlocks[0]!.expr
+        colSlots.length === 1
+          ? { kind: 'slot', slotIndex: colSlots[0]! }
           : {
               kind: 'parallel',
-              branches: colBlocks.map((b) => b.expr),
+              branches: colSlots.map((s) => ({ kind: 'slot' as const, slotIndex: s })),
               align: r === 0 && maxRank > 0 ? 'end' : 'start',
             },
       );
@@ -462,6 +497,8 @@ export interface FlowUnitEdgeRoute {
   readonly xRail: number;
   readonly y2: number;
   readonly xTip: number;
+  /** Orthogonal polyline vertices `[[xStart, y1], ..., [xEnd, y2]]` up to the arrowhead base. */
+  readonly points: readonly (readonly [number, number])[];
 }
 
 export interface FlowUnitLayout {
@@ -489,12 +526,44 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+function isPureSpTree(expr: FlowExpr, edges: readonly (readonly [number, number])[]): boolean {
+  if (edges.length <= 1) return true;
+  const slotsOf = (e: FlowExpr): number[] => {
+    if (e.kind === 'slot') return [e.slotIndex];
+    if (e.kind === 'series') return e.items.flatMap(slotsOf);
+    return e.branches.flatMap(slotsOf);
+  };
+  const all = slotsOf(expr);
+  const reach = new Map<number, Set<number>>(all.map((s) => [s, new Set()]));
+  for (const [u, v] of edges) reach.get(u)?.add(v);
+  for (const k of all) {
+    for (const i of all) {
+      if (!reach.get(i)!.has(k)) continue;
+      for (const j of all) {
+        if (reach.get(k)!.has(j)) reach.get(i)!.add(j);
+      }
+    }
+  }
+  for (const a of all) {
+    for (const b of all) {
+      if (a === b || reach.get(a)!.has(b) || reach.get(b)!.has(a)) continue;
+      for (const c of all) {
+        if (!reach.get(a)!.has(c) || !reach.get(b)!.has(c)) continue;
+        for (const d of all) {
+          if (c === d || reach.get(c)!.has(d) || reach.get(d)!.has(c)) continue;
+          if (reach.get(a)!.has(d) && !reach.get(b)!.has(d)) return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
 /**
- * Counts the maximum number of distinct vertical routing rails needed in any shared multi-target
+ * Counts the maximum number of distinct vertical routing lanes needed in any shared multi-target
  * gutter inside `unit`. A pure merge (`M -> 1`) converges cleanly onto one rail (`1` lane),
- * whereas an asymmetric bipartite fan-out/fan-in (`M -> N` with `N >= 2` targets sharing a column
- * and `M >= 2` distinct sources) needs separate lanes so one source's wire never merges visually
- * into another source's fan-out trunk.
+ * whereas an asymmetric bipartite fan-out/fan-in (`M -> N` with `N >= 2` targets and `M >= 2`
+ * sources) reserves separate lanes so distinct sources never merge visually into one trunk.
  */
 function maxChannelLanes(unit: FlowUnit): number {
   if (!unit.branched || unit.edges.length <= 1) return 1;
@@ -542,33 +611,35 @@ function maxChannelLanes(unit: FlowUnit): number {
   return Math.min(4, maxSources);
 }
 
+interface DummySegment {
+  readonly edgeIdx: number;
+  readonly u: number;
+  readonly v: number;
+  readonly col: number;
+}
+
+interface LayeredNodeItem {
+  readonly kind: 'slot' | 'dummy';
+  readonly id: number;
+  readonly col: number;
+  y: number;
+  readonly h: number;
+}
+
 /**
- * Computes exact `(x, y)` coordinates and orthogonal multi-lane wire routes for all slots in a
- * horizontal `FlowUnit`:
- * 1. Skyline packing across parallel branches keeps non-overlapping columns compact while
- *    leaving horizontal wire corridors clear.
- * 2. Order-preserving vertical barycenter relaxation shifts shorter columns toward the vertical
- *    center of mass of their connected neighbors without increasing `totalHeight`.
- * 3. Distinct sources sharing a vertical gutter receive separate `xRail` lanes and tall source
- *    cards slide their side exit ports toward lower targets to eliminate false visual buses.
+ * Places cards for pure Series-Parallel units via skyline packing + order-preserving barycenter
+ * relaxation (preserving exact L-void compactness and swimlane alignment).
  */
-export function layoutFlowUnit(
+function placeSeriesParallelPositions(
   unit: FlowUnit,
-  slotSize: (slotIndex: number) => FlowSlotSize,
-  options?: { readonly seriesGap?: number; readonly branchGap?: number },
-): FlowUnitLayout {
-  const lanesHint = maxChannelLanes(unit);
-  const defaultSeriesGap = unit.branched ? 28 + Math.max(0, lanesHint - 1) * 9 : 20;
-  const seriesGap = options?.seriesGap ?? defaultSeriesGap;
-  const branchGap = options?.branchGap ?? 10;
-
-  const sizes = new Map<number, { w: number; h: number; anchorY: number }>();
-  for (const s of unit.slots) {
-    const raw = slotSize(s);
-    sizes.set(s, { w: raw.w, h: raw.h, anchorY: raw.anchorY ?? 18 });
-  }
-  const sizeOf = (s: number) => sizes.get(s) ?? { w: 0, h: 0, anchorY: 18 };
-
+  sizeOf: (s: number) => { w: number; h: number; anchorY: number },
+  seriesGap: number,
+  branchGap: number,
+): {
+  width: number;
+  slotX: Map<number, number>;
+  slotY: Map<number, number>;
+} {
   const exprWidths = new Map<FlowExpr, number>();
   const measureWidth = (expr: FlowExpr): number => {
     let w = 0;
@@ -614,8 +685,6 @@ export function layoutFlowUnit(
   };
   assignX(unit.root, 0);
 
-  // Identify horizontal wire segments that cross intermediate columns so skyline packing
-  // never tucks a card across a wire or routes a wire across an earlier branch's card.
   const outDeg = new Map<number, number>();
   const inDeg = new Map<number, number>();
   const minTargetLeft = new Map<number, number>();
@@ -641,8 +710,8 @@ export function layoutFlowUnit(
   for (const [u, v] of unit.edges) {
     const uRight = (slotX.get(u) ?? 0) + sizeOf(u).w;
     const vLeft = slotX.get(v) ?? 0;
-    const pureFork = (outDeg.get(u) ?? 0) > 1 && (inDeg.get(v) ?? 0) === 1;
-    const xRail = pureFork ? (minTargetLeft.get(u) ?? vLeft) - 14 : vLeft - 14;
+    const hasMultiOut = (outDeg.get(u) ?? 0) > 1;
+    const xRail = (hasMultiOut ? (minTargetLeft.get(u) ?? vLeft) : vLeft) - 14;
     pushWire(u, uRight, xRail);
     pushWire(v, xRail, vLeft);
   }
@@ -721,9 +790,6 @@ export function layoutFlowUnit(
     if (bottom > totalHeight) totalHeight = bottom;
   }
 
-  // Order-preserving vertical barycenter relaxation: shift slots in shorter columns toward
-  // the anchor center-of-mass of their connected neighbors while preserving all card & wire
-  // vertical ordering constraints and never exceeding `totalHeight`.
   if (unit.branched && unit.edges.length > 0 && totalHeight > 0) {
     const baseObsBySlot = new Map<number, LayoutObstacle[]>();
     for (const s of unit.slots) {
@@ -784,11 +850,6 @@ export function layoutFlowUnit(
       }
     }
 
-    // Identify parallel-stack slots (`hasVerticalPeers`) and the widest overlapping card in each
-    // slot's vertical stack. Only compact single-column cards (`w <= 400 && h <= 140`) whose stack
-    // does not contain a wide horizontal swimlane (`maxPeerW <= w * 1.35`) relax away from top
-    // skyline packing; unfolded containers and horizontal swimlanes stay tightly packed (`10px`
-    // apart) so no empty vertical chasm opens in the middle between stacked containers.
     const parallelStackSlots = new Set<number>();
     const maxOverlappingWidth = new Map<number, number>();
     for (let i = 0; i < unit.slots.length; i++) {
@@ -841,8 +902,6 @@ export function layoutFlowUnit(
         const neighborAnchors: number[] = [];
         for (const v of outs) neighborAnchors.push(slotY.get(v)! + sizeOf(v).anchorY);
         for (const u of ins) neighborAnchors.push(slotY.get(u)! + sizeOf(u).anchorY);
-        // For multi-target fan-outs (`outs.length > 1`), anchor toward the highest target so a
-        // fan-out header stays level with the top of its fan-out group rather than sagging midway.
         const targetAnchor =
           outs.length > 1 && ins.length === 0
             ? Math.min(...neighborAnchors)
@@ -855,6 +914,888 @@ export function layoutFlowUnit(
     }
   }
 
+  return { width: totalWidth, slotX, slotY };
+}
+
+/**
+ * Sugiyama layered layout with corridor dummy waypoints for non-Series-Parallel DAGs:
+ * 1. Every multi-column edge (`col(v) - col(u) >= 2`) inserts explicit `12px`-tall corridor dummy
+ *    items in each intermediate column so long edges travel cleanly between stacked cards instead
+ *    of piercing behind card bodies.
+ * 2. Two-sided barycenter crossing minimization orders cards and corridor dummies in each column
+ *    to minimize wire crossings.
+ * 3. Compact vertical stacking + order-preserving barycenter relaxation keeps columns tight.
+ */
+function placeLayeredDagPositions(
+  unit: FlowUnit,
+  sizeOf: (s: number) => { w: number; h: number; anchorY: number },
+  seriesGap: number,
+  branchGap: number,
+): {
+  width: number;
+  slotX: Map<number, number>;
+  slotY: Map<number, number>;
+  edgeWaypoints: Map<string, { col: number; x1: number; x2: number; y: number }[]>;
+} {
+  const ranks = assignDagRanks(unit.slots, unit.edges);
+  const maxCol = Math.max(0, ...ranks.values());
+
+  const colWidth = new Array<number>(maxCol + 1).fill(0);
+  for (const s of unit.slots) {
+    const c = ranks.get(s) ?? 0;
+    const w = sizeOf(s).w;
+    if (w > colWidth[c]!) colWidth[c] = w;
+  }
+
+  const colX = new Array<number>(maxCol + 1).fill(0);
+  let curX = 0;
+  for (let c = 0; c <= maxCol; c++) {
+    colX[c] = curX;
+    curX += colWidth[c]! + (c < maxCol ? seriesGap : 0);
+  }
+  const totalWidth = curX;
+
+  const dummies: DummySegment[] = [];
+  const edgeDummies = new Map<string, number[]>();
+  unit.edges.forEach(([u, v], edgeIdx) => {
+    const cu = ranks.get(u)!;
+    const cv = ranks.get(v)!;
+    if (cv - cu <= 1) return;
+    const ids: number[] = [];
+    for (let c = cu + 1; c < cv; c++) {
+      const dummyId = -1 - dummies.length;
+      dummies.push({ edgeIdx, u, v, col: c });
+      ids.push(dummyId);
+    }
+    edgeDummies.set(`${u}>${v}`, ids);
+  });
+
+  const DUMMY_H = 12;
+  const itemsByCol: LayeredNodeItem[][] = Array.from({ length: maxCol + 1 }, () => []);
+  const itemById = new Map<number, LayeredNodeItem>();
+  const slotOrder = new Map(unit.slots.map((s, idx) => [s, idx]));
+
+  for (const s of unit.slots) {
+    const col = ranks.get(s)!;
+    const item: LayeredNodeItem = { kind: 'slot', id: s, col, y: 0, h: sizeOf(s).h };
+    itemsByCol[col]!.push(item);
+    itemById.set(s, item);
+  }
+  dummies.forEach((d, idx) => {
+    const id = -1 - idx;
+    const item: LayeredNodeItem = { kind: 'dummy', id, col: d.col, y: 0, h: DUMMY_H };
+    itemsByCol[d.col]!.push(item);
+    itemById.set(id, item);
+  });
+
+  // Build unit-step adjacency across adjacent columns for crossing minimization.
+  const leftNeighbors = new Map<number, number[]>();
+  const rightNeighbors = new Map<number, number[]>();
+  for (const id of itemById.keys()) {
+    leftNeighbors.set(id, []);
+    rightNeighbors.set(id, []);
+  }
+  for (const [u, v] of unit.edges) {
+    const chain = [u, ...(edgeDummies.get(`${u}>${v}`) ?? []), v];
+    for (let k = 0; k < chain.length - 1; k++) {
+      const a = chain[k]!;
+      const b = chain[k + 1]!;
+      rightNeighbors.get(a)!.push(b);
+      leftNeighbors.get(b)!.push(a);
+    }
+  }
+
+  const baseOrder = (item: LayeredNodeItem): number => {
+    if (item.kind === 'slot') return slotOrder.get(item.id) ?? 0;
+    const d = dummies[-1 - item.id]!;
+    return ((slotOrder.get(d.u) ?? 0) + (slotOrder.get(d.v) ?? 0)) * 0.5;
+  };
+  for (const colItems of itemsByCol) {
+    colItems.sort((a, b) => baseOrder(a) - baseOrder(b));
+  }
+
+  const posRank = new Map<number, number>();
+  const refreshPosRank = () => {
+    for (const colItems of itemsByCol) {
+      colItems.forEach((it, idx) => posRank.set(it.id, idx));
+    }
+  };
+  refreshPosRank();
+
+  for (let sweep = 0; sweep < 6; sweep++) {
+    if (sweep % 2 === 0) {
+      for (let c = 1; c <= maxCol; c++) {
+        const list = itemsByCol[c]!;
+        if (list.length <= 1) continue;
+        const bary = new Map<number, number>();
+        for (const it of list) {
+          const nbs = leftNeighbors.get(it.id)!;
+          bary.set(
+            it.id,
+            nbs.length
+              ? nbs.reduce((acc, nb) => acc + (posRank.get(nb) ?? 0), 0) / nbs.length
+              : (posRank.get(it.id) ?? 0),
+          );
+        }
+        list.sort((a, b) => bary.get(a.id)! - bary.get(b.id)! || baseOrder(a) - baseOrder(b));
+        list.forEach((it, idx) => posRank.set(it.id, idx));
+      }
+    } else {
+      for (let c = maxCol - 1; c >= 0; c--) {
+        const list = itemsByCol[c]!;
+        if (list.length <= 1) continue;
+        const bary = new Map<number, number>();
+        for (const it of list) {
+          const nbs = rightNeighbors.get(it.id)!;
+          bary.set(
+            it.id,
+            nbs.length
+              ? nbs.reduce((acc, nb) => acc + (posRank.get(nb) ?? 0), 0) / nbs.length
+              : (posRank.get(it.id) ?? 0),
+          );
+        }
+        list.sort((a, b) => bary.get(a.id)! - bary.get(b.id)! || baseOrder(a) - baseOrder(b));
+        list.forEach((it, idx) => posRank.set(it.id, idx));
+      }
+    }
+  }
+
+  const gapBetween = (above: LayeredNodeItem, below: LayeredNodeItem): number => {
+    if (above.kind === 'slot' && below.kind === 'slot') return branchGap;
+    if (above.kind === 'dummy' && below.kind === 'dummy') return 6;
+    return Math.max(8, Math.round(branchGap * 0.8));
+  };
+
+  let totalHeight = 0;
+  for (const list of itemsByCol) {
+    let y = 0;
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i]!;
+      if (i > 0) y += gapBetween(list[i - 1]!, it);
+      it.y = y;
+      y += it.h;
+    }
+    if (y > totalHeight) totalHeight = y;
+  }
+
+  const anchorOf = (it: LayeredNodeItem): number =>
+    it.kind === 'slot' ? it.y + sizeOf(it.id).anchorY : it.y + Math.round(it.h / 2);
+
+  const parallelStackSlots = new Set<number>();
+  const maxOverlappingWidth = new Map<number, number>();
+  for (let c = 0; c <= maxCol; c++) {
+    const slotsInCol = itemsByCol[c]!.filter((it) => it.kind === 'slot');
+    if (slotsInCol.length < 2) continue;
+    let maxW = 0;
+    for (const it of slotsInCol) {
+      const w = sizeOf(it.id).w;
+      if (w > maxW) maxW = w;
+    }
+    for (const it of slotsInCol) {
+      parallelStackSlots.add(it.id);
+      maxOverlappingWidth.set(it.id, maxW);
+    }
+  }
+
+  for (let pass = 0; pass < 6; pass++) {
+    const cols =
+      pass % 2 === 0
+        ? Array.from({ length: maxCol + 1 }, (_, i) => i)
+        : Array.from({ length: maxCol + 1 }, (_, i) => maxCol - i);
+    for (const c of cols) {
+      const list = itemsByCol[c]!;
+      for (let i = 0; i < list.length; i++) {
+        const it = list[i]!;
+        if (it.kind === 'slot') {
+          if (!parallelStackSlots.has(it.id)) continue;
+          const sz = sizeOf(it.id);
+          if (sz.w > 400 || sz.h > 140) continue;
+          if ((maxOverlappingWidth.get(it.id) ?? sz.w) > sz.w * 1.35) continue;
+        }
+        const lo = i === 0 ? 0 : list[i - 1]!.y + list[i - 1]!.h + gapBetween(list[i - 1]!, it);
+        const hi =
+          i === list.length - 1
+            ? totalHeight - it.h
+            : list[i + 1]!.y - gapBetween(it, list[i + 1]!) - it.h;
+        if (hi - lo < 2) continue;
+
+        const lefts = leftNeighbors.get(it.id)!;
+        const rights = rightNeighbors.get(it.id)!;
+        const nbs = [...lefts, ...rights];
+        if (!nbs.length) continue;
+
+        const anchors = nbs.map((nb) => anchorOf(itemById.get(nb)!));
+        const targetAnchor =
+          it.kind === 'slot' && rights.length > 1 && lefts.length === 0
+            ? Math.min(...rights.map((nb) => anchorOf(itemById.get(nb)!)))
+            : anchors.reduce((a, b) => a + b, 0) / anchors.length;
+        const ownAnchorOffset = it.kind === 'slot' ? sizeOf(it.id).anchorY : Math.round(it.h / 2);
+        let nextY = Math.round(clamp(targetAnchor - ownAnchorOffset, lo, hi));
+        if (it.kind === 'dummy') {
+          // Keep a dummy corridor's centerline `nextY + h / 2` off any neighboring column item's
+          // anchor Y (cards or dummies in `c - 1`, `c`, `c + 1`) so corridor horizontal segments
+          // never become colinear with another wire entering or leaving the adjacent gutter.
+          const centerOffset = Math.round(it.h / 2);
+          const avoidYs: number[] = [];
+          for (const colCheck of [Math.max(0, c - 1), c, Math.min(maxCol, c + 1)]) {
+            for (const peer of itemsByCol[colCheck]!) {
+              if (peer.id === it.id) continue;
+              if (peer.kind === 'dummy') {
+                const pd = dummies[-1 - peer.id]!;
+                const od = dummies[-1 - it.id]!;
+                if (pd.u === od.u) continue;
+              }
+              avoidYs.push(anchorOf(peer));
+            }
+          }
+          for (const ay of avoidYs) {
+            if (Math.abs(nextY + centerOffset - ay) < 5) {
+              const down = ay + 6 - centerOffset;
+              const up = ay - 6 - centerOffset;
+              if (down <= hi) nextY = down;
+              else if (up >= lo) nextY = up;
+            }
+          }
+        }
+        it.y = nextY;
+      }
+    }
+  }
+
+  // Post-stacking corridor centerline separation: if two dummy corridors in neighboring columns
+  // from different sources happen to sit on the exact same Y (e.g. both at column top `y = 0`),
+  // shift the column downwards by 6px if needed so their horizontal segments never overlap.
+  for (let c = 1; c <= maxCol; c++) {
+    const list = itemsByCol[c]!;
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i]!;
+      if (it.kind !== 'dummy') continue;
+      const od = dummies[-1 - it.id]!;
+      const centerOffset = Math.round(it.h / 2);
+      for (const peer of itemsByCol[c - 1]!) {
+        if (peer.kind === 'dummy' && dummies[-1 - peer.id]!.u === od.u) continue;
+        const ay = anchorOf(peer);
+        if (Math.abs(it.y + centerOffset - ay) < 5) {
+          const delta = ay + 6 - centerOffset - it.y;
+          if (delta > 0) {
+            it.y += delta;
+            for (let k = i + 1; k < list.length; k++) {
+              const prev = list[k - 1]!;
+              const cur = list[k]!;
+              const minCurY = prev.y + prev.h + gapBetween(prev, cur);
+              if (cur.y < minCurY) cur.y = minCurY;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const slotX = new Map<number, number>();
+  const slotY = new Map<number, number>();
+  for (const s of unit.slots) {
+    const col = ranks.get(s)!;
+    const it = itemById.get(s)!;
+    slotX.set(s, colX[col]!);
+    slotY.set(s, it.y);
+  }
+
+  const edgeWaypoints = new Map<string, { col: number; x1: number; x2: number; y: number }[]>();
+  for (const [key, ids] of edgeDummies) {
+    edgeWaypoints.set(
+      key,
+      ids.map((id) => {
+        const it = itemById.get(id)!;
+        const x1 = colX[it.col]!;
+        const x2 = x1 + colWidth[it.col]!;
+        return { col: it.col, x1, x2, y: Math.round(it.y + it.h / 2) };
+      }),
+    );
+  }
+
+  return { width: totalWidth, slotX, slotY, edgeWaypoints };
+}
+
+interface RawStepSegment {
+  readonly u: number;
+  readonly v: number;
+  readonly isFirst: boolean;
+  readonly isLast: boolean;
+  readonly xStart: number;
+  y1: number;
+  readonly xEnd: number;
+  y2: number;
+  readonly xTip: number;
+  readonly gutterRight: number;
+  readonly preferLeftGutter: boolean;
+}
+
+function intervalsOverlap(a1: number, a2: number, b1: number, b2: number, pad = 0): boolean {
+  const loA = Math.min(a1, a2) - pad;
+  const hiA = Math.max(a1, a2) + pad;
+  const loB = Math.min(b1, b2) - pad;
+  const hiB = Math.max(b1, b2) + pad;
+  return Math.min(hiA, hiB) >= Math.max(loA, loB);
+}
+
+/**
+ * Routes all edges in `unit` with collision-free orthogonal polylines:
+ * - Multi-column edges in non-SP graphs pass through reserved corridor waypoints between cards,
+ *   and any single-step segment that would still touch an intermediate card detours cleanly
+ *   through the nearest open horizontal corridor.
+ * - Vertical rails stay anchored inside narrow column gutters (`gutterRight - 12 - lane * 8`),
+ *   never floating in the middle of wide columns, and distinct sources with overlapping vertical
+ *   spans receive strictly separate X lanes so reverse corners never touch into a false U-loop.
+ * - Aligned horizontal peers keep straight zero-jog arrows (`dy === 0`) when clear.
+ */
+function routeUnitEdges(
+  unit: FlowUnit,
+  positions: ReadonlyMap<number, { readonly x: number; readonly y: number }>,
+  sizeOf: (s: number) => { w: number; h: number; anchorY: number },
+  lanesHint: number,
+  edgeWaypoints?: ReadonlyMap<string, { col: number; x1: number; x2: number; y: number }[]>,
+): FlowUnitEdgeRoute[] {
+  if (unit.edges.length === 0) return [];
+
+  const outList = new Map<number, number[]>();
+  const inList = new Map<number, number[]>();
+  const outDeg = new Map<number, number>();
+  const inDeg = new Map<number, number>();
+  const minTargetLeft = new Map<number, number>();
+  for (const [u, v] of unit.edges) {
+    outList.set(u, [...(outList.get(u) ?? []), v]);
+    inList.set(v, [...(inList.get(v) ?? []), u]);
+    outDeg.set(u, (outDeg.get(u) ?? 0) + 1);
+    inDeg.set(v, (inDeg.get(v) ?? 0) + 1);
+    const vLeft = positions.get(v)!.x;
+    const prev = minTargetLeft.get(u);
+    minTargetLeft.set(u, prev === undefined ? vLeft : Math.min(prev, vLeft));
+  }
+
+  const firstTargetY = (u: number, v: number): number => {
+    const wps = edgeWaypoints?.get(`${u}>${v}`);
+    if (wps && wps.length > 0) return wps[0]!.y;
+    return positions.get(v)!.y + sizeOf(v).anchorY;
+  };
+
+  const lastSourceY = (u: number, v: number, exitMap: ReadonlyMap<string, number>): number => {
+    const wps = edgeWaypoints?.get(`${u}>${v}`);
+    if (wps && wps.length > 0) return wps[wps.length - 1]!.y;
+    return exitMap.get(`${u}>${v}`) ?? positions.get(u)!.y + sizeOf(u).anchorY;
+  };
+
+  // 1. Exit port Y for each source `u`.
+  const edgeExitY = new Map<string, number>();
+  for (const [u, outs] of outList) {
+    const posU = positions.get(u)!;
+    const szU = sizeOf(u);
+    const minPortY = posU.y + szU.anchorY;
+    const maxPortY = Math.max(minPortY, posU.y + szU.h - 22);
+
+    if (outs.length > 1) {
+      const targetYs = outs.map((v) => firstTargetY(u, v));
+      const minTargetY = Math.min(...targetYs);
+      const sharedY = szU.h >= 120 ? Math.round(clamp(minTargetY, minPortY, maxPortY)) : minPortY;
+      for (const v of outs) edgeExitY.set(`${u}>${v}`, sharedY);
+    } else if (szU.h >= 120) {
+      const v = outs[0]!;
+      const targetY = firstTargetY(u, v);
+      edgeExitY.set(`${u}>${v}`, Math.round(clamp(targetY, minPortY, maxPortY)));
+    } else {
+      for (const v of outs) edgeExitY.set(`${u}>${v}`, minPortY);
+    }
+  }
+
+  // 1b. Deconflict exit port Y against incoming port Y across the same gutter:
+  //     If card `u` shares a gutter with an incoming port `v` (`yEntry = Y`) from another source
+  //     `u2`, nudge `u`'s exit port by 6px inside its safe vertical range so two different sources
+  //     never launch and land on the exact same horizontal line `Y` in one gutter (including pure
+  //     X-crossings like `u1@top -> v1@bottom` + `u2@bottom -> v2@top`).
+  for (const [u, outs] of outList) {
+    const szU = sizeOf(u);
+    if (szU.h < 44) continue;
+    const posU = positions.get(u)!;
+    const minPortY = posU.y + Math.min(12, szU.anchorY);
+    const maxPortY = Math.max(posU.y + szU.anchorY, posU.y + szU.h - 14);
+    const gutterU = minTargetLeft.get(u) ?? posU.x + szU.w + 28;
+    const conflictYs = new Set<number>();
+    for (const [u2, v2] of unit.edges) {
+      if (u2 === u || outs.includes(v2)) continue;
+      const v2Left = positions.get(v2)!.x;
+      if (Math.abs(v2Left - gutterU) <= 16) {
+        const y2Src = lastSourceY(u2, v2, edgeExitY);
+        const y2Dst = positions.get(v2)!.y + sizeOf(v2).anchorY;
+        if (Math.abs(y2Src - y2Dst) >= 1) {
+          conflictYs.add(Math.round(y2Dst));
+        }
+      }
+    }
+    if (conflictYs.size === 0) continue;
+    const firstCurY = edgeExitY.get(`${u}>${outs[0]!}`) ?? posU.y + szU.anchorY;
+    if ([...conflictYs].some((cy) => Math.abs(firstCurY - cy) < 4)) {
+      const avgTargetY =
+        outs.reduce((acc, v) => acc + firstTargetY(u, v), 0) / Math.max(1, outs.length);
+      const preferDown = avgTargetY >= firstCurY;
+      const candidates = preferDown
+        ? [firstCurY + 6, firstCurY - 6]
+        : [firstCurY - 6, firstCurY + 6];
+      for (const cand of candidates) {
+        if (
+          cand >= minPortY &&
+          cand <= maxPortY &&
+          ![...conflictYs].some((cy) => Math.abs(cand - cy) < 4)
+        ) {
+          for (const v of outs) edgeExitY.set(`${u}>${v}`, cand);
+          break;
+        }
+      }
+    }
+  }
+
+  // 2. Entry port Y per `(u, v)` edge.
+  //    If one incoming source sits horizontally aligned with `v`'s anchor (`|ySource - baseEntryY| <= 2`),
+  //    keep that source on `baseEntryY` (`dy === 0`) and offset the non-aligned incoming wires
+  //    away from it so aligned peers never suffer an artificial 4px jog.
+  const edgeEntryY = new Map<string, number>();
+  for (const [v, ins] of inList) {
+    const posV = positions.get(v)!;
+    const szV = sizeOf(v);
+    const baseEntryY = posV.y + szV.anchorY;
+    const hasLongIncoming = ins.some((u) => (edgeWaypoints?.get(`${u}>${v}`)?.length ?? 0) > 0);
+    if (ins.length <= 1 || (lanesHint <= 1 && !hasLongIncoming) || szV.h < 56) {
+      for (const u of ins) edgeEntryY.set(`${u}>${v}`, baseEntryY);
+      continue;
+    }
+    const sortedIns = [...ins].sort((a, b) => {
+      const ya = lastSourceY(a, v, edgeExitY);
+      const yb = lastSourceY(b, v, edgeExitY);
+      return ya - yb || a - b;
+    });
+    const step = 8;
+    const minEntry = posV.y + 12;
+    const maxEntry = Math.max(minEntry, posV.y + szV.h - 12);
+
+    const alignedIdx = sortedIns.findIndex(
+      (u) => Math.abs(lastSourceY(u, v, edgeExitY) - baseEntryY) <= 1,
+    );
+
+    sortedIns.forEach((u, idx) => {
+      const rawOffset =
+        alignedIdx >= 0
+          ? (idx - alignedIdx) * step
+          : Math.round((idx - (sortedIns.length - 1) / 2) * step);
+      const yEntry = clamp(baseEntryY + rawOffset, minEntry, maxEntry);
+      edgeEntryY.set(`${u}>${v}`, yEntry);
+
+      const wps = edgeWaypoints?.get(`${u}>${v}`);
+      if (!wps || wps.length === 0) {
+        const outsU = outList.get(u);
+        const szU = sizeOf(u);
+        if (outsU && outsU.length === 1 && szU.h >= 120) {
+          const posU = positions.get(u)!;
+          const minPortU = posU.y + szU.anchorY;
+          const maxPortU = Math.max(minPortU, posU.y + szU.h - 22);
+          edgeExitY.set(`${u}>${v}`, Math.round(clamp(yEntry, minPortU, maxPortU)));
+        }
+      }
+    });
+  }
+
+  // Decompose each edge `(u, v)` into column-to-column step segments across any corridor waypoints.
+  const edgeSegments = new Map<string, RawStepSegment[]>();
+  const allSegments: RawStepSegment[] = [];
+  for (const [u, v] of unit.edges) {
+    const key = `${u}>${v}`;
+    const posU = positions.get(u)!;
+    const szU = sizeOf(u);
+    const posV = positions.get(v)!;
+    const xStart = posU.x + szU.w + 2;
+    const xTip = posV.x - 1;
+    const xFinalEnd = Math.max(xStart + 1, xTip - 4.5);
+    const yStart = edgeExitY.get(key) ?? posU.y + szU.anchorY;
+    const yFinal = edgeEntryY.get(key) ?? posV.y + sizeOf(v).anchorY;
+    const wps = edgeWaypoints?.get(key) ?? [];
+    const hasMultiOut = (outDeg.get(u) ?? 0) > 1;
+
+    if (wps.length === 0) {
+      const gutterRight = hasMultiOut ? (minTargetLeft.get(u) ?? posV.x) : posV.x;
+      const seg: RawStepSegment = {
+        u,
+        v,
+        isFirst: true,
+        isLast: true,
+        xStart,
+        y1: yStart,
+        xEnd: xFinalEnd,
+        y2: yFinal,
+        xTip,
+        gutterRight,
+        preferLeftGutter: hasMultiOut,
+      };
+      edgeSegments.set(key, [seg]);
+      allSegments.push(seg);
+    } else {
+      const segs: RawStepSegment[] = [];
+      const firstWp = wps[0]!;
+      const firstGutter = hasMultiOut
+        ? Math.min(minTargetLeft.get(u) ?? firstWp.x1, firstWp.x1)
+        : firstWp.x1;
+      segs.push({
+        u,
+        v,
+        isFirst: true,
+        isLast: false,
+        xStart,
+        y1: yStart,
+        xEnd: firstWp.x2,
+        y2: firstWp.y,
+        xTip,
+        gutterRight: firstGutter,
+        preferLeftGutter: true,
+      });
+      for (let i = 1; i < wps.length; i++) {
+        const prevWp = wps[i - 1]!;
+        const curWp = wps[i]!;
+        segs.push({
+          u,
+          v,
+          isFirst: false,
+          isLast: false,
+          xStart: prevWp.x2,
+          y1: prevWp.y,
+          xEnd: curWp.x2,
+          y2: curWp.y,
+          xTip,
+          gutterRight: curWp.x1,
+          preferLeftGutter: true,
+        });
+      }
+      const lastWp = wps[wps.length - 1]!;
+      segs.push({
+        u,
+        v,
+        isFirst: false,
+        isLast: true,
+        xStart: lastWp.x2,
+        y1: lastWp.y,
+        xEnd: xFinalEnd,
+        y2: yFinal,
+        xTip,
+        gutterRight: posV.x,
+        preferLeftGutter: false,
+      });
+      edgeSegments.set(key, segs);
+      allSegments.push(...segs);
+    }
+  }
+
+  // Group segments by quantized gutter X (`Math.round(gutterRight / 12) * 12`) and assign collision-free
+  // vertical X rails anchored near `gutterRight` (never floating in mid-air across wide columns).
+  const gutterGroups = new Map<number, RawStepSegment[]>();
+  for (const seg of allSegments) {
+    if (Math.abs(seg.y2 - seg.y1) < 1) continue;
+    const bucket = Math.round(seg.gutterRight / 12) * 12;
+    gutterGroups.set(bucket, [...(gutterGroups.get(bucket) ?? []), seg]);
+  }
+
+  const segRail = new Map<RawStepSegment, number>();
+  for (const segs of gutterGroups.values()) {
+    const bySource = new Map<
+      number,
+      {
+        u: number;
+        segs: RawStepSegment[];
+        minY: number;
+        maxY: number;
+        minGutter: number;
+        maxStart: number;
+      }
+    >();
+    const targetsInGroup = new Set<string>();
+    for (const seg of segs) {
+      targetsInGroup.add(`${seg.v}:${Math.round(seg.y2)}`);
+      const cur = bySource.get(seg.u);
+      const lo = Math.min(seg.y1, seg.y2);
+      const hi = Math.max(seg.y1, seg.y2);
+      if (!cur) {
+        bySource.set(seg.u, {
+          u: seg.u,
+          segs: [seg],
+          minY: lo,
+          maxY: hi,
+          minGutter: seg.gutterRight,
+          maxStart: seg.isFirst ? seg.xStart : -Infinity,
+        });
+      } else {
+        cur.segs.push(seg);
+        cur.minY = Math.min(cur.minY, lo);
+        cur.maxY = Math.max(cur.maxY, hi);
+        cur.minGutter = Math.min(cur.minGutter, seg.gutterRight);
+        if (seg.isFirst) cur.maxStart = Math.max(cur.maxStart, seg.xStart);
+      }
+    }
+
+    const sources = [...bySource.values()];
+    if (sources.length === 1 && targetsInGroup.size <= 1) {
+      const only = sources[0]!;
+      const offset = lanesHint > 1 ? 16 : 14;
+      for (const seg of only.segs) {
+        segRail.set(seg, Math.round(only.minGutter - offset));
+      }
+      continue;
+    }
+
+    // Assign strictly ordered left-to-right rail indices so:
+    // 1. Disjoint Y intervals share a lane ONLY when `targetsInGroup.size <= 1`.
+    // 2. Whenever source A exits at `y = Y` (`[xStart, xRailA]`) and source B enters at `y = Y`
+    //    (`[xRailB, xEnd]`), `lane(A) < lane(B)` (`xRailA < xRailB`) so their horizontal stubs
+    //    never cross or overlap on `y = Y`.
+    const mustPrecede = new Map<number, Set<number>>();
+    const indegOrder = new Map<number, number>();
+    for (const src of sources) {
+      mustPrecede.set(src.u, new Set());
+      indegOrder.set(src.u, 0);
+    }
+    for (const a of sources) {
+      for (const b of sources) {
+        if (a.u === b.u) continue;
+        // `a` exits horizontally `[xStart, xRailA]` on `sa.y1`; `b` enters horizontally `[xRailB, xEnd]`
+        // on `sb.y2`. Require `lane(a) < lane(b)` (`xRailA < xRailB`) so `[xStart, xRailA]` stops
+        // before `[xRailB, xEnd]` begins!
+        const stubTouch = a.segs.some((sa) => b.segs.some((sb) => Math.abs(sa.y1 - sb.y2) < 2));
+        if (stubTouch && !mustPrecede.get(b.u)!.has(a.u)) {
+          mustPrecede.get(a.u)!.add(b.u);
+          indegOrder.set(b.u, (indegOrder.get(b.u) ?? 0) + 1);
+        }
+      }
+    }
+
+    const orderedSources: typeof sources = [];
+    const remaining = new Map(sources.map((s) => [s.u, s]));
+    while (remaining.size > 0) {
+      const ready = [...remaining.values()]
+        .filter((s) => (indegOrder.get(s.u) ?? 0) === 0)
+        .sort((a, b) => b.maxY - b.minY - (a.maxY - a.minY) || a.minY - b.minY || a.u - b.u);
+      const pick =
+        ready[0] ??
+        [...remaining.values()].sort(
+          (a, b) => b.maxY - b.minY - (a.maxY - a.minY) || a.minY - b.minY || a.u - b.u,
+        )[0]!;
+      remaining.delete(pick.u);
+      orderedSources.push(pick);
+      for (const succ of mustPrecede.get(pick.u)!) {
+        indegOrder.set(succ, Math.max(0, (indegOrder.get(succ) ?? 1) - 1));
+      }
+    }
+
+    const lanes: { minY: number; maxY: number }[][] = [];
+    const sourceLane = new Map<number, number>();
+    for (const src of orderedSources) {
+      let minAllowedLane = 0;
+      for (const [predU, succs] of mustPrecede) {
+        if (succs.has(src.u) && sourceLane.has(predU)) {
+          minAllowedLane = Math.max(minAllowedLane, sourceLane.get(predU)! + 1);
+        }
+      }
+      let placedLane = -1;
+      if (targetsInGroup.size <= 1) {
+        for (let l = minAllowedLane; l < lanes.length; l++) {
+          const clash = lanes[l]!.some((iv) =>
+            intervalsOverlap(src.minY, src.maxY, iv.minY, iv.maxY, 10),
+          );
+          if (!clash) {
+            placedLane = l;
+            lanes[l]!.push({ minY: src.minY, maxY: src.maxY });
+            break;
+          }
+        }
+      }
+      if (placedLane < 0) {
+        while (lanes.length < minAllowedLane) lanes.push([]);
+        placedLane = lanes.length;
+        lanes.push([{ minY: src.minY, maxY: src.maxY }]);
+      }
+      sourceLane.set(src.u, placedLane);
+    }
+
+    const laneCount = Math.max(1, lanes.length);
+    const minGutterRight = Math.min(...sources.map((s) => s.minGutter));
+    const adjacentStarts = sources
+      .map((s) => s.maxStart)
+      .filter((st) => Number.isFinite(st) && minGutterRight - st <= 90);
+    const localLeftBound =
+      adjacentStarts.length > 0 ? Math.max(...adjacentStarts) + 5 : minGutterRight - 44;
+    const rightAnchor = minGutterRight - (laneCount > 2 ? 7 : lanesHint > 1 ? 10 : 14);
+    const avail = Math.max(0, rightAnchor - localLeftBound);
+    const step = laneCount > 1 ? Math.min(8, Math.max(3, avail / (laneCount - 1))) : 0;
+
+    for (const src of sources) {
+      const laneIdx = sourceLane.get(src.u) ?? 0;
+      const xRail = Math.round((rightAnchor - (laneCount - 1 - laneIdx) * step) * 2) / 2;
+      for (const seg of src.segs) {
+        segRail.set(seg, xRail);
+      }
+    }
+  }
+
+  // Card-body obstacle safety check: verify no horizontal wire segment cuts across an unrelated
+  // card; if a long horizontal segment in a pure-SP layout ever touches a card, route it through
+  // the nearest open horizontal corridor above or below that card.
+  const cardBoxes = unit.slots.map((s) => {
+    const p = positions.get(s)!;
+    const sz = sizeOf(s);
+    return { slot: s, x1: p.x, x2: p.x + sz.w, y1: p.y, y2: p.y + sz.h };
+  });
+
+  const hitsCard = (x1: number, x2: number, y: number, u: number, v: number): boolean => {
+    const lo = Math.min(x1, x2);
+    const hi = Math.max(x1, x2);
+    if (hi - lo < 1) return false;
+    for (const c of cardBoxes) {
+      if (c.slot === u || c.slot === v) continue;
+      if (hi > c.x1 + 1 && lo < c.x2 - 1 && y >= c.y1 - 3 && y <= c.y2 + 3) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const findClearY = (x1: number, x2: number, preferredY: number, u: number, v: number): number => {
+    if (!hitsCard(x1, x2, preferredY, u, v)) return preferredY;
+    const lo = Math.min(x1, x2);
+    const hi = Math.max(x1, x2);
+    const candidates = new Set<number>();
+    for (const c of cardBoxes) {
+      if (c.slot === u || c.slot === v) continue;
+      if (hi > c.x1 + 1 && lo < c.x2 - 1) {
+        candidates.add(c.y1 - 6);
+        candidates.add(c.y2 + 6);
+      }
+    }
+    const sorted = [...candidates].sort(
+      (a, b) => Math.abs(a - preferredY) - Math.abs(b - preferredY) || a - b,
+    );
+    for (const cy of sorted) {
+      if (cy >= 4 && !hitsCard(x1, x2, cy, u, v)) return cy;
+    }
+    return sorted[0] ?? preferredY;
+  };
+
+  const routes: FlowUnitEdgeRoute[] = [];
+  for (const [u, v] of unit.edges) {
+    const key = `${u}>${v}`;
+    const segs = edgeSegments.get(key)!;
+    const first = segs[0]!;
+    const last = segs[segs.length - 1]!;
+    const pts: [number, number][] = [[first.xStart, first.y1]];
+
+    const pushPt = (x: number, y: number) => {
+      const prev = pts[pts.length - 1]!;
+      if (Math.abs(prev[0] - x) < 0.5 && Math.abs(prev[1] - y) < 0.5) return;
+      if (pts.length >= 2) {
+        const prev2 = pts[pts.length - 2]!;
+        if (
+          (Math.abs(prev2[0] - prev[0]) < 0.5 && Math.abs(prev[0] - x) < 0.5) ||
+          (Math.abs(prev2[1] - prev[1]) < 0.5 && Math.abs(prev[1] - y) < 0.5)
+        ) {
+          pts[pts.length - 1] = [x, y];
+          return;
+        }
+      }
+      pts.push([x, y]);
+    };
+
+    let primaryRail = Math.round((first.xStart + last.xEnd) / 2);
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i]!;
+      const curY = pts[pts.length - 1]![1];
+      const rawRail = segRail.get(seg) ?? seg.gutterRight - 14;
+      const xRail = Math.max(seg.xStart + 4, Math.min(seg.xEnd - 4, Math.round(rawRail)));
+      if (i === 0) primaryRail = xRail;
+
+      if (Math.abs(seg.y2 - curY) < 1 && !hitsCard(seg.xStart, seg.xEnd, curY, u, v)) {
+        pushPt(seg.xEnd, seg.y2);
+        continue;
+      }
+
+      const clearFirstH = !hitsCard(seg.xStart, xRail, curY, u, v);
+      const clearSecondH = !hitsCard(xRail, seg.xEnd, seg.y2, u, v);
+      if (clearFirstH && clearSecondH) {
+        pushPt(xRail, curY);
+        pushPt(xRail, seg.y2);
+        pushPt(seg.xEnd, seg.y2);
+      } else {
+        // Two-rail corridor detour (`xRailLeft -> corridorY -> xRailRight`) around intermediate cards.
+        const xRailLeft = Math.min(seg.xEnd - 8, seg.xStart + 12);
+        const xRailRight = Math.max(xRailLeft + 8, Math.min(seg.xEnd - 5, seg.gutterRight - 12));
+        const corridorY = findClearY(xRailLeft, xRailRight, (curY + seg.y2) / 2, u, v);
+        if (i === 0) primaryRail = xRailLeft;
+        pushPt(xRailLeft, curY);
+        pushPt(xRailLeft, corridorY);
+        pushPt(xRailRight, corridorY);
+        pushPt(xRailRight, seg.y2);
+        pushPt(seg.xEnd, seg.y2);
+      }
+    }
+
+    routes.push({
+      u,
+      v,
+      xStart: first.xStart,
+      y1: first.y1,
+      xRail: primaryRail,
+      y2: last.y2,
+      xTip: last.xTip,
+      points: pts,
+    });
+  }
+
+  return routes;
+}
+
+/**
+ * Computes exact `(x, y)` coordinates and collision-free orthogonal wire routes for all slots in
+ * a horizontal `FlowUnit`:
+ * - Pure Series-Parallel graphs keep skyline packing + swimlane L-void preservation.
+ * - Non-Series-Parallel DAGs switch to per-card Sugiyama column ranking + corridor dummy waypoints
+ *   so multi-column edges never stretch intermediate columns or pierce behind unrelated cards.
+ */
+export function layoutFlowUnit(
+  unit: FlowUnit,
+  slotSize: (slotIndex: number) => FlowSlotSize,
+  options?: { readonly seriesGap?: number; readonly branchGap?: number },
+): FlowUnitLayout {
+  const lanesHint = maxChannelLanes(unit);
+  const defaultSeriesGap = unit.branched ? 28 + Math.max(0, lanesHint - 1) * 9 : 20;
+  const seriesGap = options?.seriesGap ?? defaultSeriesGap;
+  const branchGap = options?.branchGap ?? 10;
+
+  const sizes = new Map<number, { w: number; h: number; anchorY: number }>();
+  for (const s of unit.slots) {
+    const raw = slotSize(s);
+    sizes.set(s, { w: raw.w, h: raw.h, anchorY: raw.anchorY ?? 18 });
+  }
+  const sizeOf = (s: number) => sizes.get(s) ?? { w: 0, h: 0, anchorY: 18 };
+
+  const pureSp = !unit.branched || isPureSpTree(unit.root, unit.edges);
+  let totalWidth: number;
+  let slotX: Map<number, number>;
+  let slotY: Map<number, number>;
+  let edgeWaypoints: Map<string, { col: number; x1: number; x2: number; y: number }[]> | undefined;
+
+  if (pureSp) {
+    const sp = placeSeriesParallelPositions(unit, sizeOf, seriesGap, branchGap);
+    totalWidth = sp.width;
+    slotX = sp.slotX;
+    slotY = sp.slotY;
+  } else {
+    const dag = placeLayeredDagPositions(unit, sizeOf, seriesGap, branchGap);
+    totalWidth = dag.width;
+    slotX = dag.slotX;
+    slotY = dag.slotY;
+    edgeWaypoints = dag.edgeWaypoints;
+  }
+
   const positions = new Map<number, { readonly x: number; readonly y: number }>();
   let finalHeight = 0;
   for (const s of unit.slots) {
@@ -865,173 +1806,6 @@ export function layoutFlowUnit(
     if (bottom > finalHeight) finalHeight = bottom;
   }
 
-  const routes: FlowUnitEdgeRoute[] = [];
-  if (unit.edges.length > 0) {
-    // 1. Exit port Y for each source `u`:
-    //    - Every multi-target fan-out (`outs.length > 1`) shares a single trunk exit port from
-    //      `u` (even when one of its targets also receives another edge `inDeg > 1`), clamped
-    //      toward its topmost target so the trunk cleanly sweeps top-to-bottom across all targets.
-    //    - Single-target tall source cards (`outs.length === 1 && h >= 120`) slide their side
-    //      exit port toward the target's anchor inside `[top + anchorY, bottom - 22]` so bottom
-    //      targets connect horizontally or with minimal vertical travel.
-    const edgeExitY = new Map<string, number>();
-    for (const [u, outs] of outList) {
-      const posU = positions.get(u)!;
-      const szU = sizeOf(u);
-      const minPortY = posU.y + szU.anchorY;
-      const maxPortY = Math.max(minPortY, posU.y + szU.h - 22);
-
-      if (outs.length > 1) {
-        const targetYs = outs.map((v) => positions.get(v)!.y + sizeOf(v).anchorY);
-        const minTargetY = Math.min(...targetYs);
-        const sharedY = szU.h >= 120 ? Math.round(clamp(minTargetY, minPortY, maxPortY)) : minPortY;
-        for (const v of outs) edgeExitY.set(`${u}>${v}`, sharedY);
-      } else if (szU.h >= 120) {
-        const v = outs[0]!;
-        const targetY = positions.get(v)!.y + sizeOf(v).anchorY;
-        edgeExitY.set(`${u}>${v}`, Math.round(clamp(targetY, minPortY, maxPortY)));
-      } else {
-        for (const v of outs) edgeExitY.set(`${u}>${v}`, minPortY);
-      }
-    }
-
-    // 2. Entry port Y per `(u, v)` edge:
-    //    When multiple sources merge into `v` (`ins.length >= 2`) inside a multi-target bipartite
-    //    unit (`lanesHint >= 2`) and `v`'s card is tall enough (`h >= 56`), stagger entry ports by
-    //    `8px` in source-Y order so horizontal and vertical incoming arrows never overlap on top
-    //    of each other. Standard single-target merges (`lanesHint === 1`) keep a single clean tip.
-    const edgeEntryY = new Map<string, number>();
-    for (const [v, ins] of inList) {
-      const posV = positions.get(v)!;
-      const szV = sizeOf(v);
-      const baseEntryY = posV.y + szV.anchorY;
-      if (ins.length <= 1 || lanesHint <= 1 || szV.h < 56) {
-        for (const u of ins) edgeEntryY.set(`${u}>${v}`, baseEntryY);
-        continue;
-      }
-      const sortedIns = [...ins].sort((a, b) => {
-        const ya = edgeExitY.get(`${a}>${v}`) ?? positions.get(a)!.y + sizeOf(a).anchorY;
-        const yb = edgeExitY.get(`${b}>${v}`) ?? positions.get(b)!.y + sizeOf(b).anchorY;
-        return ya - yb || a - b;
-      });
-      const step = 8;
-      const minEntry = posV.y + 14;
-      const maxEntry = Math.max(minEntry, posV.y + szV.h - 14);
-      sortedIns.forEach((u, idx) => {
-        const offset = Math.round((idx - (sortedIns.length - 1) / 2) * step);
-        const yEntry = clamp(baseEntryY + offset, minEntry, maxEntry);
-        edgeEntryY.set(`${u}>${v}`, yEntry);
-        // Re-snap a single-target tall source's side port to this exact entry Y so the wire
-        // stays a clean straight horizontal arrow (`dy = 0`) instead of a tiny 4px micro-jog.
-        const outsU = outList.get(u);
-        const szU = sizeOf(u);
-        if (outsU && outsU.length === 1 && szU.h >= 120) {
-          const posU = positions.get(u)!;
-          const minPortU = posU.y + szU.anchorY;
-          const maxPortU = Math.max(minPortU, posU.y + szU.h - 22);
-          edgeExitY.set(`${u}>${v}`, Math.round(clamp(yEntry, minPortU, maxPortU)));
-        }
-      });
-    }
-
-    interface PendingEdge {
-      readonly u: number;
-      readonly v: number;
-      readonly xStart: number;
-      readonly y1: number;
-      readonly y2: number;
-      readonly xTip: number;
-      readonly channelX: number;
-    }
-    const pending: PendingEdge[] = unit.edges.map(([u, v]) => {
-      const posU = positions.get(u)!;
-      const szU = sizeOf(u);
-      const posV = positions.get(v)!;
-      const xStart = posU.x + szU.w + 2;
-      const xTip = posV.x - 1;
-      const y1 = edgeExitY.get(`${u}>${v}`) ?? posU.y + szU.anchorY;
-      const y2 = edgeEntryY.get(`${u}>${v}`) ?? posV.y + sizeOf(v).anchorY;
-      const hasMultiOut = (outDeg.get(u) ?? 0) > 1;
-      const channelX = hasMultiOut ? (minTargetLeft.get(u) ?? posV.x) : posV.x;
-      return { u, v, xStart, y1, y2, xTip, channelX };
-    });
-
-    const channelSources = new Map<number, number[]>();
-    const channelTargets = new Map<number, Set<number>>();
-    const sourceSpan = new Map<string, { minY: number; maxY: number; maxStart: number }>();
-    for (const e of pending) {
-      const ch = Math.round(e.channelX);
-      let tset = channelTargets.get(ch);
-      if (!tset) {
-        tset = new Set();
-        channelTargets.set(ch, tset);
-      }
-      tset.add(e.v);
-      if (Math.abs(e.y2 - e.y1) < 1) continue;
-      const key = `${ch}:${e.u}`;
-      const lo = Math.min(e.y1, e.y2);
-      const hi = Math.max(e.y1, e.y2);
-      const prev = sourceSpan.get(key);
-      if (!prev) {
-        sourceSpan.set(key, { minY: lo, maxY: hi, maxStart: e.xStart });
-        channelSources.set(ch, [...(channelSources.get(ch) ?? []), e.u]);
-      } else {
-        prev.minY = Math.min(prev.minY, lo);
-        prev.maxY = Math.max(prev.maxY, hi);
-        prev.maxStart = Math.max(prev.maxStart, e.xStart);
-      }
-    }
-
-    const assignedRail = new Map<string, number>();
-    for (const [ch, sources] of channelSources) {
-      const targetsCount = channelTargets.get(ch)?.size ?? 0;
-      if (sources.length <= 1 || targetsCount <= 1) {
-        // When a channel also carries a horizontal direct wire from another source into one of
-        // its targets, shift the single vertical trunk slightly left (`ch - 18`) so the trunk
-        // stands clearly apart from the arrowhead tip.
-        const railOffset = lanesHint > 1 ? 18 : 14;
-        for (const u of sources) {
-          assignedRail.set(`${ch}:${u}`, ch - railOffset);
-        }
-        continue;
-      }
-      const sorted = [...sources].sort((a, b) => {
-        const sa = sourceSpan.get(`${ch}:${a}`)!;
-        const sb = sourceSpan.get(`${ch}:${b}`)!;
-        return sb.maxY - sb.minY - (sa.maxY - sa.minY) || sa.minY - sb.minY || a - b;
-      });
-      let maxStart = 0;
-      for (const u of sorted) {
-        const st = sourceSpan.get(`${ch}:${u}`)!.maxStart;
-        if (st > maxStart) maxStart = st;
-      }
-      const gutterLeft = maxStart + 7;
-      const gutterRight = ch - 11;
-      const avail = Math.max(0, gutterRight - gutterLeft);
-      const step = sorted.length > 1 ? Math.min(9, avail / (sorted.length - 1)) : 0;
-      const totalSpan = step * (sorted.length - 1);
-      const startRail = Math.round((gutterLeft + gutterRight - totalSpan) / 2);
-      sorted.forEach((u, idx) => {
-        assignedRail.set(`${ch}:${u}`, Math.round(startRail + idx * step));
-      });
-    }
-
-    for (const e of pending) {
-      const ch = Math.round(e.channelX);
-      const xEnd = Math.max(e.xStart + 1, e.xTip - 4.5);
-      const rawRail = assignedRail.get(`${ch}:${e.u}`) ?? ch - 14;
-      const xRail = Math.max(e.xStart + 2, Math.min(xEnd - 2, Math.round(rawRail)));
-      routes.push({
-        u: e.u,
-        v: e.v,
-        xStart: e.xStart,
-        y1: e.y1,
-        xRail,
-        y2: e.y2,
-        xTip: e.xTip,
-      });
-    }
-  }
-
+  const routes = routeUnitEdges(unit, positions, sizeOf, lanesHint, edgeWaypoints);
   return { width: totalWidth, height: finalHeight, positions, routes };
 }

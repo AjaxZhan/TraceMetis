@@ -1403,3 +1403,170 @@ test('trace helpers parse tool calls, unwrap Codex exec chunks, and detect Markd
   assert.equal(subagentResult.renderMarkdown, true);
   assert.equal(subagentResult.canToggleMarkdown, true);
 });
+
+test('non-SP horizontal flow layout routes multi-column wires through clean corridors without overlap or piercing', () => {
+  // 1. Minimal 5-node N-subgraph (`0->1->2`, `0->4`, `3->4`, `3->2`):
+  //    `3` has `inDeg === 0` and targets `4` (col 1) and `2` (col 2), while `0->4` and `3->2`
+  //    cross columns. No card may overlap, and no wire may pierce behind an intermediate card.
+  const nGraphUnits = buildFlowUnits(
+    5,
+    [
+      [0, 1],
+      [1, 2],
+      [0, 4],
+      [3, 4],
+      [3, 2],
+    ],
+    (i) => i,
+  );
+  assert.equal(nGraphUnits.length, 1);
+  const nUnit = nGraphUnits[0]!;
+  const nLayout = layoutFlowUnit(nUnit, () => ({ w: 320, h: 68, anchorY: 18 }));
+  assert.ok(nLayout.width <= 1150, `expected compact 3-column width, got ${nLayout.width}`);
+
+  // 2. Real-world 19-node non-SP DAG with a long parallel branch + multi-column skip edge (`5->6`):
+  //    Previously pre-merged `8..18` into a 3,653px column alongside single cards `2` and `3`,
+  //    routing `5->6` straight through `2` and `4` and floating `2->4` / `3->4` in mid-air.
+  const batch10Edges: [number, number][] = [
+    [0, 1],
+    [1, 2],
+    [1, 3],
+    [2, 4],
+    [3, 4],
+    [4, 6],
+    [5, 6],
+    [6, 7],
+    [1, 8],
+    [8, 9],
+    [9, 10],
+    [10, 11],
+    [11, 12],
+    [12, 13],
+    [13, 14],
+    [14, 15],
+    [15, 16],
+    [16, 17],
+    [17, 18],
+  ];
+  const batch10Units = buildFlowUnits(19, batch10Edges, (i) => i);
+  assert.equal(batch10Units.length, 1);
+  const b10Layout = layoutFlowUnit(batch10Units[0]!, () => ({ w: 332, h: 68, anchorY: 18 }));
+  // Node 4 (`g5`) sits immediately in column 3 (`x < 1200`), not stranded past the 11-step chain!
+  assert.ok(
+    b10Layout.positions.get(4)!.x < 1200,
+    `expected node 4 next to nodes 2 & 3, got x=${b10Layout.positions.get(4)!.x}`,
+  );
+  // Node 5 (`g6`, `inDeg === 0 -> 6`) is pulled right into node 4's column (`x === pos(4).x`)
+  // instead of sitting stranded in column 0 (`x === 0`) 4,000px away!
+  assert.equal(
+    b10Layout.positions.get(5)!.x,
+    b10Layout.positions.get(4)!.x,
+    'inDeg=0 source 5 is pulled into the column immediately preceding target 6',
+  );
+  // Aligned peer `2 -> 4` enters straight (`dy === 0`) without a micro-jog.
+  const r2to4 = b10Layout.routes.find((r) => r.u === 2 && r.v === 4)!;
+  assert.equal(r2to4.y1, r2to4.y2, 'aligned peer 2->4 enters straight without a micro-jog');
+
+  // 3. Seeded property fuzz across 300 random DAGs (mixed narrow/wide and short/tall cards):
+  //    Verify zero card overlaps, zero wire-card piercings, and zero non-shared colinear overlaps.
+  let seed = 42;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  for (let trial = 0; trial < 300; trial++) {
+    const n = 4 + Math.floor(rand() * 12);
+    const edges: [number, number][] = [];
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        if (rand() < 0.28) edges.push([i, j]);
+      }
+    }
+    const sizes = Array.from({ length: n }, () => ({
+      w: rand() < 0.15 ? 680 : 320,
+      h: [56, 68, 96, 180, 320][Math.floor(rand() * 5)]!,
+      anchorY: 18,
+    }));
+    for (const u of buildFlowUnits(n, edges, (i) => i)) {
+      if (!u.branched) continue;
+      const lay = layoutFlowUnit(u, (s) => sizes[s]!);
+
+      for (let i = 0; i < u.slots.length; i++) {
+        for (let j = i + 1; j < u.slots.length; j++) {
+          const a = u.slots[i]!;
+          const b = u.slots[j]!;
+          const pa = lay.positions.get(a)!;
+          const pb = lay.positions.get(b)!;
+          const sa = sizes[a]!;
+          const sb = sizes[b]!;
+          const ox = Math.min(pa.x + sa.w, pb.x + sb.w) - Math.max(pa.x, pb.x);
+          const oy = Math.min(pa.y + sa.h, pb.y + sb.h) - Math.max(pa.y, pb.y);
+          assert.ok(ox <= 0 || oy <= 0, `trial ${trial}: cards ${a} and ${b} overlap`);
+        }
+      }
+
+      const hSegs: { u: number; v: number; x1: number; x2: number; y: number }[] = [];
+      const vSegs: { u: number; v: number; x: number; y1: number; y2: number }[] = [];
+      for (const r of lay.routes) {
+        for (let k = 0; k < r.points.length - 1; k++) {
+          const [x1, y1] = r.points[k]!;
+          const [x2, y2] = r.points[k + 1]!;
+          if (Math.abs(y1 - y2) < 0.5 && Math.abs(x2 - x1) > 0.5) {
+            hSegs.push({ u: r.u, v: r.v, x1: Math.min(x1, x2), x2: Math.max(x1, x2), y: y1 });
+          } else if (Math.abs(x1 - x2) < 0.5 && Math.abs(y2 - y1) > 0.5) {
+            vSegs.push({ u: r.u, v: r.v, x: x1, y1: Math.min(y1, y2), y2: Math.max(y1, y2) });
+          }
+        }
+      }
+
+      for (const h of hSegs) {
+        for (const s of u.slots) {
+          if (s === h.u || s === h.v) continue;
+          const p = lay.positions.get(s)!;
+          const sz = sizes[s]!;
+          const pierces =
+            h.x2 > p.x + 1 && h.x1 < p.x + sz.w - 1 && h.y >= p.y && h.y <= p.y + sz.h;
+          assert.equal(pierces, false, `trial ${trial}: edge ${h.u}->${h.v} pierces card ${s}`);
+        }
+      }
+      for (const v of vSegs) {
+        for (const s of u.slots) {
+          if (s === v.u || s === v.v) continue;
+          const p = lay.positions.get(s)!;
+          const sz = sizes[s]!;
+          const pierces =
+            v.x > p.x + 1 && v.x < p.x + sz.w - 1 && v.y2 > p.y + 1 && v.y1 < p.y + sz.h - 1;
+          assert.equal(pierces, false, `trial ${trial}: vertical ${v.u}->${v.v} pierces card ${s}`);
+        }
+      }
+      for (let i = 0; i < hSegs.length; i++) {
+        for (let j = i + 1; j < hSegs.length; j++) {
+          const a = hSegs[i]!;
+          const b = hSegs[j]!;
+          if (a.u === b.u || (a.v === b.v && Math.abs(a.y - b.y) < 0.5)) continue;
+          const overlap =
+            Math.abs(a.y - b.y) < 2 && Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1) > 1;
+          assert.equal(
+            overlap,
+            false,
+            `trial ${trial}: horizontal wires ${a.u}->${a.v} and ${b.u}->${b.v} overlap on y=${a.y}`,
+          );
+        }
+      }
+      for (let i = 0; i < vSegs.length; i++) {
+        for (let j = i + 1; j < vSegs.length; j++) {
+          const a = vSegs[i]!;
+          const b = vSegs[j]!;
+          if (a.u === b.u || a.v === b.v) continue;
+          const overlap =
+            Math.abs(a.x - b.x) < 2 && Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1) > 1;
+          assert.equal(
+            overlap,
+            false,
+            `trial ${trial}: vertical rails ${a.u}->${a.v} and ${b.u}->${b.v} overlap on x=${a.x}`,
+          );
+        }
+      }
+    }
+  }
+});
