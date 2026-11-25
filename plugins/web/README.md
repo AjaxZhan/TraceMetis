@@ -223,7 +223,9 @@ Each committed batch is diffed against the frame on screen by goal ID.
 | Removed                         | A red ghost fades out where it was; the parent counts removals   |
 | Only new actions attributed     | The action counter ticks                                         |
 
-Effects play when a live batch arrives and when stepping through the timeline. With
+Effects play when a live batch arrives and when stepping through the timeline. The outlines and
+the counts on folded blocks fade once replay reaches the last batch or the analysis stops, so a
+finished tree reads plain. With
 `prefers-reduced-motion`, boxes appear without motion. The batch in flight is shown as a
 hatched segment on the timeline and an "Analyzing actions N–M…" indicator on the canvas.
 

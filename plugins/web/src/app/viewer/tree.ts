@@ -373,6 +373,13 @@ export class TreeView {
     else this.overlay.replaceChildren();
   }
 
+  /** Fades the change marks and counts on screen; the blocks keep their hue while effects end. */
+  fadeMarks() {
+    for (const element of this.layer.querySelectorAll('.mark-add, .mark-upd'))
+      element.classList.add('mark-out');
+    for (const badge of this.layer.querySelectorAll('.hot-badge')) badge.classList.add('out');
+  }
+
   private syncWires() {
     for (const group of this.pendingWires) {
       syncBranchedUnit(group);
@@ -511,7 +518,7 @@ export class TreeView {
     this.rowGoals = solveChildDirections({ roots, side, nodes: orientNodes });
   }
 
-  /** Blocks the shown frame added or changed stay marked until the next frame. */
+  /** Blocks the shown frame added or changed stay marked until the next frame or `fadeMarks`. */
   private mark(r: TreeRender, key: string): string {
     const change = r.changes.get(key);
     if (!change || !notable(change)) return '';

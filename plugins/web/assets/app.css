@@ -4272,7 +4272,8 @@ html:has(dialog.modal[open]) {
   border-style: dashed;
 }
 
-/* What the shown frame added (green) or changed (blue); cleared by the next frame. */
+/* What the shown frame added (green) or changed (blue); cleared by the next frame, and faded
+   once replay ends or the analysis stops. */
 .node.mark-add,
 .pill.mark-add {
   --mark: var(--ok);
@@ -4283,12 +4284,17 @@ html:has(dialog.modal[open]) {
   --mark: var(--run);
 }
 
-.node.mark-add,
-.node.mark-upd,
-.pill.mark-add,
-.pill.mark-upd {
+.node:where(.mark-add, .mark-upd):not(.mark-out),
+.pill:where(.mark-add, .mark-upd):not(.mark-out) {
   border-color: var(--mark);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--mark) 26%, transparent);
+}
+
+.node.mark-out,
+.pill.mark-out {
+  transition:
+    border-color 1.2s ease-out 0.8s,
+    box-shadow 1.2s ease-out 0.8s;
 }
 
 .node.sel {
@@ -4787,6 +4793,14 @@ html:has(dialog.modal[open]) {
 
 .head > .hot-badge {
   flex: none;
+}
+
+.hot-badge.out {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 1.2s ease-out 0.8s,
+    visibility 0s 2s;
 }
 
 .fold .hot-badge + .strip,

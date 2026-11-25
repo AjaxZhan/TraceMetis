@@ -66,6 +66,10 @@ export interface ViewerViewState {
 const detailState = (s: AnalysisSummary | undefined) =>
   `${s?.canRequestDetails}|${s?.state}|${s?.phase}`;
 
+/** The analysis may still commit frames. */
+const isLive = (s: AnalysisSummary | undefined) =>
+  !!s && ['running', 'watching', 'queued'].includes(s.state);
+
 const LEVELS: readonly Level[] = ['auto', 0, 1, 2, 3, 'all'];
 
 const LEVEL_TEXT: Record<string, { label: string; title: string; icon?: IconName }> = {
@@ -394,10 +398,12 @@ export class Viewer {
 
   setSummary(summary: AnalysisSummary) {
     const before = detailState(this.summary);
+    const ended = isLive(this.summary) && !isLive(summary);
     this.summary = summary;
     this.updateStatus();
     this.updateTimeline();
     if (detailState(summary) !== before) this.renderDetail();
+    if (ended && !this.playing && this.index === this.frames.length - 1) this.settle();
   }
 
   setPresentation(presentation: Presentation, pending: readonly string[] = []) {
@@ -442,6 +448,13 @@ export class Viewer {
       if (holder) this.hot.add(holder);
     }
     this.render(true, true, previous);
+  }
+
+  /** No frame follows the shown one, so what it changed stops being news. */
+  private settle() {
+    if (!this.changes.size) return;
+    this.changes = new Map();
+    this.tree.fadeMarks();
   }
 
   private matches(model: TreeModel): Set<string> | undefined {
@@ -811,6 +824,7 @@ export class Viewer {
       if (this.index >= this.frames.length - 1) {
         this.pause();
         if (this.source.live) this.following = true;
+        this.settle();
         this.updateTimeline();
         return;
       }
@@ -1025,10 +1039,7 @@ export class Viewer {
       index: this.index,
       observed: Math.max(this.actions.length, this.summary?.observedActions ?? 0),
       analyzing: this.summary?.analyzing,
-      live:
-        this.source.live &&
-        !!this.summary &&
-        ['running', 'watching', 'queued'].includes(this.summary.state),
+      live: this.source.live && isLive(this.summary),
       following: this.following,
       playing: this.playing,
       speed: this.speed,
