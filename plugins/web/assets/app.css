@@ -1499,11 +1499,11 @@ button.health-state:hover {
   font-size: 12.5px;
 }
 
-.home-side .engine-row:not(.add, :has(.light.ok)) {
+.home-side .engine-row:not(.add, .unchecked, :has(.light.ok)) {
   color: var(--muted);
 }
 
-.home-side .engine-row:not(.add, :has(.light.ok)) .engine-badge {
+.home-side .engine-row:not(.add, .unchecked, :has(.light.ok)) .engine-badge {
   opacity: 0.55;
   filter: grayscale(1);
 }

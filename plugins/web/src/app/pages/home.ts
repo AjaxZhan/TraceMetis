@@ -214,7 +214,7 @@ function engineRow(option: ConfigOption, entry: HealthEntry | undefined): HTMLEl
   const name = known?.name ?? option.label;
   return h(
     'div',
-    { class: 'engine-row', title: option.description },
+    { class: entry ? 'engine-row' : 'engine-row unchecked', title: option.description },
     h(
       'span',
       { class: 'engine-badge' },
@@ -233,7 +233,6 @@ function engineRow(option: ConfigOption, entry: HealthEntry | undefined): HTMLEl
               title:
                 'TraceMetis cannot check this agent’s login; an analysis that uses it will tell.',
             },
-            h('span', { class: 'light' }),
             'No login check',
           ),
       entry?.state === 'down' &&
@@ -518,7 +517,10 @@ export const homePage: Page = (container, ctx) => {
     );
     const engines = agents.length + (config?.providers.length ?? 0);
     const ready = engineList.querySelectorAll('.light.ok').length;
-    engineReady.textContent = `${ready} of ${plural(engines, 'engine')} ready`;
+    const unchecked = engineList.querySelectorAll('.engine-row.unchecked').length;
+    engineReady.textContent =
+      `${ready} of ${plural(engines - unchecked, 'engine')} ready` +
+      (unchecked ? ` · ${unchecked} not checked` : '');
   }
 
   async function scan() {
