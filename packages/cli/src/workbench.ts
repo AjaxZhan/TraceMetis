@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { appendFile, mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { diskSize } from '@tracemetis/local-store';
+import { wantsDetail } from '@tracemetis/presentation';
 import type { Action, GoalSnapshot, TraceEvent } from '@tracemetis/runtime';
 import {
   extractSubagents,
@@ -29,6 +30,8 @@ import {
   type DetailRequest,
   type AgentModelsRequest,
   type AgentModelsResult,
+  type AgentTestRequest,
+  type AgentTestResult,
   type DiscoverModelsRequest,
   type DiscoverModelsResult,
   type ConfigView,
@@ -58,7 +61,8 @@ import {
   type AnalysisFiles,
   type PresentationState,
 } from './analysis-files.js';
-import { resolveAgents } from './agents.js';
+import { resolveAgents, type AgentOverrides } from './agents.js';
+import { agentTargets, pingAgent, type AgentTester } from './connectivity.js';
 import { completePath } from './paths.js';
 import {
   DEFAULT_CONCURRENCY,
@@ -124,6 +128,8 @@ export interface WorkbenchOptions {
   readonly health?: HealthProbes;
   /** Replaces asking the agents themselves which models their logins offer. */
   readonly agentModels?: AgentModelLister;
+  /** Replaces sending each agent and model a short message in a connectivity test. */
+  readonly testAgent?: AgentTester;
 }
 
 /** A followed session continues at once with this many new actions, the default batch minimum. */
@@ -156,54 +162,61 @@ interface AnalysisRecord {
   readonly subagentId?: string;
 }
 
-/** Flags of `tracemetis analyze` for choices made in the start dialog. */
-function agentArgs(config: UserConfig, choices: AgentChoices | undefined): string[] {
-  if (choices === undefined) return [];
+const AGENT_FIELDS = ['client', 'provider', 'model', 'effort'] as const;
+
+/** Choices made in the start dialog, over the saved settings; they must resolve with them. */
+function overridesOf(config: UserConfig, choices: AgentChoices): AgentOverrides {
   if (!choices || typeof choices !== 'object' || !choices.agent || !choices.stages)
     throw new HostError('Expected agent choices with agent and stages');
-  const args: string[] = [];
-  const add = (prefix: string, setting: AgentSetting | undefined, where: string) => {
+  const check = (setting: AgentSetting | undefined, where: string) => {
     if (setting === undefined) return;
     if (!setting || typeof setting !== 'object') throw new HostError(`Invalid choice for ${where}`);
-    for (const field of ['client', 'provider', 'model', 'effort'] as const) {
+    for (const field of AGENT_FIELDS) {
       const value = setting[field];
       if (value !== undefined && (typeof value !== 'string' || /[\r\n\0]/u.test(value)))
         throw new HostError(`Invalid ${field} for ${where}`);
     }
-    const { client, provider, model, effort } = setting;
-    if (provider && !Object.hasOwn(config.providers, provider))
-      throw new HostError(`${where}: provider “${provider}” is not defined`);
-    if (client) args.push(`--${prefix}agent`, client);
-    if (provider) args.push(`--${prefix}provider`, provider);
-    if (model) args.push(`--${prefix}model`, model);
-    if (effort) args.push(`--${prefix}effort`, effort);
+    if (setting.provider && !Object.hasOwn(config.providers, setting.provider))
+      throw new HostError(`${where}: provider “${setting.provider}” is not defined`);
   };
-  add('', choices.agent, 'the default');
+  check(choices.agent, 'the default');
   for (const [stage, setting] of Object.entries(choices.stages)) {
     if (!STAGES.some((s) => s === stage)) throw new HostError('Unknown stage ' + stage);
-    add(stage + '-', setting, stage);
+    check(setting, stage);
   }
-  const pick = (setting: AgentSetting | undefined) => ({
-    ...(setting?.client ? { client: setting.client } : {}),
-    ...(setting?.provider ? { provider: setting.provider } : {}),
-    ...(setting?.model ? { model: setting.model } : {}),
-    ...(setting?.effort ? { effort: setting.effort } : {}),
-  });
+  const pick = (setting: AgentSetting | undefined) =>
+    Object.fromEntries(AGENT_FIELDS.flatMap((f) => (setting?.[f] ? [[f, setting[f]]] : [])));
+  const overrides: AgentOverrides = {
+    default: pick(choices.agent),
+    ...Object.fromEntries(STAGES.map((s) => [s, pick(choices.stages[s])])),
+  };
   try {
-    resolveAgents(config, {
-      default: pick(choices.agent),
-      ...Object.fromEntries(STAGES.map((s) => [s, pick(choices.stages[s])])),
-    });
+    resolveAgents(config, overrides);
   } catch (error) {
     throw new HostError((error as Error).message);
   }
-  return args;
+  return overrides;
+}
+
+/** Flags of `tracemetis analyze` for choices made in the start dialog. */
+function agentArgs(config: UserConfig, choices: AgentChoices | undefined): string[] {
+  if (choices === undefined) return [];
+  const overrides = overridesOf(config, choices);
+  const flags = { client: 'agent', provider: 'provider', model: 'model', effort: 'effort' };
+  return (['default', ...STAGES] as const).flatMap((layer) =>
+    AGENT_FIELDS.flatMap((field) => {
+      const value = overrides[layer]?.[field];
+      return value ? [`--${layer === 'default' ? '' : layer + '-'}${flags[field]}`, value] : [];
+    }),
+  );
 }
 
 interface Job {
   readonly id: string;
   readonly args: readonly string[];
   readonly live: boolean;
+  /** It only writes detail cards of a finished tree; more can be asked for meanwhile. */
+  readonly details: boolean;
   /** Complete analyses that may run while this one starts, when its batch chose a number. */
   readonly limit?: number;
   readonly controller: AbortController;
@@ -228,6 +241,8 @@ interface Tracked {
   presentation?: { key: string; value: PresentationState };
   subagentCache?: { key: string; resolved: readonly ResolvedSubagent[] };
   subagentCounts?: Map<string, number>;
+  /** Detail cards asked for while others are written; the next run writes them. */
+  moreDetails?: readonly string[] | 'all';
 }
 
 const LOG_LINES = 2000;
@@ -291,6 +306,8 @@ export class Workbench implements WebHost {
   private following: Promise<void> | undefined;
   private listTimer: NodeJS.Timeout | undefined;
   private closed = false;
+  /** Aborted on close, which stops connectivity tests. */
+  private readonly lifetime = new AbortController();
   private focus: string | undefined;
 
   private library: SessionLibrary | undefined;
@@ -348,6 +365,7 @@ export class Workbench implements WebHost {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.lifetime.abort();
     this.stopObserving?.();
     clearInterval(this.timer);
     clearTimeout(this.listTimer);
@@ -792,6 +810,30 @@ export class Workbench implements WebHost {
     return discoverAgentModels(request, this.options.agentModels ?? listOwnModels);
   }
 
+  async testAgents(request: AgentTestRequest): Promise<AgentTestResult> {
+    this.requireLibrary();
+    const config = await readConfig(this.options.configPath);
+    let resolved;
+    try {
+      resolved = resolveAgents(
+        config,
+        request.agents === undefined ? {} : overridesOf(config, request.agents),
+      );
+    } catch (error) {
+      throw error instanceof HostError ? error : new HostError((error as Error).message);
+    }
+    const targets = agentTargets(resolved);
+    if (request.dryRun) return { dryRun: true, entries: targets.map((t) => t.target) };
+    const test = this.options.testAgent ?? pingAgent;
+    const entries = await Promise.all(
+      targets.map(async ({ target, choice }) => ({
+        ...target,
+        outcome: await test(choice, resolved.services, this.lifetime.signal),
+      })),
+    );
+    return { dryRun: false, entries };
+  }
+
   /* Analyses */
 
   private async loadRegistry(): Promise<void> {
@@ -901,7 +943,7 @@ export class Workbench implements WebHost {
         ? { language: files?.manifest?.language ?? record.language }
         : {}),
       managed: !!job,
-      ...(this.library && !job && !files?.active && treeFinished(files)
+      ...(this.library && (job ? job.details : !files?.active) && treeFinished(files)
         ? { canRequestDetails: true }
         : {}),
       ...(this.stored(record.directory) ? { stored: true } : {}),
@@ -1069,7 +1111,7 @@ export class Workbench implements WebHost {
     this.limitFrom(config);
     const chosen = agentArgs(config, request.agents);
     const language = request.language ?? config.language ?? 'en';
-    const details: DetailsSetting = (request.details ?? config.details !== 'none') ? 'all' : 'none';
+    const details: DetailsSetting = (request.details ?? config.details === 'all') ? 'all' : 'none';
     const started: AnalysisSummary[] = [];
     for (const entry of entries) {
       const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
@@ -1227,6 +1269,7 @@ export class Workbench implements WebHost {
       id: t.record.id,
       args,
       live: args.includes('--watch'),
+      details: args.includes('--details-only'),
       ...(limit === undefined ? {} : { limit }),
       controller: new AbortController(),
       state: 'queued',
@@ -1283,20 +1326,20 @@ export class Workbench implements WebHost {
         );
       } finally {
         this.jobs.delete(job.id);
-        if (code !== 0 && code !== 130) {
-          t.lastError =
-            t.log.findLast((line) => line.startsWith('TraceMetis: '))?.slice(12) ??
-            `The analysis stopped with exit code ${code}; see its log.`;
-          if (!(await readAnalysisFiles(t.record.directory)).manifest) {
-            t.record = { ...t.record, error: t.lastError };
-            await this.saveRecord(t.record).catch(() => {});
-          }
+        const error =
+          code !== 0 && code !== 130
+            ? (t.log.findLast((line) => line.startsWith('TraceMetis: '))?.slice(12) ??
+              `The analysis stopped with exit code ${code}; see its log.`)
+            : undefined;
+        if (error) t.lastError = error;
+        // What follows this run starts before the analysis is shown as ended.
+        if (!this.closed) job.then?.();
+        if (error && !(await readAnalysisFiles(t.record.directory)).manifest) {
+          t.record = { ...t.record, error };
+          await this.saveRecord(t.record).catch(() => {});
         }
         await this.changed(t).catch(() => {});
-        if (!this.closed) {
-          job.then?.();
-          this.pump();
-        }
+        if (!this.closed) this.pump();
       }
     })();
     this.running.add(task);
@@ -1318,6 +1361,10 @@ export class Workbench implements WebHost {
     switch (action) {
       case 'cancel':
         if (!job) throw new HostError('The analysis is not running', 409);
+        if (job.details) {
+          delete t.moreDetails;
+          delete job.then;
+        }
         if (job.state === 'queued') {
           this.queue.splice(this.queue.indexOf(job), 1);
           this.jobs.delete(id);
@@ -1393,7 +1440,8 @@ export class Workbench implements WebHost {
         'Ask for detail cards in the TraceMetis service, or run tracemetis analyze --resume --details-only.',
         501,
       );
-    if (this.jobs.has(id) || t.files?.active)
+    const job = this.jobs.get(id);
+    if (job ? !job.details : t.files?.active)
       throw new HostError('The analysis is running; ask for detail cards once it has stopped', 409);
     if (!treeFinished(t.files))
       throw new HostError(
@@ -1414,12 +1462,30 @@ export class Workbench implements WebHost {
         throw new HostError('Unknown block ' + String(unknown) + ' in the latest tree', 404);
       ids = [...new Set(targets)];
     } else throw new HostError('Expected "all" or a list of goal and constraint IDs');
-    this.enqueue(t, [
-      ...this.arguments(t, 'details'),
-      ...ids.flatMap((target) => ['--details', target]),
-    ]);
+    if (job) {
+      // The run in progress keeps its cards to itself; the next one writes the rest.
+      const writing = job.args.filter((_, i) => job.args[i - 1] === '--details');
+      const more = writing.includes('all') ? [] : ids.filter((x) => !writing.includes(x));
+      const queued = t.moreDetails;
+      if (more.length)
+        t.moreDetails =
+          more.includes('all') || queued === 'all'
+            ? 'all'
+            : [...new Set([...(queued ?? []), ...more])];
+      if (t.moreDetails) job.then ??= () => this.writeDetails(t);
+    } else this.writeDetails(t, ids);
     await this.changed(t);
     return t.summary!;
+  }
+
+  /** Writes the detail cards of `ids`, else those asked for while the last run wrote others. */
+  private writeDetails(t: Tracked, ids = t.moreDetails) {
+    delete t.moreDetails;
+    if (!ids || this.closed) return;
+    this.enqueue(t, [
+      ...this.arguments(t, 'details'),
+      ...(ids === 'all' ? ['all'] : ids).flatMap((target) => ['--details', target]),
+    ]);
   }
 
   async cleanUp(request: CleanUpRequest): Promise<CleanUpResult> {
@@ -1631,9 +1697,23 @@ export class Workbench implements WebHost {
     const progress = await t.reader.read(false);
     const input = await t.reader.latestInput();
     const last = progress.frames.at(-1);
-    const shown: PresentationState = last
+    let shown: PresentationState = last
       ? await this.presentation(t, last.snapshot)
       : { pending: [], skipped: [] };
+    // Cards this service writes now or next count as pending before the run records them.
+    const job = this.jobs.get(id);
+    const writing = [
+      ...(job?.details ? job.args.filter((_, i) => job.args[i - 1] === '--details') : []),
+      ...(t.moreDetails === 'all' ? ['all'] : (t.moreDetails ?? [])),
+    ];
+    if (last && writing.length) {
+      const asked = writing.includes('all') ? () => true : wantsDetail(last.snapshot, writing);
+      shown = {
+        ...shown,
+        pending: [...shown.pending, ...shown.skipped.filter(asked)],
+        skipped: shown.skipped.filter((id) => !asked(id)),
+      };
+    }
     const resolved = await this.resolvedSubagents(t, progress.actions, input.events);
     const subagents = this.subagentSummaries(t, resolved);
     return {

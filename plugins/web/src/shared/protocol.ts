@@ -243,7 +243,10 @@ export interface AnalysisSummary {
   readonly language?: Language;
   /** This service process runs it and can stop it. */
   readonly managed: boolean;
-  /** Its tree is finished and nothing runs it, so detail cards can be asked for now. */
+  /**
+   * Its tree is finished and nothing runs it, or a run of this service writes its detail cards,
+   * so cards can be asked for now; those asked for while others are written come next.
+   */
   readonly canRequestDetails?: boolean;
   /** Its files are in the work directory, so deleting it removes them too. */
   readonly stored?: boolean;
@@ -363,10 +366,54 @@ export interface StartAnalysesRequest {
 
 /**
  * Detail cards to write for a finished tree: `all` for every block, also in later batches, or
- * the goal and constraint IDs of some blocks. Cards asked for before are kept.
+ * the goal and constraint IDs of some blocks, of which only those are written. Cards asked for
+ * before are kept.
  */
 export interface DetailRequest {
   readonly targets: 'all' | readonly string[];
+}
+
+/** An agent and model that analyses run some stages on. */
+export interface AgentTarget {
+  readonly client: string;
+  readonly provider?: string;
+  /** Absent: the agent's own default model. */
+  readonly model?: string;
+  /** In pipeline order. */
+  readonly stages: readonly AnalysisStage[];
+}
+
+/** How an agent and model answered a short message. */
+export interface AgentTestOutcome {
+  readonly ok: boolean;
+  /** The start of the answer. */
+  readonly reply?: string;
+  /** The model the backend reported, when it differs from or fills in the requested one. */
+  readonly reportedModel?: string;
+  readonly elapsedMs: number;
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+  readonly error?: string;
+}
+
+export interface AgentTestEntry extends AgentTarget {
+  /** Absent in a dry run. */
+  readonly outcome?: AgentTestOutcome;
+}
+
+/**
+ * Sends a short message to each distinct agent and model of the stages, to see that they
+ * answer: those of `agents` over the saved settings, else of the saved settings. `dryRun` only
+ * lists them.
+ */
+export interface AgentTestRequest {
+  readonly agents?: AgentChoices;
+  readonly dryRun?: boolean;
+}
+
+export interface AgentTestResult {
+  readonly dryRun: boolean;
+  readonly entries: readonly AgentTestEntry[];
 }
 
 /** An analysis taken off the list; `removedFiles` is false when its files were kept. */
@@ -378,7 +425,7 @@ export interface DeletedAnalysis {
 /** Languages the reader text of an analysis is written in. */
 export type Language = 'en' | 'zh';
 
-/** Whether new analyses write every block's detail card (`all`) or only those asked for. */
+/** Whether new analyses write every block's detail card (`all`) or only those asked for (`none`). */
 export type DetailsSetting = 'all' | 'none';
 
 /** The colors of the pages: `auto` follows the system. */
@@ -476,8 +523,11 @@ export type Budgets = Readonly<
   Partial<Record<BudgetName, Readonly<Partial<Record<BudgetField, number>>>>>
 >;
 
-/** `scan` counts session logs converted together, `analyses` complete analyses run together. */
-export type ConcurrencyName = 'scan' | 'analyses';
+/**
+ * `scan` counts session logs converted together, `analyses` complete analyses run together,
+ * `details` the detail cards one analysis writes together.
+ */
+export type ConcurrencyName = 'scan' | 'analyses' | 'details';
 export type Concurrency = Readonly<Partial<Record<ConcurrencyName, number>>>;
 
 /**
@@ -526,7 +576,7 @@ export interface ConfigView {
   readonly prefill?: Prefill;
   /** Default language of new analyses; unset means English. */
   readonly language?: Language;
-  /** Whether new analyses write detail cards by default; unset means `all`. */
+  /** Whether new analyses write detail cards by default; unset means `none`. */
   readonly details?: DetailsSetting;
   /** The choices of the last analysis started from this service, if any. */
   readonly lastUsed?: AgentChoices;

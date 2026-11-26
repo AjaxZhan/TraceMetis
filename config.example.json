@@ -29,6 +29,6 @@
   "budgets": {
     "presentation": { "maxInputTokens": 12000000 }
   },
-  "concurrency": { "scan": 8, "analyses": 2 },
+  "concurrency": { "scan": 8, "analyses": 2, "details": 2 },
   "scan": { "days": 30, "moreActionsThan": 1, "agents": ["claude-code", "codex", "cursor"] }
 }

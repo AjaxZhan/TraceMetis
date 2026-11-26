@@ -16,7 +16,9 @@ const CLIENTS: Readonly<Record<string, string>> = {
   antigravity: 'Antigravity',
 };
 
-const SHORT: Readonly<Record<AnalysisStage, string>> = {
+export const clientName = (client: string) => CLIENTS[client] ?? client;
+
+export const SHORT: Readonly<Record<AnalysisStage, string>> = {
   label: 'Grouping',
   organize: 'Organizing',
   name: 'Naming',
@@ -28,7 +30,7 @@ export function agentText(u: AgentUsage): string {
   const model = u.model ?? u.reportedModel ?? 'default model';
   const extra = [u.provider, u.effort && `${u.effort} effort`].filter(Boolean).join(', ');
   const reported = u.model && u.reportedModel ? ` → ${u.reportedModel}` : '';
-  return `${CLIENTS[u.client] ?? u.client} · ${model}${reported}${extra ? ` (${extra})` : ''}`;
+  return `${clientName(u.client)} · ${model}${reported}${extra ? ` (${extra})` : ''}`;
 }
 
 /** The stages of each distinct agent and model, in the order the stages run. */

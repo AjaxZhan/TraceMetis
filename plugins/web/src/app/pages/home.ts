@@ -11,6 +11,7 @@ import {
 } from '../../shared/protocol.js';
 import { api } from '../api.js';
 import type { AppContext, Page } from '../app.js';
+import { availabilityTest } from '../connectivity.js';
 import { h, modal, plural, relative, replace, stamp, toast } from '../dom.js';
 import { agentAction, healthButton, recheck, recheckAll } from '../health.js';
 import { icon } from '../icons.js';
@@ -478,6 +479,18 @@ export const homePage: Page = (container, ctx) => {
         ),
         engineReady,
         engineList,
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'button small home-test',
+            title:
+              'Send the agents and models your settings choose a short message, to check that they answer; uses a very small number of tokens, after you confirm',
+            onclick: () => availabilityTest(),
+          },
+          icon('plug'),
+          'Availability test',
+        ),
       ),
     ),
   );

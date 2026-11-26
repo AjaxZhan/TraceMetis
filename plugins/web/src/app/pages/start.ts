@@ -8,7 +8,8 @@ import {
 } from '../../shared/protocol.js';
 import { api } from '../api.js';
 import type { AppContext } from '../app.js';
-import { bytes, compact, h, modal, plural, toast, type Child } from '../dom.js';
+import { agentTestList, agentTestSummary, planAgentTest, runAgentTest } from '../connectivity.js';
+import { bytes, compact, h, modal, plural, replace, toast, type Child } from '../dom.js';
 import { explainError } from '../errors.js';
 import { iconic } from '../icons.js';
 import { helpTip } from '../tooltip.js';
@@ -267,8 +268,36 @@ function chooseAgents(
         ),
       ),
     );
-  // Settings say whether to write the detail cards; without a choice there, they are written.
-  const detailsBox = h('input', { type: 'checkbox', checked: true });
+  // Settings say whether to write the detail cards; without a choice there, they are not.
+  const detailsBox = h('input', { type: 'checkbox' });
+  const testTitle =
+    'Send each agent and model chosen above a short message, to check that it answers before the analysis starts; uses a very small number of tokens';
+  const test = h(
+    'button',
+    { type: 'button', class: 'button quiet', disabled: true, title: testTitle },
+    'Connectivity test',
+  );
+  const testResults = h('div');
+  const stale = h(
+    'p',
+    { class: 'agent-test-stale', hidden: true },
+    'The choices above changed since this test; test again to check them.',
+  );
+  const testSection = h(
+    'section',
+    { class: 'start-section', hidden: true },
+    h(
+      'div',
+      { class: 'start-head' },
+      h('h3', null, 'Connectivity test'),
+      h('span', { class: 'muted' }, 'A short message to each agent and model of this analysis'),
+    ),
+    stale,
+    testResults,
+  );
+  let testing = false;
+  /** The choices the shown results are for. */
+  let tested: string | undefined;
   const checked = () => {
     const problem = picker?.problem();
     start.disabled = !picker || !!problem;
@@ -277,12 +306,15 @@ function chooseAgents(
       (live
         ? 'Start building the tree now and keep adding to it while the agent works'
         : 'Start the analysis with these agents; it runs in the background');
+    test.disabled = !picker || !!problem || testing;
+    test.title = problem ?? testTitle;
+    stale.hidden = !picker || tested === undefined || tested === JSON.stringify(picker.value());
   };
   const show = (view: ConfigView) => {
     if (!picker) {
       picker = agentPicker(prefilled(view), checked);
       agents.replaceChildren(picker.element);
-      detailsBox.checked = view.details !== 'none';
+      detailsBox.checked = view.details === 'all';
       prefill.textContent =
         (view.prefill ?? 'last') === 'last' && view.lastUsed
           ? 'Prefilled from your last analysis'
@@ -364,6 +396,7 @@ function chooseAgents(
         ),
         languageChoices,
       ),
+      testSection,
       h(
         'div',
         { class: 'start-foot' },
@@ -395,6 +428,7 @@ function chooseAgents(
             },
             'Cancel',
           ),
+          test,
           start,
         ),
       ),
@@ -407,6 +441,32 @@ function chooseAgents(
       onClose: off,
     },
   );
+  test.addEventListener('click', () => {
+    if (!picker) return;
+    const choices = picker.value();
+    testing = true;
+    tested = undefined;
+    checked();
+    replace(test, h('span', { class: 'spinner' }), 'Testing…');
+    testSection.hidden = false;
+    replace(testResults, h('p', { class: 'muted' }, 'Finding the agents and models…'));
+    void (async () => {
+      try {
+        const plan = await planAgentTest(choices);
+        replace(testResults, agentTestList(plan.entries, true));
+        testSection.scrollIntoView({ block: 'nearest' });
+        const result = await runAgentTest(choices);
+        tested = JSON.stringify(choices);
+        replace(testResults, agentTestList(result.entries), agentTestSummary(result.entries));
+      } catch (error) {
+        replace(testResults, h('p', { class: 'warn' }, (error as Error).message));
+      } finally {
+        testing = false;
+        replace(test, 'Connectivity test');
+        checked();
+      }
+    })();
+  });
   start.addEventListener('click', async () => {
     if (!picker) return;
     start.disabled = true;

@@ -30,12 +30,12 @@ import {
 import { documentFacts } from '@tracemetis/trajectory';
 import { renderExport } from '@tracemetis/web';
 import { writeJson, writeText } from './goal-run.js';
-import { budgetOf, readConfig, type UserConfig } from './config.js';
+import { budgetOf, concurrencyOf, readConfig, type UserConfig } from './config.js';
 import { resolveAgents, type AgentChoice } from './agents.js';
 import type { CliOutput } from './index.js';
 
 const usage =
-  'Usage: tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl> --out <presentation.json> --run-dir <directory> [--html <session.html>] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--source-dir <directory>] [--agent claude|codex|pi|cursor|codebuddy|antigravity] [--provider <name>] [--model <model>] [--effort low|medium|high] [--concurrency 3] [--language en|zh] [--details <goal or constraint ID>]... [--no-details] [--state-dir <directory>] [--resume] [--retry-output-tokens <limit>]\n\nEvery node gets a detail card unless --details names the ones that do; --no-details writes none. --source-dir is the working directory of the agent, which shortens the file paths in the detail material.\n';
+  'Usage: tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl> --out <presentation.json> --run-dir <directory> [--html <session.html>] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--source-dir <directory>] [--agent claude|codex|pi|cursor|codebuddy|antigravity] [--provider <name>] [--model <model>] [--effort low|medium|high] [--concurrency 2] [--language en|zh] [--details <goal or constraint ID>]... [--no-details] [--state-dir <directory>] [--resume] [--retry-output-tokens <limit>]\n\nEvery node gets a detail card unless --details names the ones that do; --no-details writes none. Cards written by an earlier run stay while their node is unchanged. --concurrency cards are written at once: the saved "concurrency.details" setting by default, else 2. --source-dir is the working directory of the agent, which shortens the file paths in the detail material.\n';
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 async function jsonl(path: string): Promise<unknown[]> {
   return (await readFile(path, 'utf8'))
@@ -81,7 +81,7 @@ export async function runPresentation(
           provider: { type: 'string' },
           model: { type: 'string' },
           effort: { type: 'string' },
-          concurrency: { type: 'string', default: '3' },
+          concurrency: { type: 'string' },
           'retry-output-tokens': { type: 'string' },
           resume: { type: 'boolean' },
           language: { type: 'string' },
@@ -146,7 +146,7 @@ export async function runPresentation(
     const options = displayPlugin.parseConfig({
       model,
       directory: join(directory, 'display'),
-      concurrency: Number(v.concurrency),
+      concurrency: Number(v.concurrency ?? concurrencyOf(config).details),
       ...(v['retry-output-tokens'] ? { retryOutputTokens: Number(v['retry-output-tokens']) } : {}),
     });
     // Validate the entire source before making paid calls or reserving an audit directory.

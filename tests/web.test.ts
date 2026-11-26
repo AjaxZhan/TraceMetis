@@ -29,6 +29,7 @@ import {
   type AnalysisSummary,
   type CleanUpRequest,
   type DetailRequest,
+  type AgentTestRequest,
   type HealthTarget,
   type HostEvent,
   type OrientNodeInput,
@@ -207,6 +208,7 @@ function fakeHost() {
     checked: (HealthTarget | undefined)[];
     listed: string[];
     details: [string, DetailRequest][];
+    tests: AgentTestRequest[];
     deleted: string[];
     theme: Theme;
     actionDetails: [string, number][];
@@ -222,6 +224,7 @@ function fakeHost() {
     checked: [],
     listed: [],
     details: [],
+    tests: [],
     deleted: [],
     theme: 'auto',
     actionDetails: [],
@@ -352,6 +355,16 @@ function fakeHost() {
     async agentModels({ client }) {
       state.listed.push(client);
       return { models: [{ id: 'opus', name: 'Opus', isDefault: true }] };
+    },
+    async testAgents(request) {
+      state.tests.push(request);
+      const target = { client: 'claude', model: 'opus', stages: ['label' as const] };
+      return {
+        dryRun: !!request.dryRun,
+        entries: [
+          request.dryRun ? target : { ...target, outcome: { ok: true, reply: 'OK', elapsedMs: 5 } },
+        ],
+      };
     },
     async checkHealth(target) {
       state.checked.push(target);
@@ -746,6 +759,15 @@ test('start choices, controls, detail requests and health checks reach the host 
   for (const client of [undefined, '', 3])
     assert.equal((await post('/api/config/agent-models', { client })).status, 400);
   assert.deepEqual(state.listed, ['claude']);
+
+  const plan = await post('/api/agents/test', { agents, dryRun: true });
+  assert.equal(plan.status, 200);
+  assert.equal(JSON.parse(plan.body).entries[0].outcome, undefined, 'a dry run asks nobody');
+  const tested = await post('/api/agents/test', {});
+  assert.equal(JSON.parse(tested.body).entries[0].outcome.reply, 'OK');
+  for (const body of [{ agents: 'x' }, { agents: null }, { dryRun: 'yes' }])
+    assert.equal((await post('/api/agents/test', body)).status, 400);
+  assert.deepEqual(state.tests, [{ agents, dryRun: true }, {}]);
 });
 
 test('analysis streams start with the committed state and append each new batch', async (t) => {

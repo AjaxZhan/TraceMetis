@@ -237,6 +237,7 @@ async function fixture(t: TestContext, format = 'claude-code', count = 17) {
   const model = backend(t),
     configuration: UserConfig = {
       ...emptyConfig(),
+      details: 'all',
       agent: { client: 'claude', model: 'fixture-label' },
     };
   const args = [
@@ -375,7 +376,8 @@ test('an interrupted presentation resumes without repeating goal analysis or nam
   };
   const partial = await readPresentation(f.out, snapshot, input);
   const failed = snapshot.goals[0]!.id;
-  assert.deepEqual(partial.pending, [failed]);
+  // A card that failed every attempt is not being written; asking for it again retries it.
+  assert.deepEqual([partial.pending, partial.skipped], [[], [failed]]);
   for (const node of partial.presentation!.nodes)
     assert.equal(node.sections.length > 0, node.target.id !== failed, node.target.id);
   const before = f.model.calls.length;
@@ -430,7 +432,16 @@ test('a presentation that runs out of its configured budget finishes on resume w
   // One card takes three calls: questions, card and layout.
   f.configuration.budgets.presentation = { maxModelCalls: 2 };
   assert.equal(await f.run(), 1);
-  assert.match(f.errors(), /budget exhausted/);
+  assert.match(
+    f.errors(),
+    /Presentation failed: This analysis run used up its presentation token budget \(2 model calls\)\. .*resume the analysis to continue with a fresh budget/,
+  );
+  assert.match(
+    (await json(join(f.out, 'analysis.state.json'))).error,
+    /used up its presentation token budget/,
+  );
+  const report = await json(join(f.out, 'presentation/nodes/report.json'));
+  assert.deepEqual(report.errors, [], 'a spent budget skips no card; they wait for the resume');
   assert.deepEqual(
     f.model.calls.filter((c) => c.phase !== 'label' && c.phase !== 'name').map((c) => c.phase),
     ['questions', 'card'],
@@ -549,12 +560,12 @@ test('resuming a complete analysis after its log grew analyzes only the new acti
 });
 test('an analysis without detail cards writes those asked for later and rewrites them when their block changes', async (t) => {
   const f = await fixture(t, 'claude-code', 9);
-  f.configuration.details = 'none';
+  delete f.configuration.details;
   assert.equal(await f.run(), 0, f.errors());
   const cardCalls = () =>
     f.model.calls.filter((c) => ['questions', 'card', 'layout'].includes(c.phase)).length;
   const labelCalls = () => f.model.calls.filter((c) => c.phase === 'label').length;
-  assert.equal(cardCalls(), 0, 'the saved setting starts without cards');
+  assert.equal(cardCalls(), 0, 'an analysis starts without cards by default');
   const manifestPath = join(f.out, 'analysis.manifest.json');
   assert.deepEqual((await json(manifestPath)).details, []);
   assert.equal((await json(join(f.out, 'analysis.report.json'))).cards, 0);
@@ -593,6 +604,14 @@ test('an analysis without detail cards writes those asked for later and rewrites
   const before = cardCalls();
   assert.equal(await f.run(['--resume', '--details-only', '--details', 'all']), 0, f.errors());
   assert.equal(cardCalls(), before, 'a current card is reused');
+  assert.equal((await json(manifestPath)).details, 'all');
+  const said = f.errors().length;
+  assert.equal(await f.run(['--resume', '--details-only', '--details', 'g1']), 0, f.errors());
+  assert.match(
+    f.errors().slice(said),
+    /detail cards of one block/,
+    'asking for one card writes that one only, also when every card is asked for',
+  );
   assert.equal((await json(manifestPath)).details, 'all');
 
   assert.equal(await f.run(['--resume', '--no-details']), 1);
@@ -1038,18 +1057,31 @@ test('the service writes the detail card of one block of an analysis started wit
   assert.equal(before.pendingDetails, undefined);
   await assert.rejects(workbench.requestDetails(id, { targets: ['g9'] }), /Unknown block/);
 
+  // Hold the card back until the requests made while it is written are checked.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  f.model.intercept(async (_c, phase) => {
+    if (phase === 'questions') await held;
+  });
   const asked = await workbench.requestDetails(id, { targets: [target] });
-  assert.equal(asked.canRequestDetails, undefined, 'one request at a time');
-  await assert.rejects(workbench.requestDetails(id, { targets: 'all' }), /running/);
+  assert.equal(asked.canRequestDetails, true, 'more cards can be asked for while one is written');
+  const writing = await workbench.analysis(id);
+  assert.deepEqual(writing.pendingDetails, [target], 'the card shows as being written at once');
+  assert.equal(writing.skippedDetails, undefined);
+  await workbench.requestDetails(id, { targets: 'all' });
+  release();
   const after = await settled();
   assert.equal(after.state, 'complete', await log());
   assert.equal(after.canRequestDetails, true);
-  assert.equal(cards(), 1);
+  assert.equal(cards(), 1, 'the next run reuses the card the first one wrote');
   const shown = await workbench.analysis(id);
   assert.equal(shown.skippedDetails, undefined);
   assert.equal(shown.pendingDetails, undefined);
   assert.ok(shown.presentation!.nodes.find((n) => n.target.id === target)!.sections.length > 0);
-  assert.ok((await workbench.log(id)).some((line) => line.includes('--details-only')));
+  const runs = (await workbench.log(id)).filter((line) => line.includes('--details-only'));
+  assert.equal(runs.length, 2, 'cards asked for meanwhile are written by one more run');
+  assert.match(runs[0]!, new RegExp(`--details ${target}$`));
+  assert.match(runs[1]!, /--details all$/);
 });
 
 test('deleting an analysis removes the files the service wrote and keeps those written elsewhere', async (t) => {

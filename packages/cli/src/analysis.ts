@@ -14,7 +14,7 @@ import {
 import { parseConfig as presentationConfig } from '@tracemetis/presentation';
 import { cursorIncidental, originFile } from '@tracemetis/trajectory';
 import type { AgentFormat } from '@tracemetis/web';
-import { readConfig, type UserConfig } from './config.js';
+import { concurrencyOf, readConfig, type UserConfig } from './config.js';
 import {
   agentFlags,
   agentOverride,
@@ -37,7 +37,7 @@ const usage = `Usage: tracemetis analyze <${FORMAT_USAGE}> <trace.jsonl> --out <
   [--<stage>-effort <effort>]   with <stage> label, organize, name or present
   [--material <file>] [--standards-dir <directory>] [--rounds 3]
   [--no-reorg] [--compact-window 36] [--batch-min 22] [--batch-max 34]
-  [--concurrency 3] [--state-dir <directory>] [--resume] [--retry-output-tokens <limit>]
+  [--concurrency 2] [--state-dir <directory>] [--resume] [--retry-output-tokens <limit>]
   [--watch [--poll-ms 1000] | --finish] [--language en|zh] [--no-serve] [--port <port>]
   [--no-details] [--details all|<goal or constraint ID>]... [--resume --details-only]
 
@@ -64,12 +64,14 @@ Use --resume with the same input and model settings to continue an interrupted r
 --language sets the language of names, conclusions and detail cards: the saved "language"
 setting by default, else English. A resumed analysis keeps the language it started with.
 
-Every block gets a detail card once the tree is finished, unless --no-details or the saved
-"details" setting none says otherwise; the tree then has names and conclusions only. --details
-asks for more cards, also when resuming: the ID of a goal or constraint (g3, c1), or all for
-every block now and in later batches. A resumed analysis keeps the cards it asked for and
-writes again those whose block has changed. --resume --details-only writes the cards asked for
-without reading the log or analyzing new actions.
+The tree has names and conclusions only; detail cards are written for the blocks asked for.
+--details asks for them, also when resuming: the ID of a goal or constraint (g3, c1), or all
+for every block now and in later batches, which the saved "details" setting all asks for when
+an analysis starts (--no-details overrides it). A resumed analysis keeps the cards it asked for
+and writes again those whose block has changed. --resume --details-only writes only the cards
+this invocation asks for (all of them without --details), without reading the log or
+analyzing new actions. Cards do not depend on each other: --concurrency of them are written
+at once, the saved "concurrency.details" setting by default, else 2.
 `;
 
 export interface AnalysisStart {
@@ -290,7 +292,7 @@ export async function runAnalysis(
           'compact-window': { type: 'string', default: '36' },
           'batch-min': { type: 'string', default: '22' },
           'batch-max': { type: 'string', default: '34' },
-          concurrency: { type: 'string', default: '3' },
+          concurrency: { type: 'string' },
           'state-dir': { type: 'string' },
           'retry-output-tokens': { type: 'string' },
           watch: { type: 'boolean' },
@@ -353,7 +355,8 @@ export async function runAnalysis(
     const ask = (before: DetailTargets): DetailTargets =>
       before === 'all' || asked.includes('all') ? 'all' : [...new Set([...before, ...asked])];
     // A resume replaces this with the cards its analysis asked for.
-    let details = ask(v['no-details'] || config.details === 'none' ? [] : 'all');
+    let details = ask(!v['no-details'] && config.details === 'all' ? 'all' : []);
+    const concurrency = v.concurrency ?? String(concurrencyOf(config).details);
     const agents = resolveAgents(config, {
       ...agentOverrides(v),
       present: agentOverride(v, 'present-'),
@@ -384,7 +387,7 @@ export async function runAnalysis(
     presentationConfig({
       model: stages.present.model,
       directory: 'preflight',
-      concurrency: Number(v.concurrency),
+      concurrency: Number(concurrency),
       ...(v['retry-output-tokens'] ? { retryOutputTokens: Number(v['retry-output-tokens']) } : {}),
     });
 
@@ -615,11 +618,14 @@ export async function runAnalysis(
     const onProgress = (progress: StageProgress) => {
       written = written.then(() => state('running', { ...presenting, details: progress }));
     };
+    // Asking for some cards writes those; the ones written before are kept as they are.
+    const writing: DetailTargets =
+      v['details-only'] && asked.length && !asked.includes('all') ? [...new Set(asked)] : details;
     output.stderr(
-      details === 'all'
+      writing === 'all'
         ? 'Generating three-turn detail cards and the offline HTML page…\n'
-        : details.length
-          ? `Generating the three-turn detail cards of ${details.length === 1 ? 'one block' : `${details.length} blocks`} and the offline HTML page…\n`
+        : writing.length
+          ? `Generating the three-turn detail cards of ${writing.length === 1 ? 'one block' : `${writing.length} blocks`} and the offline HTML page…\n`
           : 'Writing the offline HTML page without detail cards…\n',
     );
     const presentationOutput = stageOutput(output, 'Presentation: ');
@@ -637,13 +643,13 @@ export async function runAnalysis(
         '--run-dir',
         presentationDirectory,
         '--concurrency',
-        v.concurrency!,
+        concurrency,
         '--language',
         language,
-        ...(details === 'all'
+        ...(writing === 'all'
           ? []
-          : details.length
-            ? details.flatMap((id) => ['--details', id])
+          : writing.length
+            ? writing.flatMap((id) => ['--details', id])
             : ['--no-details']),
         ...stateArgs,
         ...materialArgs,

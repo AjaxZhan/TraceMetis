@@ -395,6 +395,12 @@ a:focus-visible,
   cursor: default;
 }
 
+/* A request in progress: the button spins until its result replaces it. */
+.button.writing:disabled {
+  opacity: 0.8;
+  cursor: progress;
+}
+
 .button.primary {
   background: var(--accent);
   border-color: var(--accent);
@@ -1580,6 +1586,11 @@ button.health-state:hover {
 
 .home-side .engine-row.add .engine-badge {
   border: 1px dashed var(--border-strong);
+}
+
+.home-side .home-test {
+  width: 100%;
+  margin: 8px 0;
 }
 
 .home-head {
@@ -6944,6 +6955,102 @@ body.static .page.page-analysis {
   display: flex;
   gap: 8px;
   margin-left: auto;
+}
+
+/* Connectivity tests: one row per agent and model, in the start dialog and the home page's test */
+
+.agent-test-heading {
+  margin: 14px 0 8px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.agent-tests {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.agent-test {
+  display: grid;
+  gap: 3px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.agent-test:first-child {
+  border-top: 0;
+}
+
+.agent-test-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.agent-test-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13.5px;
+}
+
+.agent-test-name b {
+  font-weight: 600;
+}
+
+.agent-test-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 550;
+}
+
+.agent-test-state.ok {
+  color: color-mix(in srgb, var(--ok) 80%, var(--text));
+}
+
+.agent-test-state.down {
+  color: var(--bad);
+}
+
+.agent-test-stages,
+.agent-test-reply {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.agent-test-error {
+  color: var(--bad);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.agent-test-summary {
+  margin: 12px 0 0;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.agent-test-summary.ok {
+  background: var(--ok-soft);
+}
+
+.agent-test-summary.down {
+  background: var(--bad-soft);
+}
+
+.agent-test-stale {
+  margin: 0 0 8px;
+  color: var(--warn);
+  font-size: 12.5px;
 }
 
 @media (max-width: 900px) {

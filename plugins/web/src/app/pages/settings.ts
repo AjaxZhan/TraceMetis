@@ -43,7 +43,7 @@ interface Draft extends AgentRows {
   prefill: string;
   /** Empty means English, the default. */
   language: string;
-  /** Empty means `all`, the default. */
+  /** Empty means `none`, the default. */
   details: string;
   /** The fields each budget has, as typed; empty means the default. */
   budgets: Record<BudgetName, Partial<Record<BudgetField, string>>>;
@@ -79,15 +79,15 @@ const PREFILL_OPTIONS: readonly ConfigOption[] = [
 ];
 const DETAIL_OPTIONS: readonly ConfigOption[] = [
   {
-    id: 'all',
-    label: 'Write every card',
-    description: 'Each block gets its reader questions and facts once the tree is finished.',
-  },
-  {
     id: 'none',
     label: 'Only when asked',
     description:
       'Names and conclusions only; the analysis page writes the cards of every block or of one.',
+  },
+  {
+    id: 'all',
+    label: 'Write every card',
+    description: 'Each block gets its reader questions and facts once the tree is finished.',
   },
 ];
 const BUDGET_NAMES: readonly BudgetName[] = ['goals', 'presentation'];
@@ -113,7 +113,7 @@ const BUDGET_COLUMNS: Record<BudgetField, string> = {
   maxOutputTokens: 'Output tokens',
   maxRepairRounds: 'Repair rounds',
 };
-const CONCURRENCY_NAMES: readonly ConcurrencyName[] = ['scan', 'analyses'];
+const CONCURRENCY_NAMES: readonly ConcurrencyName[] = ['scan', 'analyses', 'details'];
 const CONCURRENCY_FIELDS: Record<ConcurrencyName, { label: string; help: string }> = {
   scan: {
     label: 'Scan concurrency',
@@ -122,6 +122,10 @@ const CONCURRENCY_FIELDS: Record<ConcurrencyName, { label: string; help: string 
   analyses: {
     label: 'Analysis concurrency',
     help: 'How many sessions are analyzed at once when several are; the rest wait their turn. Followed live sessions always run. The Sessions page can choose another number when it starts a batch.',
+  },
+  details: {
+    label: 'Detail card concurrency',
+    help: 'How many detail cards one analysis writes at once. Cards do not depend on each other, so each runs its own conversation with the “Write details” agent; more at once finishes sooner and calls the model more often in parallel.',
   },
 };
 /** The problem keys each section's fields report, so its link can show a problem. */
@@ -359,7 +363,7 @@ export function openSettings(ctx: AppContext, section?: string) {
     'Retry',
   );
   const RESTORED =
-    'the scan range, the scan and analysis concurrency, what new analyses propose, their language and detail cards, the default and each stage’s agent, provider, model and effort, and the budgets';
+    'the scan range, the scan, analysis and detail card concurrency, what new analyses propose, their language and detail cards, the default and each stage’s agent, provider, model and effort, and the budgets';
   function restoreDefaults() {
     if (!draft) return;
     for (const c of CONCURRENCY_NAMES) draft.concurrency[c] = '';
@@ -903,8 +907,8 @@ export function openSettings(ctx: AppContext, section?: string) {
         ),
         field(
           'Detail cards',
-          'Whether new analyses write every block’s detail card with the “Write details” stage below. The start dialog proposes this choice; continuing an analysis writes again the cards it has whose block changed.',
-          choices(DETAIL_OPTIONS, d.details, 'all', (x) => (d.details = x)),
+          'Whether new analyses write every block’s detail card with the “Write details” stage below. The start dialog proposes this choice; continuing an analysis writes again the cards it has whose block changed. How many are written at once is the detail card concurrency under General.',
+          choices(DETAIL_OPTIONS, d.details, 'none', (x) => (d.details = x)),
         ),
         agentsHolder,
       ),

@@ -35,14 +35,18 @@ test('the web app explains the errors analyses stop with', () => {
   assert.match(withheld.text, /^1 of 1 detail card could not be written\. The agent stopped/);
   assert.match(withheld.hint!, /Open Log to find the journal/);
 
-  const budget = explainError(
+  // A spent budget: the task stopped, and resuming it by hand continues with a fresh budget.
+  for (const raw of [
     'Goal analysis failed: Goal analysis model budget exhausted. See goals/ and resume after resolving it.',
-  );
-  assert.equal(
-    budget.text,
-    'Goal analysis stopped before it finished. The analysis used up its model budget.',
-  );
-  assert.equal(budget.cause, 'budget used up');
+    'TraceMetis: Presentation failed: This analysis run used up its presentation token budget (400 model calls). Everything finished so far is kept; resume the analysis to continue with a fresh budget, or raise budget.presentation.maxModelCalls first. See presentation/ and use --resume.',
+    'Presentation failed: 3 of 3 detail cards failed, first n1: Presentation model budget exhausted; see /tmp/report.json and resume the run. See presentation/ and use --resume.',
+  ]) {
+    const budget = explainError(raw);
+    assert.match(budget.text, /^This analysis task used up its token budget/, raw);
+    assert.match(budget.hint!, /resume the task by hand with Continue/);
+    assert.match(budget.hint!, /fresh token budget/);
+    assert.equal(budget.cause, 'budget used up');
+  }
 
   assert.match(
     explainError('The analysis stopped with exit code 3; see its log.').text,

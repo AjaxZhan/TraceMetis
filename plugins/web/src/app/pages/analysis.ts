@@ -130,6 +130,8 @@ export const analysisPage: Page = (container, ctx, id) => {
   });
   /** Blocks of the latest tree without a detail card that the analysis has not asked for. */
   let skipped: readonly string[] = [];
+  /** Blocks whose card is asked for and not written yet. */
+  let pending: readonly string[] = [];
   const title = h('h1', null, 'Loading…');
   /** The logo of the agent that wrote the analyzed session. */
   const mark = h('span', { class: 'agent-mark', hidden: true });
@@ -277,12 +279,14 @@ export const analysisPage: Page = (container, ctx, id) => {
     ];
   };
   const detailsButton = (s: AnalysisSummary) => {
-    if (!s.canRequestDetails || !skipped.length) return undefined;
+    // Cards a stopped run left unwritten are missing too; a running one still writes them.
+    const missing = skipped.length + (active(s) ? 0 : pending.length);
+    if (!s.canRequestDetails || !missing) return undefined;
     const button = h(
       'button',
       {
         class: 'button small iconic',
-        title: `${plural(skipped.length, 'block')} ${skipped.length === 1 ? 'has' : 'have'} no detail card. Write the reader questions and facts of every block with the “Write details” agent; later batches of this analysis get theirs too.`,
+        title: `${plural(missing, 'block')} ${missing === 1 ? 'has' : 'have'} no detail card. Write the reader questions and facts of every block with the “Write details” agent; later batches of this analysis get theirs too.`,
         onclick: () => {
           button.disabled = true;
           void requestDetails('all').catch(() => (button.disabled = false));
@@ -366,6 +370,7 @@ export const analysisPage: Page = (container, ctx, id) => {
     closeStream?.();
     frames = [];
     skipped = [];
+    pending = [];
     let restored = restore;
     const targetPath = activePath();
     closeStream = listen<AnalysisEvent>(`${targetPath}/stream`, (event) => {
@@ -373,6 +378,7 @@ export const analysisPage: Page = (container, ctx, id) => {
         case 'init':
           frames = decodeFrames(event.data.frames);
           skipped = event.data.skippedDetails ?? [];
+          pending = event.data.pendingDetails ?? [];
           viewer.load({
             summary: event.data.summary,
             actions: event.data.actions,
@@ -402,6 +408,7 @@ export const analysisPage: Page = (container, ctx, id) => {
           return;
         case 'presentation':
           skipped = event.skippedDetails ?? [];
+          pending = event.pendingDetails ?? [];
           viewer.setPresentation(event.presentation, event.pendingDetails);
           showButtons();
           return;

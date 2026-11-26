@@ -16,10 +16,14 @@ Outputs retain the snapshot's IDs, revision and action attribution.
 
 Configure `{ model, directory, concurrency?, maxOutputTokens?, retryOutputTokens?, targets? }`.
 `targets` limits the details stage to these goal and constraint IDs (with or without the
-`<sessionId>/` prefix, matched by `wantsDetail`); the other nodes keep their display text
-and no model call is made for them. Without it every node gets a card. `directory` is
-the audit directory; the host must serialize writers to it. Concurrency defaults
-to 3 (maximum 8); output limits default to 8,000 tokens per call. An explicitly
+`<sessionId>/` prefix, matched by `wantsDetail`); the other nodes keep the card an earlier
+run accepted while their material and name are unchanged, else their display text, and no
+model call is made for them. Without it every node gets a card. `directory` is
+the audit directory; the host must serialize writers to it. Cards are independent, so
+`concurrency` of them are written at once: 2 by default (maximum 8). A run that spends its
+budget stops at once: the cards not written yet are neither attempted nor reported as failed,
+so a resume, which starts with a fresh budget, writes them. Output limits default to 8,000
+tokens per call. An explicitly
 larger `retryOutputTokens` cap (at most 32,000) applies only to new attempts of
 incomplete jobs; completed results remain reusable. The CLI exposes this as
 `--retry-output-tokens` for recovery. The CLI registers

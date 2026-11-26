@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  checkBudget,
   languageOf,
   type ModelProvider,
   type ModelRequest,
@@ -120,12 +121,7 @@ export async function job<T>(options: {
     history.push({ role: 'user', content: prompt });
     for (let repair = 0; ; repair++) {
       context.signal.throwIfAborted();
-      if (
-        options.usage.calls >= context.budget.maxModelCalls ||
-        options.usage.inputTokens >= context.budget.maxInputTokens ||
-        options.usage.outputTokens >= context.budget.maxOutputTokens
-      )
-        throw new Error('Presentation model budget exhausted');
+      checkBudget('presentation', context.budget, options.usage);
       options.usage.calls++;
       const prefix = join(attempt, String(++sequence).padStart(2, '0') + '-' + phase);
       const request: ModelRequest = {
@@ -158,11 +154,7 @@ export async function job<T>(options: {
         throw new Error('Model omitted token usage');
       options.usage.inputTokens += response.inputTokens!;
       options.usage.outputTokens += response.outputTokens!;
-      if (
-        options.usage.inputTokens > context.budget.maxInputTokens ||
-        options.usage.outputTokens > context.budget.maxOutputTokens
-      )
-        throw new Error('Presentation model budget exceeded');
+      checkBudget('presentation', context.budget, options.usage, true);
       history.push({ role: 'assistant', content: response.content });
       try {
         const result = parse(response.content);

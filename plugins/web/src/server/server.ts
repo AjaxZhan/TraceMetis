@@ -5,7 +5,9 @@ import type { Action, TimelineFrame } from '@tracemetis/core';
 import { appAssets, faviconLink } from '../assets.js';
 import {
   AGENT_FORMATS,
+  type AgentChoices,
   type AgentFormat,
+  type AgentTestRequest,
   type AnalysisControl,
   type AnalysisData,
   type AnalysisEvent,
@@ -511,6 +513,18 @@ export async function startWebServer(
         const { client } = record(await body(req));
         if (typeof client !== 'string' || !client) throw new HostError('client must name an agent');
         return json(res, 200, await host.agentModels({ client }));
+      }
+      case 'POST agents/test': {
+        const { agents, dryRun } = record((await body(req)) ?? {});
+        if (agents !== undefined && (!agents || typeof agents !== 'object'))
+          throw new HostError('agents must describe the agent choices');
+        if (dryRun !== undefined && typeof dryRun !== 'boolean')
+          throw new HostError('dryRun must be a boolean');
+        const request: AgentTestRequest = {
+          ...(agents !== undefined ? { agents: agents as AgentChoices } : {}),
+          ...(dryRun ? { dryRun } : {}),
+        };
+        return json(res, 200, await host.testAgents(request));
       }
       case 'POST health': {
         const input = (await body(req)) ?? {};

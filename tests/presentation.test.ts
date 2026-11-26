@@ -89,6 +89,42 @@ function fixture() {
   };
   return { inputs, context };
 }
+/** The fixture with a second goal, `s/k`, and the display names of both. */
+function twoNodes() {
+  const { inputs, context } = fixture();
+  const snapshot = inputs['analysis.snapshot'];
+  const second = {
+    ...snapshot.goals[0]!,
+    id: 's/k',
+    title: '核对方案',
+    evidence: [{ source: { uri: 'trace', locator: 'line:2' }, eventId: 'f' }],
+  };
+  const data: Inputs = {
+    ...inputs,
+    'analysis.snapshot': {
+      ...snapshot,
+      goals: [...snapshot.goals, second],
+      assignments: [
+        ...snapshot.assignments,
+        {
+          actionId: 'b',
+          target: { kind: 'goal', id: 's/k' },
+          rationale: { text: '属于目标', basis: 'observed', evidence: second.evidence },
+        },
+      ],
+    },
+    'trace.actions': [
+      ...inputs['trace.actions'],
+      { ...inputs['trace.actions'][0]!, id: 'b', eventIds: ['f'], description: '核对方案' },
+    ],
+  };
+  const base = presentationFromNames(
+    data['analysis.snapshot'],
+    { goals: { g: { short: '写方案' }, k: { short: '核对' } }, constraints: {} },
+    'zh-CN',
+  );
+  return { data, base, context };
+}
 const claim = { text: '方案已写成', basis: 'reported', refs: ['a1'] };
 const display = { nodes: [{ id: 'n1', title: '写方案', result: claim, versions: [] }] };
 const qs = '## 方案内容\n\n写了什么？\n';
@@ -217,42 +253,12 @@ test('stage plugins use isolated three-turn conversations and export the Markdow
     /failed/,
   );
 });
-test('only the nodes asked for get detail cards; the others keep their display text', async (t) => {
+test('only the nodes asked for get detail cards; the others keep the card written before, else their display text', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'presentation-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const { inputs, context } = fixture();
-  const snapshot = inputs['analysis.snapshot'];
-  const second = {
-    ...snapshot.goals[0]!,
-    id: 's/k',
-    title: '核对方案',
-    evidence: [{ source: { uri: 'trace', locator: 'line:2' }, eventId: 'f' }],
-  };
-  const data: Inputs = {
-    ...inputs,
-    'analysis.snapshot': {
-      ...snapshot,
-      goals: [...snapshot.goals, second],
-      assignments: [
-        ...snapshot.assignments,
-        {
-          actionId: 'b',
-          target: { kind: 'goal', id: 's/k' },
-          rationale: { text: '属于目标', basis: 'observed', evidence: second.evidence },
-        },
-      ],
-    },
-    'trace.actions': [
-      ...inputs['trace.actions'],
-      { ...inputs['trace.actions'][0]!, id: 'b', eventIds: ['f'], description: '核对方案' },
-    ],
-  };
-  const base = presentationFromNames(
-    data['analysis.snapshot'],
-    { goals: { g: { short: '写方案' }, k: { short: '核对' } }, constraints: {} },
-    'zh-CN',
-  );
+  const { data, base, context } = twoNodes();
   const options = { ...parseConfig({ model: 'test', directory: dir }), directory: join(dir, 'n') };
+  assert.equal(options.concurrency, 2, 'two cards are written at once by default');
   const none = fake([]);
   const empty = await generateDetails(
     { ...options, targets: [] },
@@ -283,6 +289,24 @@ test('only the nodes asked for get detail cards; the others keep their display t
   );
   assert.deepEqual(p.nodes[0], base.nodes[0]);
   parsePresentation(p, data['analysis.snapshot']);
+
+  // Asking for the other node writes that one only and keeps the card written before.
+  const more = fake([qs, card, restructured]);
+  const both = await generateDetails(
+    { ...options, targets: ['g'] },
+    more.provider,
+    { ...data, 'presentation.display': base },
+    context,
+  );
+  assert.equal(more.calls.length, 3, 'one card, three turns');
+  assert.deepEqual(
+    both.nodes.map((n) => [n.target.id, n.sections.length > 0]),
+    [
+      ['g', true],
+      ['s/k', true],
+    ],
+  );
+  assert.deepEqual(both.nodes[1], p.nodes[1]);
   assert.throws(() => parseConfig({ directory: dir, targets: [''] }), /targets/);
 });
 test('invalid display and a card without its tags receive bounded repairs in the same conversation', async (t) => {
@@ -359,38 +383,7 @@ test('interrupted nodes preserve the attempt and restart all three turns in a ne
 test('a failed card is retried in the same run, then skipped so the other cards finish', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'presentation-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const { inputs, context } = fixture();
-  const snapshot = inputs['analysis.snapshot'];
-  const second = {
-    ...snapshot.goals[0]!,
-    id: 's/k',
-    title: '核对方案',
-    evidence: [{ source: { uri: 'trace', locator: 'line:2' }, eventId: 'f' }],
-  };
-  const data: Inputs = {
-    ...inputs,
-    'analysis.snapshot': {
-      ...snapshot,
-      goals: [...snapshot.goals, second],
-      assignments: [
-        ...snapshot.assignments,
-        {
-          actionId: 'b',
-          target: { kind: 'goal', id: 's/k' },
-          rationale: { text: '属于目标', basis: 'observed', evidence: second.evidence },
-        },
-      ],
-    },
-    'trace.actions': [
-      ...inputs['trace.actions'],
-      { ...inputs['trace.actions'][0]!, id: 'b', eventIds: ['f'], description: '核对方案' },
-    ],
-  };
-  const base = presentationFromNames(
-    data['analysis.snapshot'],
-    { goals: { g: { short: '写方案' }, k: { short: '核对' } }, constraints: {} },
-    'zh-CN',
-  );
+  const { data, base, context } = twoNodes();
   const options = {
     ...parseConfig({ model: 'test', directory: dir, concurrency: 1, retryOutputTokens: 16000 }),
     directory: join(dir, 'n'),
@@ -423,11 +416,53 @@ test('a failed card is retried in the same run, then skipped so the other cards 
   assert.equal(model.calls[1]!.request.maxOutputTokens, 8000);
   // The retry gets the larger cap, less the one token the first reply spent.
   assert.equal(model.calls[2]!.request.maxOutputTokens, context.budget.maxOutputTokens - 1);
-  const report = JSON.parse(await readFile(join(dir, 'n/report.json'), 'utf8'));
-  assert.deepEqual(report.errors, [
-    { id: 'n1', target: 'g', attempts: 2, message: 'truncated again' },
-  ]);
+  const report = async () => JSON.parse(await readFile(join(dir, 'n/report.json'), 'utf8'));
+  const failed = { id: 'n1', target: 'g', attempts: 2, message: 'truncated again' };
+  assert.deepEqual((await report()).errors, [failed]);
   assert.deepEqual((await readdir(join(dir, 'n/n1'))).sort(), ['attempt-001', 'attempt-002']);
+
+  // A run for the other card keeps reporting the failed one; asking for it again retries it.
+  const display = { ...data, 'presentation.display': base };
+  const other = fake([]);
+  await generateDetails({ ...options, targets: ['k'] }, other.provider, display, context);
+  assert.equal(other.calls.length, 0, 'the card written before is reused');
+  assert.deepEqual((await report()).errors, [failed]);
+  const retry = fake([qs, card, restructured]);
+  const fixed = await generateDetails(
+    { ...options, targets: ['g'] },
+    retry.provider,
+    display,
+    context,
+  );
+  assert.ok(fixed.nodes.every((n) => n.sections.length > 0));
+  assert.deepEqual((await report()).errors, []);
+});
+test('a spent budget stops the run and leaves the cards not written yet for a resume', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'presentation-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { data, base, context } = twoNodes();
+  const options = {
+    ...parseConfig({ model: 'test', directory: dir, concurrency: 1 }),
+    directory: join(dir, 'n'),
+  };
+  const display = { ...data, 'presentation.display': base };
+  // The first card takes three calls; the budget stops the second one after its first.
+  const model = fake([qs, card, restructured, qs]);
+  await assert.rejects(
+    generateDetails(options, model.provider, display, {
+      ...context,
+      budget: { ...context.budget, maxModelCalls: 4 },
+    }),
+    /This analysis run used up its presentation token budget \(4 model calls\)\. .*resume the analysis to continue with a fresh budget, or raise budget\.presentation\.maxModelCalls first\./,
+  );
+  assert.equal(model.calls.length, 4);
+  const report = JSON.parse(await readFile(join(dir, 'n/report.json'), 'utf8'));
+  assert.deepEqual(report.errors, [], 'no card is skipped');
+  assert.equal(report.completed, 1);
+  const resumed = fake([qs, card, restructured]);
+  const p = await generateDetails(options, resumed.provider, display, context);
+  assert.equal(resumed.calls.length, 3, 'the resume writes the remaining card only');
+  assert.ok(p.nodes.every((n) => n.sections.length > 0));
 });
 test('the detail material gives intents, commands and the files the node wrote', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'presentation-'));

@@ -10,13 +10,22 @@ import {
   parseViewerLayout,
   type ViewerLayout,
 } from '../../shared/layout.js';
-import { h, plural, reducedMotion, replace, type Child } from '../dom.js';
+import { h, plural, reducedMotion, replace, toast, type Child } from '../dom.js';
+import { explainError } from '../errors.js';
 import { icon, iconic, type IconName } from '../icons.js';
 import { renderDetail, showAction } from './detail.js';
 import { diffModels, notable, type Change } from './diff.js';
 import { FirstBatch } from './first-batch.js';
 import { budgetFor, openGoals, type Level } from './fold.js';
-import { ancestors, anchor, buildModel, subtreeActions, type TreeModel } from './model.js';
+import {
+  ancestors,
+  anchor,
+  buildModel,
+  constraintKey,
+  goalKey,
+  subtreeActions,
+  type TreeModel,
+} from './model.js';
 import { Timeline } from './timeline.js';
 import { TreeView } from './tree.js';
 
@@ -70,6 +79,10 @@ const detailState = (s: AnalysisSummary | undefined) =>
 const isLive = (s: AnalysisSummary | undefined) =>
   !!s && ['running', 'watching', 'queued'].includes(s.state);
 
+/** A run of the analysis is under way or waits for its turn, so cards asked for get written. */
+const isRunning = (s: AnalysisSummary | undefined) =>
+  !!s && (s.state === 'running' || s.state === 'queued');
+
 const LEVELS: readonly Level[] = ['auto', 0, 1, 2, 3, 'all'];
 
 const LEVEL_TEXT: Record<string, { label: string; title: string; icon?: IconName }> = {
@@ -116,6 +129,11 @@ export class Viewer {
   private summary: AnalysisSummary | undefined;
   private presentation: Presentation | undefined;
   private pending: ReadonlySet<string> = new Set();
+  /**
+   * Detail cards asked for here, by target, until they are written or the run ends; `true`
+   * once the service has the request.
+   */
+  private readonly requested = new Map<string, boolean>();
   private subagents: readonly SubagentSummary[] = [];
   private parentTrail: ParentTrail | undefined;
   private subagentsFocusKey: string | undefined;
@@ -312,6 +330,7 @@ export class Viewer {
     this.summary = data.summary;
     this.presentation = data.presentation;
     this.pending = new Set(data.pendingDetails);
+    this.requested.clear();
     this.subagents = data.subagents ?? [];
     this.models.clear();
     this.index = this.frames.length - 1;
@@ -399,17 +418,57 @@ export class Viewer {
   setSummary(summary: AnalysisSummary) {
     const before = detailState(this.summary);
     const ended = isLive(this.summary) && !isLive(summary);
+    const stopped = isRunning(this.summary) && !isRunning(summary);
     this.summary = summary;
     this.updateStatus();
     this.updateTimeline();
-    if (detailState(summary) !== before) this.renderDetail();
+    if (stopped && this.dropRequested(summary)) this.renderDetail();
+    else if (detailState(summary) !== before) this.renderDetail();
     if (ended && !this.playing && this.index === this.frames.length - 1) this.settle();
   }
 
   setPresentation(presentation: Presentation, pending: readonly string[] = []) {
     this.presentation = presentation;
     this.pending = new Set(pending);
+    for (const node of presentation.nodes)
+      if (node.sections.length) this.requested.delete(node.target.id);
     this.renderDetail();
+  }
+
+  /**
+   * Once a run ends, the cards asked for that it did not write are no longer being written;
+   * a failure says why. Returns whether any were.
+   */
+  private dropRequested(summary: AnalysisSummary): boolean {
+    const missed = [...this.requested].filter(([, asked]) => asked).map(([id]) => id);
+    for (const id of missed) this.requested.delete(id);
+    if (missed.length && summary.state === 'failed') {
+      const model = this.shown;
+      const title = (id: string) =>
+        model?.goals.get(goalKey(id))?.title ?? model?.constraints.get(constraintKey(id))?.title;
+      const what =
+        missed.length === 1
+          ? `The detail card of “${title(missed[0]!) ?? missed[0]}” was not written.`
+          : `${missed.length} detail cards were not written.`;
+      toast(`${what} ${summary.error ? explainError(summary.error).text : ''}`.trim(), 'error');
+    }
+    return missed.length > 0;
+  }
+
+  /** Asks for the card of `target`; it spins until it is written or the run ends. */
+  private async request(target: string) {
+    const ask = this.source.requestDetail;
+    if (!ask) return;
+    this.requested.set(target, false);
+    this.renderDetail();
+    try {
+      await ask.call(this.source, target);
+      if (this.requested.has(target)) this.requested.set(target, true);
+    } catch (error) {
+      this.requested.delete(target);
+      this.renderDetail();
+      throw error;
+    }
   }
 
   private setActionsInternal(actions: readonly Action[]) {
@@ -574,17 +633,23 @@ export class Viewer {
   private renderDetail() {
     const model = this.shown;
     if (!model) return;
-    const request = this.summary?.canRequestDetails ? this.source.requestDetail : undefined;
-    const writing = this.summary?.state === 'running' && this.summary.phase === 'presentation';
+    const request =
+      this.summary?.canRequestDetails && this.source.requestDetail
+        ? (target: string) => this.request(target)
+        : undefined;
+    const writing = new Set([
+      ...this.requested.keys(),
+      ...(isRunning(this.summary) ? this.pending : []),
+    ]);
     renderDetail(this.detail, {
-      requestDetail: request && ((target) => request.call(this.source, target)),
+      requestDetail: request,
       model,
       key: this.selected,
       frames: this.frames,
       actions: this.actions,
       presentation: this.index === this.frames.length - 1 ? this.presentation : undefined,
       pending: this.pending,
-      pendingLabel: writing ? 'Writing details' : 'Details pending',
+      writing,
       select: (key) => this.select(key),
       seek: (index) => {
         this.pause();

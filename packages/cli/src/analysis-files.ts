@@ -212,7 +212,13 @@ export async function readPresentation(
 ): Promise<PresentationState> {
   const paths = analysisPaths(directory);
   const details = (await optional<AnalysisManifest>(paths.manifest))?.details;
-  const wanted = wantsDetail(snapshot, details === 'all' ? undefined : details);
+  const asked = wantsDetail(snapshot, details === 'all' ? undefined : details);
+  // Cards that failed every attempt were skipped; writing them again is a new request.
+  const report = await optional<{ errors?: { target?: unknown }[] }>(
+    join(paths.presentationRun, 'nodes', 'report.json'),
+  );
+  const failed = new Set((report?.errors ?? []).map((e) => e.target));
+  const wanted = (id: string) => asked(id) && !failed.has(id);
   const split = (presentation: Presentation): PresentationState => {
     const missing = presentation.nodes.filter((n) => !n.sections.length).map((n) => n.target.id);
     return {
@@ -227,17 +233,7 @@ export async function readPresentation(
   if (saved !== undefined)
     try {
       finished = split(parsePresentation(saved, snapshot));
-      // Cards that failed every attempt were skipped; writing them again is a new request.
-      const report = await optional<{ errors?: { target?: unknown }[] }>(
-        join(paths.presentationRun, 'nodes', 'report.json'),
-      );
-      const failed = new Set((report?.errors ?? []).map((e) => e.target));
-      if (finished.pending.every((id) => failed.has(id)))
-        return {
-          ...finished,
-          pending: [],
-          skipped: [...finished.skipped, ...finished.pending],
-        };
+      if (!finished.pending.length) return finished;
       // Cards asked for since it was written come from the run that writes them.
     } catch {
       // A presentation of an older revision no longer matches; try the unfinished run.

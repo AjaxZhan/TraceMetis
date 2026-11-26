@@ -41,10 +41,10 @@ const RULES: readonly Rule[] = [
     }),
   ],
   [
-    /budget (?:used up|exhausted|exceeded)|exceeded .*budget/i,
+    /budget (?:used up|exhausted|exceeded)|(?:used up|exceeded) .*budget/i,
     () => ({
-      text: 'The analysis used up its model budget.',
-      hint: 'Raise the budgets in Settings, then Continue.',
+      text: 'This analysis task used up its token budget, so it stopped. Everything finished so far is kept.',
+      hint: 'You can resume the task by hand with Continue: the resumed run starts with a fresh token budget and picks up where this one stopped. To let one run do more, raise the budgets in Settings first.',
       cause: 'budget used up',
     }),
   ],
@@ -185,6 +185,7 @@ export function explainError(raw: string): Explained {
     if (cards) {
       const [, failed, total, first] = cards;
       const reason = first ? known(first) : undefined;
+      if (reason?.cause === 'budget used up') return reason;
       const count = total ? `${failed} of ${total}` : failed;
       const advice = reason?.hint?.replace(/^Continue to try again\.\s*/, '');
       return {
@@ -194,6 +195,8 @@ export function explainError(raw: string): Explained {
       };
     }
     const reason = known(cause);
+    // A spent budget says on its own that the task stopped and what to do.
+    if (reason?.cause === 'budget used up') return reason;
     return reason
       ? { ...reason, text: `${fallback.text} ${reason.text}` }
       : { ...fallback, text: `${fallback.text} ${sentence(cause)}` };

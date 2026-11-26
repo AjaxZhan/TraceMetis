@@ -3,6 +3,8 @@ import type {
   AgentFormat,
   AgentModelsRequest,
   AgentModelsResult,
+  AgentTestRequest,
+  AgentTestResult,
   AnalysisControl,
   AnalysisSnapshot,
   AnalysisSummary,
@@ -100,6 +102,8 @@ export interface WebHost {
   discoverModels(request: DiscoverModelsRequest): Promise<DiscoverModelsResult>;
   /** Asks an agent which models its own login offers; no turn runs. */
   agentModels(request: AgentModelsRequest): Promise<AgentModelsResult>;
+  /** Sends each agent and model of the stages a short message, or lists them in a dry run. */
+  testAgents(request: AgentTestRequest): Promise<AgentTestResult>;
   /** Checks one agent login or provider, or all of them, and returns every entry. */
   checkHealth(target?: HealthTarget): Promise<readonly HealthEntry[]>;
   /** Runs the install command of a missing agent, then checks it again. */

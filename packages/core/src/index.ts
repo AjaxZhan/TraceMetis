@@ -86,7 +86,13 @@ export {
   type NamerOptions,
   type NamingResult,
 } from './goal-names.js';
-export { modelCaller, type ModelCaller } from './model-calls.js';
+export {
+  BudgetExhausted,
+  checkBudget,
+  modelCaller,
+  type BudgetUsage,
+  type ModelCaller,
+} from './model-calls.js';
 export {
   LANGUAGES,
   isLanguage,

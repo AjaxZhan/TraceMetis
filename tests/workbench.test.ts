@@ -12,8 +12,8 @@ import {
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { delimiter, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test, type TestContext } from 'node:test';
 import type { DiscoveredTrace } from '@tracemetis/core';
 import { claudeCodeSource, codexSource } from '@tracemetis/trajectory';
@@ -26,8 +26,10 @@ import {
   discoverModels,
   saveConfigView,
 } from '../packages/cli/dist/config-editor.js';
-import { reportModelCall } from '../packages/cli/dist/health.js';
+import { observeModelCalls, reportModelCall } from '../packages/cli/dist/health.js';
+import { pingAgent } from '../packages/cli/dist/connectivity.js';
 import { Workbench } from '../packages/cli/dist/workbench.js';
+import { ClaudeAdapter, type AdapterContext } from '@tracemetis/anyagent';
 
 const jsonl = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
 
@@ -626,18 +628,18 @@ test('the configuration editor shows, replaces and clears budgets and the detail
   assert.equal(view.options.budgets.goals?.maxRepairRounds, undefined);
   assert.equal(view.options.budgets.presentation?.maxRepairRounds, 1);
   assert.deepEqual(view.concurrency, { scan: 12 });
-  assert.deepEqual(view.options.concurrency.defaults, { scan: 8, analyses: 2 });
+  assert.deepEqual(view.options.concurrency.defaults, { scan: 8, analyses: 2, details: 2 });
 
   view = await saveConfigView(path, {
     ...form,
-    details: 'none',
+    details: 'all',
     budgets: { goals: { maxOutputTokens: 800_000 }, presentation: { maxRepairRounds: 0 } },
   });
   assert.deepEqual(view.budgets, {
     goals: { maxOutputTokens: 800_000 },
     presentation: { maxRepairRounds: 0 },
   });
-  assert.equal(view.details, 'none');
+  assert.equal(view.details, 'all');
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')).budgets, view.budgets);
   assert.deepEqual(view.concurrency, { scan: 12 }, 'a form without the numbers keeps them');
   await assert.rejects(
@@ -655,13 +657,14 @@ test('the configuration editor shows, replaces and clears budgets and the detail
   for (const concurrency of [
     { analyses: 0 },
     { scan: 33 },
+    { details: 9 },
     { threads: 2 } as Record<string, number>,
   ])
     await assert.rejects(saveConfigView(path, { ...form, concurrency }), /concurrency/);
   assert.equal(await readFile(path, 'utf8'), before);
 
-  view = await saveConfigView(path, { ...form, concurrency: { analyses: 3 } });
-  assert.deepEqual(view.concurrency, { analyses: 3 });
+  view = await saveConfigView(path, { ...form, concurrency: { analyses: 3, details: 4 } });
+  assert.deepEqual(view.concurrency, { analyses: 3, details: 4 });
   view = await saveConfigView(path, { ...form, scan: { days: 14, agents: ['codex'] } });
   assert.deepEqual(view.scan, { days: 14, agents: ['codex'] });
   view = await saveConfigView(path, form);
@@ -871,7 +874,7 @@ test('start dialog choices become analysis flags, are validated and are remember
   assert.equal(flag('--present-agent'), 'claude');
   assert.ok(!args.includes('--label-agent'), 'stages without a choice follow the default');
   assert.equal(flag('--language'), 'zh');
-  assert.equal(flag('--details'), 'all', 'cards are written unless Settings say otherwise');
+  assert.ok(args.includes('--no-details'), 'cards are not written unless Settings say otherwise');
   assert.deepEqual((await workbench.config()).lastUsed, agents);
 
   // A run that failed before writing anything starts again with the same choices.
@@ -915,11 +918,11 @@ test('start dialog choices become analysis flags, are validated and are remember
     const last = calls.at(-1)!;
     return last.includes('--no-details') ? 'none' : last[last.indexOf('--details') + 1];
   };
-  assert.equal(await detailsOf(false), 'none');
-  await writeFile(configPath, JSON.stringify({ ...config, details: 'none' }));
-  assert.equal((await workbench.config()).details, 'none');
-  assert.equal(await detailsOf(), 'none');
   assert.equal(await detailsOf(true), 'all');
+  await writeFile(configPath, JSON.stringify({ ...config, details: 'all' }));
+  assert.equal((await workbench.config()).details, 'all');
+  assert.equal(await detailsOf(), 'all');
+  assert.equal(await detailsOf(false), 'none');
   await assert.rejects(
     workbench.startAnalyses({ sessions: [entry.id], details: 'yes' as unknown as boolean }),
     /details must be a boolean/,
@@ -1234,4 +1237,156 @@ test('a waiting sign-in can be cancelled, and one out of time gives up quietly',
     [(await codex()).state, (await codex()).detail],
     ['down', 'Sign-in timed out; log in again when you are ready'],
   );
+});
+
+test('a connectivity test lists the distinct agents and models of the stages, then asks each once', async (t) => {
+  const root = await temporary(t);
+  const configPath = join(root, 'config.json');
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      agent: { client: 'claude', model: 'opus' },
+      stages: {
+        organize: { client: 'antigravity', model: 'gemini-a-high' },
+        name: { client: 'codex' },
+        present: { provider: 'gw', model: 'fast' },
+      },
+      providers: {
+        gw: { protocol: 'anthropic-compatible', baseURL: 'https://gw.example', apiKey: 'k' },
+      },
+    }),
+  );
+  const asked: string[] = [];
+  const workbench = await Workbench.open({
+    workDirectory: join(root, 'work'),
+    configPath,
+    version: 'test',
+    mode: 'service',
+    testAgent: async (choice, services) => {
+      asked.push(`${choice.client}/${choice.provider ?? ''}/${choice.model ?? ''}`);
+      if (choice.service) assert.equal(services[choice.service]!.baseURL, 'https://gw.example');
+      return choice.client === 'codex'
+        ? { ok: false, elapsedMs: 3, error: 'Codex is not logged in.' }
+        : { ok: true, reply: 'OK', elapsedMs: 2, inputTokens: 12, outputTokens: 1 };
+    },
+  });
+  t.after(() => workbench.close());
+
+  const plan = await workbench.testAgents({ dryRun: true });
+  assert.deepEqual(asked, [], 'listing asks nobody');
+  assert.deepEqual(plan, {
+    dryRun: true,
+    entries: [
+      { client: 'claude', model: 'opus', stages: ['label'] },
+      { client: 'antigravity', model: 'gemini-a-high', stages: ['organize'] },
+      { client: 'codex', model: 'opus', stages: ['name'] },
+      { client: 'claude', provider: 'gw', model: 'fast', stages: ['present'] },
+    ],
+  });
+  const result = await workbench.testAgents({});
+  assert.deepEqual(asked.sort(), [
+    'antigravity//gemini-a-high',
+    'claude//opus',
+    'claude/gw/fast',
+    'codex//opus',
+  ]);
+  assert.deepEqual(
+    result.entries.map((e) => [e.client, e.outcome?.ok, e.outcome?.error]),
+    [
+      ['claude', true, undefined],
+      ['antigravity', true, undefined],
+      ['codex', false, 'Codex is not logged in.'],
+      ['claude', true, undefined],
+    ],
+  );
+
+  // The start dialog's choices go over the saved settings.
+  const chosen = await workbench.testAgents({
+    agents: { agent: { client: 'codex', model: 'gpt' }, stages: {} },
+    dryRun: true,
+  });
+  assert.deepEqual(chosen.entries, [
+    { client: 'codex', model: 'gpt', stages: ['label', 'organize', 'name', 'present'] },
+  ]);
+  await assert.rejects(
+    workbench.testAgents({ agents: { agent: { provider: 'missing' }, stages: {} } }),
+    /“missing” is not defined/,
+  );
+});
+
+test('the connectivity check asks the agent for one word and reports its answer', async (t) => {
+  const root = await temporary(t);
+  const prompts: string[] = [];
+  let answer: { output: string; usage?: object } = {
+    output: ' OK \n',
+    usage: { inputTokens: 40, outputTokens: 2 },
+  };
+  t.mock.method(ClaudeAdapter.prototype, 'run', async (c: AdapterContext) => {
+    prompts.push(c.prompt);
+    return { ...answer, reportedModel: 'claude-x' };
+  });
+  const choice = { client: 'claude' as const, model: 'opus' };
+  const signal = new AbortController().signal;
+  const reported: string[] = [];
+  const stop = observeModelCalls((call) => reported.push(`${call.client}:${call.status}`));
+  t.after(stop);
+  const ok = await pingAgent(choice, {}, signal, root);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0]!, /Reply with the single word OK/);
+  assert.deepEqual(
+    { ...ok, elapsedMs: 0 },
+    {
+      ok: true,
+      reply: 'OK',
+      elapsedMs: 0,
+      reportedModel: 'claude-x',
+      inputTokens: 40,
+      outputTokens: 2,
+    },
+  );
+  assert.deepEqual(reported, ['claude:completed'], 'the home page sees the agent answer');
+
+  answer = { output: 'OK' };
+  const failed = await pingAgent(choice, {}, signal, root);
+  assert.equal(failed.ok, false);
+  assert.doesNotMatch(failed.error!, /Private journal|SDK run/);
+});
+
+test('the connectivity check runs Antigravity on the effort of its stage, or the one its model names', async (t) => {
+  const root = await temporary(t);
+  const bin = join(root, 'bin');
+  await mkdir(bin);
+  const fixture = fileURLToPath(new URL('./fixtures/anyagent/agy.mjs', import.meta.url));
+  await writeFile(join(bin, 'agy'), `#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`, {
+    mode: 0o755,
+  });
+  const log = join(root, 'agy.log');
+  const saved = { PATH: process.env.PATH, FIXTURE_LOG: process.env.FIXTURE_LOG };
+  process.env.PATH = bin + delimiter + (saved.PATH ?? '');
+  process.env.FIXTURE_LOG = log;
+  t.after(() => {
+    for (const [name, value] of Object.entries(saved))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  });
+  const runs = async () =>
+    (await readFile(log, 'utf8'))
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { args: string[]; prompts: string[] });
+  const signal = new AbortController().signal;
+
+  const ok = await pingAgent({ client: 'antigravity', model: 'gemini-a-high' }, {}, signal, root);
+  assert.deepEqual(
+    { ...ok, elapsedMs: 0 },
+    { ok: true, reply: '{"turn": 1}', elapsedMs: 0, inputTokens: 150, outputTokens: 9 },
+  );
+  const [first] = await runs();
+  assert.match(first!.prompts[0]!, /Reply with the single word OK/);
+  assert.equal(first!.args[first!.args.indexOf('--model') + 1], 'gemini-a-high');
+  assert.ok(!first!.args.includes('--effort'), 'the model name carries the effort');
+
+  await pingAgent({ client: 'antigravity', model: 'gemini-a', effort: 'high' }, {}, signal, root);
+  const second = (await runs())[1]!;
+  assert.equal(second.args[second.args.indexOf('--effort') + 1], 'high');
 });

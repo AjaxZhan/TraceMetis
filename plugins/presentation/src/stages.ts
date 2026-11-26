@@ -7,7 +7,7 @@ import type {
   SessionStageContext,
   SessionStage,
 } from '@tracemetis/core';
-import { checkGoals, languageOf, languageRule } from '@tracemetis/core';
+import { BudgetExhausted, checkGoals, languageOf, languageRule } from '@tracemetis/core';
 import { PLUGIN_API_VERSION, type PluginDefinition } from '@tracemetis/plugin-sdk';
 import { makeContext, type Inputs } from './context.js';
 import { digest, job, load, save, usage } from './journal.js';
@@ -23,12 +23,14 @@ export interface Config {
   retryOutputTokens: number;
   /**
    * Fresh attempts for a detail card after a failed one; a card still failing is skipped and
-   * its node keeps its display text. The stage fails only when every card fails.
+   * its node keeps its display text. The stage fails when every card fails, or when the run's
+   * budget is used up.
    */
   retries: number;
   /**
    * Nodes whose detail card the details stage writes, by ID with or without the
-   * `<sessionId>/` prefix; every node when absent. The others keep their display text.
+   * `<sessionId>/` prefix; every node when absent. The others keep the card an earlier run
+   * wrote while they are unchanged, else their display text.
    */
   targets?: readonly string[] | undefined;
 }
@@ -54,7 +56,7 @@ export function parseConfig(value: unknown): Config {
   )
     throw new Error('targets must be a list of node IDs');
   const targets = o.targets as string[] | undefined;
-  const concurrency = o.concurrency ?? 3,
+  const concurrency = o.concurrency ?? 2,
     maxOutputTokens = o.maxOutputTokens ?? 8000,
     retryOutputTokens = o.retryOutputTokens ?? maxOutputTokens,
     retries = o.retries ?? 1;
@@ -201,6 +203,24 @@ const cardSections = (d: DetailCard) => [
   { blocks: [{ kind: 'markdown' as const, text: d.markdown }] },
 ];
 
+/** The card accepted for a node, while `key`, its material and name, matches the one it was written for. */
+async function savedCard(
+  directory: string,
+  alias: string,
+  key: () => string,
+): Promise<DetailCard | undefined> {
+  const saved = (await load(join(directory, alias, 'accepted.json')).catch(() => undefined)) as
+    { result?: unknown; resultHash?: string; key?: string } | undefined;
+  if (!saved?.result || saved.resultHash !== digest(saved.result)) return undefined;
+  // A card written for an earlier tree waits for its replacement.
+  if (saved.key !== key()) return undefined;
+  try {
+    return detail(saved.result);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Reads the detail cards accepted so far without calling a model, for showing an unfinished
  * details stage. Nodes without an accepted card keep their display text; `done` lists the
@@ -223,25 +243,21 @@ export async function acceptedDetails(
   const done: string[] = [];
   const nodes = await Promise.all(
     base.nodes.map(async (node) => {
-      const alias = ctx.aliases.get(node.target.id);
+      const id = node.target.id,
+        alias = ctx.aliases.get(id);
       if (!alias) return node;
-      const saved = (await load(join(directory, alias, 'accepted.json')).catch(() => undefined)) as
-        { result?: unknown; resultHash?: string; key?: string } | undefined;
-      if (!saved?.result || saved.resultHash !== digest(saved.result)) return node;
-      const id = node.target.id;
-      // A card written for an earlier tree waits for its replacement.
-      if (saved.key !== digest({ pack: material.pack(id), name: material.name(id) })) return node;
-      try {
-        const d = detail(saved.result);
-        done.push(id);
-        return { ...node, sections: cardSections(d) };
-      } catch {
-        return node;
-      }
+      const card = await savedCard(directory, alias, () =>
+        digest({ pack: material.pack(id), name: material.name(id) }),
+      );
+      if (!card) return node;
+      done.push(id);
+      return { ...node, sections: cardSections(card) };
     }),
   );
   return { presentation: { ...base, nodes }, done };
 }
+
+type CardError = { id: string; target: string; attempts: number; message: string };
 
 export async function generateDetails(
   config: Config,
@@ -275,16 +291,44 @@ export async function generateDetails(
   const wanted = wantsDetail(ctx.snapshot, config.targets);
   const chosen = ctx.entities.filter((e) => wanted(e.id));
   const result = new Map<string, Presentation['nodes'][number]>(),
-    errors: { id: string; target: string; attempts: number; message: string }[] = [];
+    errors: CardError[] = [];
   await mkdir(config.directory, { recursive: true });
+  const nodeOf = (id: string) => base.nodes.find((n) => n.target.id === id)!;
+  await Promise.all(
+    ctx.entities
+      .filter((e) => !wanted(e.id))
+      .map(async (entity) => {
+        const card = await savedCard(config.directory, ctx.aliases.get(entity.id)!, () =>
+          digest({ pack: material.pack(entity.id), name: material.name(entity.id) }),
+        );
+        if (card) result.set(entity.id, { ...nodeOf(entity.id), sections: cardSections(card) });
+      }),
+  );
+  // Readers take the cards this file lists as skipped: those that failed in this run, and
+  // those that failed before and were not asked for again.
+  const before = (await load(join(config.directory, 'report.json')).catch(() => undefined)) as
+    { errors?: Partial<CardError>[] } | undefined;
+  const carried = (before?.errors ?? []).flatMap((e) =>
+    typeof e.target === 'string' &&
+    ctx.aliases.has(e.target) &&
+    !wanted(e.target) &&
+    !result.has(e.target)
+      ? [{ ...(e as CardError), id: ctx.aliases.get(e.target)! }]
+      : [],
+  );
   let next = 0,
     completed = 0,
-    written = Promise.resolve();
+    written = Promise.resolve(),
+    spent: BudgetExhausted | undefined;
   const report = () =>
     run.onProgress?.({ done: completed, total: chosen.length, failed: errors.length });
-  // Readers take the cards this file lists as skipped, so it describes the current run only.
   const record = () => {
-    const value = { completed, total: chosen.length, usage: { ...used }, errors: [...errors] };
+    const value = {
+      completed,
+      total: chosen.length,
+      usage: { ...used },
+      errors: [...carried, ...errors],
+    };
     written = written.then(() => save(join(config.directory, 'report.json'), value));
     return written;
   };
@@ -295,11 +339,11 @@ export async function generateDetails(
     return text;
   };
   async function worker() {
-    while (next < chosen.length) {
+    while (next < chosen.length && !spent) {
       run.signal.throwIfAborted();
       const entity = chosen[next++]!,
         alias = ctx.aliases.get(entity.id)!,
-        node = base.nodes.find((n) => n.target.id === entity.id)!,
+        node = nodeOf(entity.id),
         pack = material.pack(entity.id),
         name = material.name(entity.id);
       const write = () =>
@@ -349,9 +393,14 @@ export async function generateDetails(
           break;
         } catch (error) {
           if (run.signal.aborted) throw error;
+          // A spent budget fails every later card the same way: the run stops, and the cards
+          // not written yet wait for a resume, which starts with a fresh budget.
+          if (error instanceof BudgetExhausted) {
+            spent ??= error;
+            break;
+          }
           const message = error instanceof Error ? error.message : 'Generation failed';
-          // A spent budget fails every later attempt the same way.
-          if (attempt < tries && !message.startsWith('Presentation model budget')) {
+          if (attempt < tries) {
             onProgress(`${alias} failed (attempt ${attempt} of ${tries}), retrying: ${message}`);
             continue;
           }
@@ -366,6 +415,7 @@ export async function generateDetails(
   }
   await Promise.all(Array.from({ length: Math.min(config.concurrency, chosen.length) }, worker));
   await record();
+  if (spent) throw spent;
   if (errors.length && errors.length === chosen.length)
     throw new Error(
       `${errors.length} of ${chosen.length} detail cards failed, first ${errors[0]!.id}: ${errors[0]!.message}; see ${config.directory}/report.json and resume the run`,

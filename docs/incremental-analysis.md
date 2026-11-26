@@ -109,8 +109,10 @@ with the whole lines appended to the original. After a `--finish` pass the copy 
 again, and reading goes on while it grows. The presentation stage then reuses each node's
 accepted card when the node's input is unchanged. Otherwise it moves the node's records to
 `superseded/NNN/` and writes the card again. An analysis that writes only the cards asked
-for (`details` in `analysis.manifest.json` lists their goal and constraint IDs) does this for
-those nodes alone; the others keep their names and conclusions.
+for (`details` in `analysis.manifest.json` lists their goal and constraint IDs; new analyses
+ask for none unless the `details` setting is `all`) does this for those nodes alone; the
+others keep their names and conclusions. `--resume --details-only --details <id>` writes that
+node's card only and keeps the cards written before.
 
 ## Durable state and recovery
 

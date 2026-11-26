@@ -69,15 +69,28 @@ time. A watched analysis can be finished from its page once the agent has ended,
 the final batch and the detail cards.
 
 The dialog's **Detail cards** checkbox says whether every block gets its card (reader
-questions and facts, three model calls per block) once the tree is finished. It is checked
-unless **Detail cards** in Settings says **Only when asked** (`details` `none` in the file).
+questions and facts, three model calls per block) once the tree is finished. It is unchecked
+unless **Detail cards** in Settings says **Write every card** (`details` `all` in the file).
 Without cards, the tree shows names and conclusions, and a selected block shows the goals,
-requirements and limits the tree records for it. Once the tree is finished and nothing runs
+requirements and limits the tree records for it. Once the tree is finished and nothing else runs
 the analysis, its page offers **Write detail cards** for every block, which also gives later
 batches of the analysis their cards, and a selected block without one offers **Write detail
-card** for that block alone. Both run the "Write details" stage on the finished tree only, without
-reading the log again. **Continue**, **Watch live** and **Finish** keep the cards an analysis
-has asked for and write again those whose block changed.
+card** for that block alone: only its card is written, and the button spins until the card
+replaces it. Cards asked for while others are written are written next. Both run the "Write
+details" stage on the finished tree only, without reading the log again. Cards do not depend
+on each other, so an analysis writes **Detail card concurrency** of them at once (two unless
+Settings say otherwise, `concurrency.details` in the file). **Continue**, **Watch live** and
+**Finish** keep the cards an analysis has asked for and write again those whose block changed.
+
+**Connectivity test**, between Cancel and Start in the dialog, sends each distinct agent and
+model the analysis would use a one-word message and shows how each answered, with its time and
+tokens. **Availability test** on the home page does the same for the agents and models chosen
+in Settings, after listing them and asking for confirmation. Both ask at low effort, except
+Antigravity, whose model names carry their effort, and use very few tokens; a call that
+answers also marks its agent or provider as working on the home page.
+
+When a run uses up its token budget it stops and keeps what it finished; **Continue** resumes it
+with a fresh budget.
 
 Progress counts every action in the session's log, read or not: the service converts the log
 again when it grows (every few seconds while an analysis runs, and when the list or an

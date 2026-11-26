@@ -30,9 +30,10 @@ export interface DetailContext {
   readonly actions: readonly Action[];
   /** Reader-facing cards; they describe the final frame only. */
   readonly presentation?: Presentation | undefined;
-  /** Targets of the presentation whose detail card is not written yet. */
+  /** Targets of the presentation whose detail card is asked for and not written yet. */
   readonly pending?: ReadonlySet<string>;
-  readonly pendingLabel?: string;
+  /** Targets whose detail card is being written, or waits for its turn, now. */
+  readonly writing?: ReadonlySet<string>;
   /** Asks for the card of a block without one; absent while nothing can write it. */
   readonly requestDetail?: ((target: string) => Promise<void>) | undefined;
   readonly select: (key: string) => void;
@@ -165,23 +166,43 @@ function section(title: string | undefined, ...children: Child[]): HTMLElement {
   return h('section', { class: 'd-sec' }, title !== undefined && h('h3', null, title), ...children);
 }
 
-/** Writes the detail card of a block shown without one, when the analysis can. */
+const writingLabel = () => [h('span', { class: 'spinner' }), 'Writing detail card…'];
+
+/**
+ * Writes the detail card of a block shown without one, when the analysis can. While the card
+ * is written the button spins, until the card replaces it.
+ */
 function writeButton(card: NodePresentation | undefined, ctx: DetailContext): HTMLElement | null {
+  if (!card || card.sections.length) return null;
+  const id = card.target.id;
+  if (ctx.writing?.has(id))
+    return h(
+      'button',
+      {
+        class: 'button small primary writing',
+        disabled: true,
+        title:
+          'The “Write details” agent is writing the card of this block; it shows here once it is done',
+      },
+      writingLabel(),
+    );
   const request = ctx.requestDetail;
-  if (!card || card.sections.length || !request) return null;
+  if (!request) return null;
   const label = 'Write detail card';
   const button = h(
     'button',
     {
       class: 'button small primary',
       title:
-        'Write the reader questions and facts of this block with the “Write details” agent; the other blocks keep what they have',
+        'Write the reader questions and facts of this block only, with the “Write details” agent; the other blocks keep what they have',
       onclick: () => {
         button.disabled = true;
-        button.textContent = 'Asking…';
-        request(card.target.id).catch(() => {
+        button.classList.add('writing');
+        replace(button, ...writingLabel());
+        request(id).catch(() => {
           button.disabled = false;
-          button.textContent = label;
+          button.classList.remove('writing');
+          replace(button, label);
         });
       },
     },
@@ -740,8 +761,10 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
       : undefined;
   const pending =
     card &&
+    !card.sections.length &&
+    !ctx.writing?.has(card.target.id) &&
     ctx.pending?.has(card.target.id) &&
-    h('span', { class: 'chip pending' }, ctx.pendingLabel ?? 'Writing details');
+    h('span', { class: 'chip pending' }, 'Details pending');
   /** Until its card is written, a block shows the facts the tree records for it. */
   const written = !!card?.sections.length;
   const write = writeButton(card, ctx);

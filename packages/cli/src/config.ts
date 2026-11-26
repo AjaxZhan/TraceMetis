@@ -65,18 +65,18 @@ export const DEFAULT_BUDGETS = {
 } as const satisfies Record<BudgetName, BudgetSetting>;
 
 /**
- * How much the web service does at once: `scan` is the number of session logs a scan converts
- * together, `analyses` the number of complete analyses that run together (followed live
- * sessions always run).
+ * How much is done at once: `scan` is the number of session logs a scan converts together,
+ * `analyses` the number of complete analyses the web service runs together (followed live
+ * sessions always run), and `details` the number of detail cards one analysis writes together.
  */
-export const CONCURRENCY = ['scan', 'analyses'] as const;
+export const CONCURRENCY = ['scan', 'analyses', 'details'] as const;
 export type ConcurrencyName = (typeof CONCURRENCY)[number];
 export type ConcurrencySetting = Partial<Record<ConcurrencyName, number>>;
-export const DEFAULT_CONCURRENCY = { scan: 8, analyses: 2 } as const satisfies Record<
+export const DEFAULT_CONCURRENCY = { scan: 8, analyses: 2, details: 2 } as const satisfies Record<
   ConcurrencyName,
   number
 >;
-export const MAX_CONCURRENCY = { scan: 32, analyses: 8 } as const satisfies Record<
+export const MAX_CONCURRENCY = { scan: 32, analyses: 8, details: 8 } as const satisfies Record<
   ConcurrencyName,
   number
 >;
@@ -114,7 +114,7 @@ export type Prefill = (typeof PREFILLS)[number];
 /** Languages of the reader text an analysis writes; `en` when unset. */
 export const LANGUAGES = ['en', 'zh'] as const;
 export type Language = (typeof LANGUAGES)[number];
-/** Whether new analyses write every block's detail card (`all`, the default) or only those asked for. */
+/** Whether new analyses write every block's detail card (`all`) or only those asked for (`none`, the default). */
 export const DETAILS = ['all', 'none'] as const;
 export type DetailsSetting = (typeof DETAILS)[number];
 /** The colors of the web pages: `auto`, the default, follows the system. */
@@ -126,7 +126,7 @@ export type UserConfig = {
   prefill?: Prefill;
   /** Language of names, conclusions and detail cards in new analyses. */
   language?: Language;
-  /** `none` starts analyses without detail cards; a block's card is written when asked for. */
+  /** `all` writes every block's card once the tree is finished; otherwise a card is written when asked for. */
   details?: DetailsSetting;
   theme?: Theme;
   agent: AgentSetting;
@@ -165,7 +165,7 @@ const usage = `Usage: tracemetis config <key> [<value>]
        tracemetis config get <key> | set [--stdin] <key> [<value>] | unset <key> | list
 Keys: prefill                               ${PREFILLS.join('|')}: what the web start dialog proposes
       language                              ${LANGUAGES.join('|')}: language of new analyses (default en)
-      details                               ${DETAILS.join('|')}: whether new analyses write every block's detail card (default all)
+      details                               ${DETAILS.join('|')}: whether new analyses write every block's detail card (default none: only those asked for)
       theme                                 ${THEMES.join('|')}: colors of the web pages (default auto, which follows the system)
       agent.{${agentFields.join(',')}}    default agent, provider, model and effort
       stage.<${STAGES.join('|')}>.{${agentFields.join(',')}}
@@ -174,6 +174,7 @@ Keys: prefill                               ${PREFILLS.join('|')}: what the web 
       budget.presentation.{${budgetFields.join(',')}}
       concurrency.scan                      session logs a scan converts at once (default ${DEFAULT_CONCURRENCY.scan}, up to ${MAX_CONCURRENCY.scan})
       concurrency.analyses                  complete analyses the web service runs at once (default ${DEFAULT_CONCURRENCY.analyses}, up to ${MAX_CONCURRENCY.analyses})
+      concurrency.details                   detail cards one analysis writes at once (default ${DEFAULT_CONCURRENCY.details}, up to ${MAX_CONCURRENCY.details})
       scan.days                             a scan converts logs written in the last this many days (default ${DEFAULT_SCAN.days})
       scan.moreActionsThan                  sessions with no more actions are not listed (default ${DEFAULT_SCAN.moreActionsThan})
       scan.agents                           agents a scan reads, comma-separated: ${SCAN_AGENTS.join(',')} (default all)

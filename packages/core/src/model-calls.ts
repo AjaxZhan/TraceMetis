@@ -5,7 +5,60 @@ import type {
   ModelRequest,
   ModelResponse,
 } from './ports.js';
-import type { RunContext, SessionStageContext } from './context.js';
+import type { RunBudget, RunContext, SessionStageContext } from './context.js';
+
+/** What a run has spent of its budget so far. */
+export interface BudgetUsage {
+  readonly calls: number;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+}
+
+const BUDGET_UNITS = {
+  maxModelCalls: 'model calls',
+  maxInputTokens: 'input tokens',
+  maxOutputTokens: 'output tokens',
+} as const;
+
+/**
+ * A run reached a limit of its token budget and stopped. Everything it finished is kept, and a
+ * resumed run starts with a fresh budget, so resuming continues where it stopped.
+ */
+export class BudgetExhausted extends Error {
+  constructor(
+    /** The `budget.<name>` setting that holds the limit. */
+    readonly budget: 'goals' | 'presentation',
+    readonly field: keyof typeof BUDGET_UNITS,
+    readonly limit: number,
+  ) {
+    super(
+      `This analysis run used up its ${budget === 'goals' ? 'goal analysis' : 'presentation'} token budget ` +
+        `(${limit.toLocaleString('en-US')} ${BUDGET_UNITS[field]}). Everything finished so far is kept; ` +
+        `resume the analysis to continue with a fresh budget, or raise budget.${budget}.${field} first.`,
+    );
+    this.name = 'BudgetExhausted';
+  }
+}
+
+/**
+ * Throws once `used` reaches a limit of `budget`, before a call; `after` checks a call's usage
+ * instead, which fails only past a limit.
+ */
+export function checkBudget(
+  name: BudgetExhausted['budget'],
+  budget: RunBudget,
+  used: BudgetUsage,
+  after = false,
+): void {
+  const spent = [
+    ['maxModelCalls', used.calls],
+    ['maxInputTokens', used.inputTokens],
+    ['maxOutputTokens', used.outputTokens],
+  ] as const;
+  for (const [field, value] of spent)
+    if (after ? value > budget[field] : value >= budget[field])
+      throw new BudgetExhausted(name, field, budget[field]);
+}
 
 export interface ModelCaller {
   /** One question in a fresh conversation, retried in a new one when it fails or answers nothing. */
@@ -60,12 +113,7 @@ export function modelCaller(
   async function generate(conversation: ModelConversation, request: ModelRequest) {
     context.signal.throwIfAborted();
     const { budget } = context;
-    if (
-      calls >= budget.maxModelCalls ||
-      inputTokens >= budget.maxInputTokens ||
-      outputTokens >= budget.maxOutputTokens
-    )
-      throw new Error('Goal analysis model budget exhausted');
+    checkBudget('goals', budget, { calls, inputTokens, outputTokens });
     calls++;
     const limit = Math.min(request.maxOutputTokens, budget.maxOutputTokens - outputTokens);
     const run =
