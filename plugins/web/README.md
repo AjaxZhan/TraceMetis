@@ -152,7 +152,8 @@ agent's on its tile (Claude Code `~/.claude/projects`, Codex `~/.codex/sessions`
 `~/.codex/archived_sessions`, following `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, Cursor
 `~/.cursor/projects`, WorkBuddy `~/.workbuddy/projects`, following `WORKBUDDY_CONFIG_DIR`, and
 Antigravity `~/.gemini/antigravity/brain`, `~/.gemini/antigravity-cli/brain` and
-`~/.gemini/antigravity-ide/brain`),
+`~/.gemini/antigravity-ide/brain`, and Pi `~/.pi/agent/sessions`, following
+`PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`),
 where results are stored, and that scanning makes no model calls and uploads nothing. Once
 the scan has found sessions, the Sessions page opens and shows their conversion. Beside the logs, a scan
 reads the names Codex, the Cursor app and Antigravity keep for those sessions: Codex's
@@ -175,7 +176,7 @@ Each session is converted with the same code as `tracemetis trajectory` and inde
 `sessions/index.json`. A rescan reconverts only sessions whose size changed. Sessions
 TraceMetis itself started (its labelers under `<work>/agents`) are skipped. A session is
 titled by the name its agent keeps (a `/rename` or generated title in Claude Code and
-WorkBuddy logs, a Codex thread name, a Cursor chat name, an Antigravity conversation title),
+WorkBuddy logs, a Codex thread name, a Cursor chat name, an Antigravity conversation title, a Pi session name),
 else by its first request. The Cursor
 app stores chat names on the computer it runs on, so the chats of a remote workspace keep their
 first request as the title.

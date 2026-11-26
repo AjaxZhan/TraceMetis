@@ -28,7 +28,7 @@ Usage: tracemetis [--help | --version]
          --out <presentation.json> --run-dir <directory> [--html <session.html>]
          [--model <model>] [--agent claude|codex|pi|cursor|codebuddy|antigravity] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--resume]
 
-<format> is claude-code, codex, cursor, workbuddy or antigravity.
+<format> is claude-code, codex, cursor, workbuddy, antigravity or pi.
 Analyze trajectories in incremental batches. Use --finish when the run has ended,
 --watch for continuous reads, and --resume --run-dir <directory> to continue.
 The trajectory command extracts actions and resumes automatically after an append.

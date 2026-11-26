@@ -26,6 +26,7 @@ import {
   cursorSource,
   documentFacts,
   groupActions,
+  piSource,
   workbuddySource,
   type TrajectoryFormat,
 } from '@tracemetis/trajectory';
@@ -425,6 +426,7 @@ export class GoalRun {
         cursor: cursorSource,
         workbuddy: workbuddySource,
         antigravity: antigravitySource,
+        pi: piSource,
       }[this.options.format];
       for await (const read of source.read(
         { uri: pathToFileURL(this.options.input).href, locator: 'file' },

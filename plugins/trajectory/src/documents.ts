@@ -498,6 +498,10 @@ function antigravityRead(text: string) {
     : body;
 }
 
+/** Pi ends a partial read with a note in brackets on where to continue. */
+const piRead = (text: string) =>
+  text.replace(/\n\n\[(?:Showing lines \d+-\d+ of \d+|\d+ more lines in file)[^\]\n]*\]\s*$/u, '');
+
 // ---------- facts ----------
 
 interface Call {
@@ -510,9 +514,9 @@ interface Call {
 
 /**
  * Files written and read by each action, outlines of the documents it wrote or read, and
- * document snapshots, rebuilt from Claude Code, Codex, Cursor, WorkBuddy and Antigravity tool
- * calls. Cursor logs no tool output, so its reads list files without their contents. `root`
- * makes paths under the agent's working directory relative.
+ * document snapshots, rebuilt from Claude Code, Codex, Cursor, WorkBuddy, Antigravity and Pi
+ * tool calls. Cursor logs no tool output, so its reads list files without their contents.
+ * `root` makes paths under the agent's working directory relative.
  */
 /** Characters of a non-Codex tool output kept before a document is rebuilt from it. */
 const OUTPUT_LIMIT = 50_000;
@@ -664,6 +668,35 @@ export function documentFacts(
           writes.push(rel(file));
           if (!call.failed && typeof input.Replacement === 'string')
             note(tracker.replace(n, file, string(input.Target) ?? '', input.Replacement));
+          break;
+        }
+        // Pi's tools are lowercase and name the file `path`.
+        case 'bash':
+          shell(string(input.command) ?? '', false);
+          break;
+        case 'read':
+          if (path) {
+            reads.push(rel(path));
+            if (out) note(tracker.read(n, [path], piRead(cut)));
+          }
+          break;
+        case 'write':
+          if (!path) break;
+          writes.push(rel(path));
+          if (!call.failed && typeof input.content === 'string')
+            note(tracker.write(n, path, input.content));
+          break;
+        case 'edit': {
+          if (!path) break;
+          writes.push(rel(path));
+          if (call.failed) break;
+          const edits = Array.isArray(input.edits) ? input.edits : [input];
+          let outline = '';
+          for (const edit of edits)
+            if (object(edit) && typeof edit.newText === 'string')
+              outline =
+                tracker.replace(n, path, string(edit.oldText) ?? '', edit.newText) || outline;
+          note(outline);
           break;
         }
         case 'apply_patch':

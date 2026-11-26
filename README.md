@@ -7,7 +7,7 @@
   </picture>
 </h1>
 
-**Reconstruct goal hierarchies from linear coding-agent traces—with evidence cards in an HTML page.<br>Claude Code · Codex · Cursor · WorkBuddy · Antigravity. Unmodified `.jsonl` logs. Nothing leaves your machine.**
+**Reconstruct goal hierarchies from linear coding-agent traces—with evidence cards in an HTML page.<br>Claude Code · Codex · Cursor · WorkBuddy · Antigravity · Pi. Unmodified `.jsonl` logs. Nothing leaves your machine.**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/AuQWQuA/trace-goal-tree/ci.yml?style=flat-square&label=CI)](https://github.com/AuQWQuA/trace-goal-tree/actions/workflows/ci.yml)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D24-19705e?style=flat-square)](package.json)
@@ -88,6 +88,13 @@ For model execution on CodeBuddy (`--agent codebuddy`), TraceMetis runs the bund
 TraceMetis reads the conversations of the Antigravity app, CLI and IDE from `~/.gemini/<app>/brain/<conversation>/.system_generated/logs/transcript_full.jsonl` (`<app>` is `antigravity`, `antigravity-cli` or `antigravity-ide`), and their titles, workspaces and parent conversations read-only from each app's `conversation_summaries.db`. It takes the request from `<USER_REQUEST>`, keeps the app's metadata and reminders as context, pairs each tool call with the step that returns its output (including tools sent to the background), marks failed tools and nonzero exit codes, and keeps the steps a rewind left behind as a turn of their own. Subagents and forks are conversations of their own: a subagent's task is its first request, and its messages back appear in its parent as reports.
 
 For model execution on Antigravity (`--agent antigravity`), keep the Antigravity CLI (`agy`) on your `PATH` (its installer puts it in `~/.local/bin`) and sign in once by running `agy`. Each turn runs `agy` headless with a workspace agent that carries TraceMetis's instructions and no tools, and continues its conversation by ID. Antigravity model names carry their reasoning effort (`gemini-3.8-flash-medium`); set `--effort` only with a model named without one (`gemini-3.8-flash`). Antigravity serves its models through its own sign-in, so providers do not apply.
+
+</details>
+
+<details>
+<summary><b>Pi</b>: session logs</summary>
+
+TraceMetis reads Pi sessions from `~/.pi/agent/sessions/<cwd>/<timestamp>_<id>.jsonl`, following `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`, and titles them by the name set with `/name`. It pairs each tool call with its result, turns `!` shell commands into bash calls, keeps compaction and branch summaries as context, and strips image bytes. TraceMetis's own Pi sessions are kept in memory, so they never appear among the logs.
 
 </details>
 
@@ -307,7 +314,7 @@ trace-goal-tree/
 │   ├── runtime/            # Copy-on-write registries and explicit composition boundaries
 │   └── cli/                # The `tracemetis` executable, workbench host, and bundled goal standards
 ├── plugins/
-│   ├── trajectory/         # Claude Code, Codex, Cursor, WorkBuddy & Antigravity normalization, file facts
+│   ├── trajectory/         # Claude Code, Codex, Cursor, WorkBuddy, Antigravity & Pi normalization, file facts
 │   ├── anyagent/           # Unified session runtime across Claude, Codex, Pi, Cursor, CodeBuddy & Antigravity
 │   ├── model-anyagent/     # Multi-stage AnyAgent model provider with repair-turn continuation
 │   ├── model-cli/          # Standalone process-per-call CLI engine for Claude & Codex

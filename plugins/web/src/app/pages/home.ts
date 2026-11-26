@@ -43,6 +43,10 @@ const SOURCES: Readonly<Record<AgentFormat, { readonly what: string; readonly re
     reads:
       'the Antigravity conversation transcripts in these folders, and, without changing anything, the conversation titles and workspaces Antigravity keeps',
   },
+  pi: {
+    what: 'Project sessions',
+    reads: 'the Pi session logs in this folder, with the names kept in them',
+  },
 };
 
 /** Agents that can run analyses, by their configuration ids, and how to log in to each. */

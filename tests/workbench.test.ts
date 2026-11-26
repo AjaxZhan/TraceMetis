@@ -250,12 +250,14 @@ test('the session library scans only with consent, skips its own agents and conv
   const cursor = join(root, 'cursor-projects');
   const workbuddy = join(root, 'workbuddy-projects');
   const antigravity = join(root, 'antigravity-brain');
+  const pi = join(root, 'pi-sessions');
   const roots = {
     'claude-code': [claude],
     codex: [codex],
     cursor: [cursor],
     workbuddy: [workbuddy],
     antigravity: [antigravity],
+    pi: [pi],
   };
   const changes: string[] = [];
   const open = () =>
@@ -423,7 +425,7 @@ test('importing one log detects its format and rejects files that are not agent 
   await writeFile(notes, '{"hello":"world"}\n');
   await assert.rejects(
     library.import(notes),
-    /not a Claude Code, Codex, Cursor, WorkBuddy or Antigravity session log/,
+    /not a Claude Code, Codex, Cursor, WorkBuddy, Antigravity or Pi session log/,
   );
   await assert.rejects(library.import(join(root, 'missing.jsonl')), /No such file/);
 });

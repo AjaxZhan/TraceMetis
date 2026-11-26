@@ -19,6 +19,9 @@ import {
   cursorHead,
   cursorRoots,
   cursorSource,
+  piHead,
+  piRoots,
+  piSource,
   workbuddyHead,
   workbuddyRoots,
   workbuddySource,
@@ -64,6 +67,7 @@ const sources = {
   cursor: cursorSource,
   workbuddy: workbuddySource,
   antigravity: antigravitySource,
+  pi: piSource,
 } as const satisfies Record<AgentFormat, unknown>;
 const formats = AGENT_FORMATS;
 const defaultRoots = {
@@ -72,6 +76,7 @@ const defaultRoots = {
   cursor: cursorRoots,
   workbuddy: workbuddyRoots,
   antigravity: antigravityRoots,
+  pi: piRoots,
 } as const satisfies Record<AgentFormat, unknown>;
 const heads = {
   'claude-code': claudeHead,
@@ -79,6 +84,7 @@ const heads = {
   cursor: cursorHead,
   workbuddy: workbuddyHead,
   antigravity: antigravityHead,
+  pi: piHead,
 } as const satisfies Record<AgentFormat, (path: string, signal: AbortSignal) => unknown>;
 
 export interface LibraryOptions {
@@ -282,6 +288,7 @@ export class SessionLibrary {
       cursor: roots('cursor'),
       workbuddy: roots('workbuddy'),
       antigravity: roots('antigravity'),
+      pi: roots('pi'),
     };
   }
 

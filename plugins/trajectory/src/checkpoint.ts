@@ -16,6 +16,7 @@ import claude, { claudeCodeSource } from './claude-code.js';
 import codex, { codexSource } from './codex.js';
 import cursor, { cursorSource } from './cursor.js';
 import { TraceRewrittenError } from './jsonl.js';
+import pi, { piSource } from './pi.js';
 import workbuddy, { workbuddySource } from './workbuddy.js';
 
 const formats = {
@@ -24,6 +25,7 @@ const formats = {
   cursor: { source: cursorSource, manifest: cursor.manifest },
   workbuddy: { source: workbuddySource, manifest: workbuddy.manifest },
   antigravity: { source: antigravitySource, manifest: antigravity.manifest },
+  pi: { source: piSource, manifest: pi.manifest },
 };
 export type TrajectoryFormat = keyof typeof formats;
 

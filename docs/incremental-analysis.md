@@ -1,6 +1,6 @@
 # Incremental goal analysis
 
-`analyze-goals` accepts an explicitly supplied Claude Code, Codex, Cursor, WorkBuddy or Antigravity
+`analyze-goals` accepts an explicitly supplied Claude Code, Codex, Cursor, WorkBuddy, Antigravity or Pi
 JSONL file.
 `GoalRun` owns reading, batch scheduling, durable checkpoints and publication;
 `analyzeGoalBatch` owns user-turn decisions, the `ops` call, program checks, fix

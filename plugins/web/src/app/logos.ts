@@ -126,6 +126,7 @@ export const FORMAT_LOGOS = {
   cursor: 'cursor',
   workbuddy: 'workbuddy',
   antigravity: 'antigravity',
+  pi: 'pi',
 } as const satisfies Record<AgentFormat, LogoName>;
 
 /** Marks drawn as an app tile of their own, which fill their badge. */

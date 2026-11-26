@@ -453,6 +453,44 @@ export async function antigravityHead(
   return head;
 }
 
+/** The name the person gave a Pi session with /name; the last one wins. */
+async function piName(path: string, signal: AbortSignal): Promise<string | undefined> {
+  let name: string | undefined;
+  for (const row of await markedRows(path, '"session_info"', signal))
+    if (row.type === 'session_info') name = string(row.name) ?? name;
+  return name;
+}
+
+/** Recognize a Pi session log by its header and read its session, project, name and first request. */
+export async function piHead(path: string, signal: AbortSignal): Promise<TraceHead | null> {
+  let head: Head | null = null;
+  let rows = 0;
+  for await (const row of headRows(path, signal)) {
+    if (++rows > 400) break;
+    if (!head) {
+      const session = string(row.id);
+      if (row.type !== 'session' || !session || typeof row.version !== 'number') return null;
+      head = { sessionId: session, startedAt: string(row.timestamp), directory: string(row.cwd) };
+      continue;
+    }
+    const message = row.type === 'message' && object(row.message) ? row.message : undefined;
+    if (message?.role !== 'user') continue;
+    const content = message.content;
+    const text =
+      typeof content === 'string'
+        ? content
+        : Array.isArray(content)
+          ? content.filter(object).find((b) => b.type === 'text' && string(b.text)?.trim())?.text
+          : undefined;
+    if (typeof text === 'string' && text.trim()) {
+      head.title = clip(text);
+      break;
+    }
+  }
+  if (head) rename(head, await piName(path, signal));
+  return head;
+}
+
 async function* files(
   directory: string,
   depth: number,
@@ -560,6 +598,25 @@ export const discoverWorkBuddy = discoverer({
   depth: 1,
   accept: () => true,
   head: workbuddyHead,
+});
+
+export const piRoots = () => {
+  const tilde = (path: string) => path.replace(/^~(?=$|[/\\])/u, homedir());
+  const sessions = process.env.PI_CODING_AGENT_SESSION_DIR?.trim();
+  if (sessions) return [tilde(sessions)];
+  const agent = process.env.PI_CODING_AGENT_DIR?.trim();
+  return [join(agent ? tilde(agent) : join(homedir(), '.pi', 'agent'), 'sessions')];
+};
+
+/**
+ * `~/.pi/agent/sessions/--<cwd>--/<timestamp>_<session>.jsonl`, or the files of the folder
+ * `PI_CODING_AGENT_SESSION_DIR` names; a fork is a session of its own.
+ */
+export const discoverPi = discoverer({
+  defaults: piRoots,
+  depth: 1,
+  accept: () => true,
+  head: piHead,
 });
 
 /**

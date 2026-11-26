@@ -6,7 +6,7 @@ and covered by tests; unchecked items are open.
 ## Current state
 
 `tracemetis analyze <format> <session.jsonl> --out <directory>` reads a Claude Code, Codex,
-Cursor, WorkBuddy or Antigravity log, groups its actions, labels the goal tree batch by batch with
+Cursor, WorkBuddy, Antigravity or Pi log, groups its actions, labels the goal tree batch by batch with
 program checks and fix rounds, names the boxes, writes the detail cards and exports the
 offline page through AnyAgent. Every action resolves to its raw records and stays within
 one session, agent and turn; reading a full log and replaying it across an append produce
@@ -137,7 +137,7 @@ earlier 8–14 actions) finished with every batch accepted. It exposed these pro
 
 ## First offline vertical slice
 
-- [x] Claude Code, Codex, Cursor, WorkBuddy and Antigravity source adapters preserving raw evidence references.
+- [x] Claude Code, Codex, Cursor, WorkBuddy, Antigravity and Pi source adapters preserving raw evidence references.
 - [x] Claude/Codex CLI model clients with isolated contexts, cancellation, reported
       usage accounting, output checks and model-call budgets.
 - [x] Deterministic action grouping.
