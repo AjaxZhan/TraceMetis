@@ -31,10 +31,12 @@ import {
 import { api } from '../api.js';
 import type { AppContext } from '../app.js';
 import { h, modal, replace, toast, type Child } from '../dom.js';
+import { icon } from '../icons.js';
 import { FORMAT_LOGOS, logo } from '../logos.js';
 import { helpTip } from '../tooltip.js';
 import { openCleanUp } from './clean-up.js';
 import { providerTiles } from './providers.js';
+import { openSources } from './sources.js';
 import { LANGUAGE_OPTIONS } from './start.js';
 
 /** The default and stage rows are the agents table's. Providers save on their own. */
@@ -257,7 +259,8 @@ function preview(draft: Draft, view: ConfigView, theme: Theme): string {
   if (theme !== 'auto') out.theme = theme;
   if (input.concurrency && Object.keys(input.concurrency).length)
     out.concurrency = input.concurrency;
-  if (input.scan && Object.keys(input.scan).length) out.scan = input.scan;
+  const scan = { ...input.scan, ...(view.scan.sources ? { sources: view.scan.sources } : {}) };
+  if (Object.keys(scan).length) out.scan = scan;
   if (Object.keys(input.agent).length) out.agent = input.agent;
   if (Object.keys(input.stages).length) out.stages = input.stages;
   if (view.providers.length)
@@ -662,6 +665,14 @@ export function openSettings(ctx: AppContext, section?: string) {
       element.textContent = message ?? '';
       element.hidden = !message;
     }
+    for (const edit of body.querySelectorAll<HTMLElement>('[data-source]')) {
+      const f = edit.dataset.source as AgentFormat;
+      const custom = view.scan.sources?.[f];
+      edit.classList.toggle('custom', !!custom);
+      edit.title = custom
+        ? `${AGENT_NAMES[f]} sessions are read from ${custom.join(', ')}; click to change the folders`
+        : `Change the folders a scan reads for ${AGENT_NAMES[f]}`;
+    }
     if (previewText) replace(previewText, highlighted(preview(draft, view, ctx.state.theme)));
     agents?.refresh();
   }
@@ -719,7 +730,10 @@ export function openSettings(ctx: AppContext, section?: string) {
       ),
     );
 
-  /** One toggle per agent; the draft lists the agents switched on in their usual order. */
+  /**
+   * One toggle per agent, with a button that edits the folders a scan reads for it; the draft
+   * lists the agents switched on in their usual order.
+   */
   const agentToggles = (d: Draft) =>
     h(
       'div',
@@ -727,21 +741,36 @@ export function openSettings(ctx: AppContext, section?: string) {
       AGENT_FORMATS.map((f) => {
         const on = d.scan.agents.includes(f);
         return h(
-          'button',
-          {
-            type: 'button',
-            class: `agent-toggle${on ? ' on' : ''}`,
-            'aria-pressed': String(on),
-            title: `${on ? 'Stop scanning' : 'Scan'} ${AGENT_NAMES[f]} sessions`,
-            onclick: () => {
-              d.scan.agents = AGENT_FORMATS.filter((a) =>
-                a === f ? !on : d.scan.agents.includes(a),
-              );
-              render();
+          'span',
+          { class: `agent-source${on ? ' on' : ''}` },
+          h(
+            'button',
+            {
+              type: 'button',
+              class: `agent-toggle${on ? ' on' : ''}`,
+              'aria-pressed': String(on),
+              title: `${on ? 'Stop scanning' : 'Scan'} ${AGENT_NAMES[f]} sessions`,
+              onclick: () => {
+                d.scan.agents = AGENT_FORMATS.filter((a) =>
+                  a === f ? !on : d.scan.agents.includes(a),
+                );
+                render();
+              },
             },
-          },
-          logo(FORMAT_LOGOS[f]),
-          AGENT_NAMES[f],
+            logo(FORMAT_LOGOS[f]),
+            AGENT_NAMES[f],
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'agent-source-edit',
+              'data-source': f,
+              'aria-label': `Edit the ${AGENT_NAMES[f]} session source`,
+              onclick: () => openSources(ctx, f),
+            },
+            icon('pencil'),
+          ),
         );
       }),
     );
@@ -873,7 +902,7 @@ export function openSettings(ctx: AppContext, section?: string) {
         ),
         field(
           'Agents to scan',
-          'A scan reads the sessions of these agents only. Sessions already listed stay.',
+          'A scan reads the sessions of these agents only. Sessions already listed stay. The pencil beside an agent changes the folders a scan reads for it; a pencil in color marks folders of your own.',
           [agentToggles(d), error('scan.agents')],
         ),
         field(

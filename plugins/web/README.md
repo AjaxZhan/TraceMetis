@@ -17,7 +17,7 @@ tracemetis serve --open     # also opens the browser
 
 | Page     | What it does                                                                                                                                         |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Home     | Scans this computer, adds one session file, shows the folders a scan reads, and lists the analysis engines with their state and the providers        |
+| Home     | Scans this computer, adds one session file, shows and edits the folders a scan reads, and lists the analysis engines with their state and providers  |
 | Sessions | Lists converted sessions, adds one file, shows the actions a session converts to                                                                     |
 | Analyses | Every analysis the service or the command line started, with its state and log; a search and a state filter narrow the list                          |
 | Analysis | The tree as it is built (new boxes green, updated blue), progress, the agents and models used, details, actions with raw events, replay, HTML export |
@@ -120,14 +120,20 @@ The agents table in Settings and in the start dialog has a row for the default a
 stage: an agent, a provider (empty is the agent's own login), a model name and a thinking
 effort. Empty fields fall back to the default row, and their labels say to what. A provider
 and its model go together, so a row that types only a model runs it on the agent's own login.
-Choosing a provider asks it for its models, once per provider until it is edited. The model
+A model on an agent's own login is one of that agent's models: a row that picks another agent
+does not take it from the row or settings it falls back to, and runs the other agent's
+default model, in the table as in the analysis. Choosing another agent on the agent's own
+login empties the model of that row, and of the rows that follow its agent, and asks the new
+agent for its models; choosing another provider, or the agent's own login, empties the model
+and asks the new provider or login. Each provider and login is asked once until it is edited.
+The ✕ in the model field empties it. The model
 field's list ends with **Discover models**, which asks again and reads "Discovering…" while it
 does; the list then holds the models found, filtered as you type, and still takes any typed
 name, and every row on that provider offers the same list.
 
 Adding, editing or removing a provider in Settings saves it on its own, from the provider's
 dialog. **Restore defaults** asks first, then clears the agents table, the language and
-detail-card defaults and the budgets, and keeps providers.
+detail-card defaults and the budgets, and keeps providers and session sources.
 
 Sessions are grouped by the working directory the agent ran in, the directory with the
 latest session first. A directory folds from its header, whose checkbox selects its sessions;
@@ -176,6 +182,16 @@ and others such as `Cursor-Second`) under the home that holds `.cursor/projects`
 `conversation_summaries.db` beside each Antigravity `brain` folder, which also names the
 conversation's workspace and the conversation that started it. The decision is
 saved in `sessions/consent.json`; a single file can be imported without granting it.
+
+The folders a scan reads for an agent can be changed. Clicking the agent's tile on Home, or
+the pencil beside it under **Agents to scan** in Settings, opens its session source: each folder
+can be edited, removed or added, with the same folder suggestions as a typed path, and
+**Restore default** puts back the agent's own folders. A folder is absolute or starts with `~`.
+**Save** writes the list to `scan.sources` in the configuration file (`tracemetis config
+scan.sources.<agent> <folders>`, separated as in `PATH`); a list that is the agent's own is not
+written, so it keeps following the agent's home. The tile then says **Custom folders** and the
+pencil turns to the accent color. Sessions already listed stay when the folders change; the
+next scan reads the new ones.
 
 **Add session manually** on Home, **Import a single file** and **Add session** on Sessions
 take one log without scanning, by its path on this computer (`~` stands for the home folder).

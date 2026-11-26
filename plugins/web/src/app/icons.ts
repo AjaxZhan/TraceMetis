@@ -24,7 +24,7 @@ import { h } from './dom.js';
  * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  *
- * Of those, minimize-2, moon, plus, minus and server derive from Feather:
+ * Of those, minimize-2, moon, plus, minus, x and server derive from Feather:
  *
  * The MIT License (MIT)
  *
@@ -219,6 +219,11 @@ const ICONS = {
   minus: [
     '0 0 24 24',
     '<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/></g>',
+  ],
+  // From Lucide.
+  x: [
+    '0 0 24 24',
+    '<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></g>',
   ],
   // From Lucide.
   pencil: [

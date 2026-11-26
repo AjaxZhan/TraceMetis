@@ -53,7 +53,9 @@ export const STAGE_LABELS: Readonly<Record<Stage, string>> = {
  * Picks each stage's agent: command-line flags for the stage, then for every stage, then the
  * stage's saved setting, then the saved default. Missing clients default to Claude. A provider
  * and model are taken together from the first layer that sets either, so a stage that names a
- * model alone runs it on the agent's own login; the effort is chosen on its own.
+ * model alone runs it on the agent's own login. A model on an agent's own login is one of that
+ * agent's models: a layer that picks another agent does not take it from the layers below, and
+ * runs the other agent's default model. The effort is chosen on its own.
  */
 export function resolveAgents(
   config: UserConfig,
@@ -70,15 +72,21 @@ export function resolveAgents(
     config.agent,
   ];
   const choose = (stage: Stage): AgentChoice => {
-    const all = layers(stage);
-    const client = all.find((l) => l?.client)?.client ?? 'claude';
+    let client: string = 'claude';
+    let effort: string | undefined;
+    let binding: AgentOverride | AgentSetting | undefined;
+    for (const layer of layers(stage).reverse()) {
+      if (!layer) continue;
+      if (layer.model !== undefined || layer.provider !== undefined) binding = layer;
+      else if (layer.client && layer.client !== client && !binding?.provider) binding = undefined;
+      if (layer.client) client = layer.client;
+      if (layer.effort) effort = layer.effort;
+    }
     if (!AGENT_CLIENTS.some((c) => c === client)) throw new Error('Unsupported agent ' + client);
     if (engine === 'cli' && client !== 'claude' && client !== 'codex')
       throw new Error('The agent command engine supports only claude and codex');
-    const effort = all.find((l) => l?.effort)?.effort;
     if (effort !== undefined && !EFFORTS.some((e) => e === effort))
       throw new Error('effort must be ' + EFFORTS.join(', '));
-    const binding = all.find((l) => l?.model !== undefined || l?.provider !== undefined);
     const model = binding?.model;
     if (model !== undefined && (!model.trim() || /[\r\n\0]/u.test(model)))
       throw new Error('Model names must be one non-empty line');

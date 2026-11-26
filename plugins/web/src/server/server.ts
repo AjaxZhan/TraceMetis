@@ -45,6 +45,7 @@ export interface WebServer {
 
 const MAX_BODY = 1024 * 1024;
 const MAX_TARGETS = 1000;
+const MAX_SOURCES = 100;
 const loopback = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
 /** The page carries its theme so it does not flash the system's colors before the script runs. */
@@ -499,6 +500,30 @@ export async function startWebServer(
           200,
           await host.saveConfig(record(await body(req)) as unknown as ConfigInput),
         );
+      case 'PUT config/sources': {
+        const { agent, folders } = record(await body(req));
+        if (!formats.has(agent as AgentFormat))
+          throw new HostError('agent must be one of ' + [...formats].join(', '));
+        if (
+          folders !== undefined &&
+          folders !== null &&
+          !(
+            Array.isArray(folders) &&
+            folders.length <= MAX_SOURCES &&
+            folders.every((f) => typeof f === 'string' && f.length <= 4096)
+          )
+        )
+          throw new HostError(`folders must be a list of at most ${MAX_SOURCES} paths`);
+        if (!host.setScanSources) throw new HostError('Sources cannot be changed here', 501);
+        return json(
+          res,
+          200,
+          await host.setScanSources({
+            agent: agent as AgentFormat,
+            ...(Array.isArray(folders) ? { folders: folders as string[] } : {}),
+          }),
+        );
+      }
       case 'POST config/models': {
         const { provider } = record(await body(req));
         if (!provider || typeof provider !== 'object')

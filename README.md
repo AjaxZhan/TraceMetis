@@ -58,7 +58,7 @@ npm run serve -- --open
 <details>
 <summary><b>Claude Code</b> and <b>Codex</b>: zero-config native authentication</summary>
 
-TraceMetis reads sessions from `~/.claude/projects` and `~/.codex/sessions` (plus `~/.codex/archived_sessions`), honoring `CLAUDE_CONFIG_DIR` and `CODEX_HOME`. When running model stages, it reuses your native Claude (`~/.claude/settings.json`) or Codex login directly without copying credentials or redirecting native config directories.
+TraceMetis reads sessions from `~/.claude/projects` and `~/.codex/sessions` (plus `~/.codex/archived_sessions`), honoring `CLAUDE_CONFIG_DIR` and `CODEX_HOME`; each agent's tile on Home, or its pencil under **Agents to scan** in Settings, changes those folders. When running model stages, it reuses your native Claude (`~/.claude/settings.json`) or Codex login directly without copying credentials or redirecting native config directories.
 
 For Codex model calls via AnyAgent, keep `codex` on your `PATH`.
 

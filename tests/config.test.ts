@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -182,6 +182,59 @@ test('the scan range is days, an action threshold and agents over the defaults',
   assert.equal(scanOf(await readConfig(file)).agents.length, 6);
   await writeFile(file, '{"scan":{"agents":["emacs"]}}');
   assert.equal((await config('list')).code, 1);
+});
+
+test('the folders a scan reads for an agent are absolute or from ~, separated as in PATH', async (t) => {
+  const { config, file } = await sandbox(t);
+  const { scanOf, readConfig } = await import('../packages/cli/dist/config.js');
+  const folders = ['~/logs/claude', '/var/sessions'];
+  assert.equal((await config('scan.sources.claude-code', folders.join(delimiter))).code, 0);
+  assert.equal((await config('scan.days', '7')).code, 0);
+  assert.equal((await config('scan.sources.claude-code')).stdout, folders.join(delimiter) + '\n');
+  assert.match((await config('list')).stdout, /^scan\.sources\.claude-code=~\/logs\/claude/m);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).scan, {
+    days: 7,
+    sources: { 'claude-code': folders },
+  });
+  assert.deepEqual(scanOf(await readConfig(file)).sources, { 'claude-code': folders });
+  for (const [key, value] of [
+    ['scan.sources.claude-code', 'relative/logs'],
+    ['scan.sources.claude-code', `/var/a${delimiter}/var/a`],
+    ['scan.sources.vim', '/var/a'],
+  ])
+    assert.equal((await config(key!, value!)).code, 1, `${key} ${value}`);
+  assert.equal((await config('unset', 'scan.sources.claude-code')).code, 0);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).scan, { days: 7 });
+  for (const sources of ['{"emacs":["/a"]}', '{"codex":[]}', '{"codex":["a"]}', '["/a"]']) {
+    await writeFile(file, `{"scan":{"sources":${sources}}}`);
+    assert.equal((await config('list')).code, 1, sources);
+  }
+});
+
+test('a model on an agent’s own login is not taken by a layer that picks another agent', async () => {
+  const { resolveAgents } = await import('../packages/cli/dist/agents.js');
+  const { emptyConfig } = await import('../packages/cli/dist/config.js');
+  const config = emptyConfig();
+  config.agent = { client: 'claude', model: 'opus' };
+  config.providers.team = { protocol: 'litellm', baseURL: 'https://team.example', apiKey: 'k' };
+  config.stages.name = { client: 'codex' };
+  config.stages.present = { provider: 'team', model: 'shared' };
+  let { stages } = resolveAgents(config);
+  assert.deepEqual(stages.label, { client: 'claude', model: 'opus' });
+  assert.deepEqual(stages.name, { client: 'codex' }, 'Codex runs its own default model');
+  ({ stages } = resolveAgents(config, { default: { client: 'codex' } }));
+  assert.deepEqual(stages.label, { client: 'codex' });
+  assert.equal(stages.present.provider, 'team', 'a provider and its model go on with any agent');
+  assert.equal(stages.present.model, 'shared');
+  ({ stages } = resolveAgents(config, { default: { client: 'claude' } }));
+  assert.deepEqual(stages.label, { client: 'claude', model: 'opus' }, 'the same agent keeps it');
+  ({ stages } = resolveAgents(config, {
+    default: { client: 'codex' },
+    label: { client: 'claude' },
+  }));
+  assert.deepEqual(stages.label, { client: 'claude' }, 'a layer in between picked another agent');
+  ({ stages } = resolveAgents(config, { default: { client: 'codex', model: 'gpt-5' } }));
+  assert.deepEqual(stages.label, { client: 'codex', model: 'gpt-5' });
 });
 
 test('failed, interrupted and competing edits preserve the config and do not print its secrets', async (t) => {

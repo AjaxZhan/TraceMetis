@@ -137,6 +137,8 @@ export interface ServiceState {
   readonly scan: ScanProgress;
   /** Directories a scan reads for each agent; empty in viewer mode. */
   readonly scanRoots: Readonly<Partial<Record<AgentFormat, readonly string[]>>>;
+  /** Where each agent keeps its sessions, which a scan reads unless its sources are changed. */
+  readonly defaultScanRoots: Readonly<Partial<Record<AgentFormat, readonly string[]>>>;
   /** Scanned and added sessions; empty in viewer mode. */
   readonly sessionCounts: SessionCounts;
   /** Analyses on the list, started here or by a command. */
@@ -486,7 +488,8 @@ export interface ProviderView {
 
 /**
  * An agent, the provider and model it runs, and its thinking effort. A provider and model go
- * together: a model without a provider is served by the agent's own login.
+ * together: a model without a provider is served by the agent's own login, and a setting that
+ * picks another agent does not take it from the settings below.
  */
 export interface AgentSetting {
   readonly client?: string;
@@ -541,6 +544,18 @@ export interface ScanRange {
   readonly moreActionsThan?: number;
   /** Unset reads every agent. */
   readonly agents?: readonly AgentFormat[];
+  /**
+   * The folders a scan reads for some agents instead of their own, as typed. Only
+   * `ScanSourcesRequest` changes them.
+   */
+  readonly sources?: Readonly<Partial<Record<AgentFormat, readonly string[]>>>;
+}
+
+/** Sets the folders a scan reads for `agent`; without `folders`, the agent's own again. */
+export interface ScanSourcesRequest {
+  readonly agent: AgentFormat;
+  /** Absolute, or starting with `~`. */
+  readonly folders?: readonly string[];
 }
 
 /**
@@ -633,8 +648,8 @@ export interface ConfigInput {
   readonly budgets?: Budgets;
   /** Replaces the file's numbers; omitted keeps them. */
   readonly concurrency?: Concurrency;
-  /** Replaces the file's scan range; omitted keeps it. */
-  readonly scan?: ScanRange;
+  /** Replaces the file's scan range, except its sources; omitted keeps it. */
+  readonly scan?: Omit<ScanRange, 'sources'>;
 }
 
 /**

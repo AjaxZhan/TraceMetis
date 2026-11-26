@@ -2,7 +2,6 @@ import {
   AGENT_FORMATS,
   AGENT_NAMES,
   scanBusy,
-  type AgentFormat,
   type ConfigOption,
   type ConfigView,
   type ConsentState,
@@ -18,37 +17,8 @@ import { icon } from '../icons.js';
 import { FORMAT_LOGOS, logo, type LogoName } from '../logos.js';
 import { addSession } from './add-session.js';
 import { providerRows } from './providers.js';
+import { SOURCES, openSources } from './sources.js';
 import { scanHost } from './ssh.js';
-
-const SOURCES: Readonly<Record<AgentFormat, { readonly what: string; readonly reads: string }>> = {
-  'claude-code': {
-    what: 'Project sessions',
-    reads: 'the Claude Code session logs in this folder, with the names kept in them',
-  },
-  codex: {
-    what: 'Current and archived sessions',
-    reads:
-      'the Codex session logs in these folders, and the thread names Codex keeps in session_index.jsonl',
-  },
-  cursor: {
-    what: 'Project chat transcripts',
-    reads:
-      'the Cursor agent transcripts in this folder, and, without changing anything, the chat names each Cursor app keeps',
-  },
-  workbuddy: {
-    what: 'Project sessions',
-    reads: 'the WorkBuddy session logs in this folder, with the names kept in them',
-  },
-  antigravity: {
-    what: 'App, CLI and IDE conversations',
-    reads:
-      'the Antigravity conversation transcripts in these folders, and, without changing anything, the conversation titles and workspaces Antigravity keeps',
-  },
-  pi: {
-    what: 'Project sessions',
-    reads: 'the Pi session logs in this folder, with the names kept in them',
-  },
-};
 
 type Steps = readonly (readonly [step: string, command: string])[];
 
@@ -87,10 +57,8 @@ const ENGINES: Readonly<
   },
 };
 
-/** The folders a scan reads for `formats`, and where it keeps what it converts. */
-function showScope(ctx: AppContext, formats: readonly AgentFormat[]) {
-  const one = formats.length === 1 ? formats[0] : undefined;
-  const count = one ? (ctx.state.sessionCounts[one] ?? 0) : 0;
+/** The folders a scan reads for every agent, and where it keeps what it converts. */
+function showScope(ctx: AppContext) {
   const roots = ctx.state.scanRoots;
   const dialog = modal(
     h(
@@ -99,15 +67,30 @@ function showScope(ctx: AppContext, formats: readonly AgentFormat[]) {
       h(
         'p',
         { class: 'scope-intro' },
-        one
-          ? `A scan reads ${SOURCES[one].reads}. Nothing is uploaded.`
-          : 'A scan reads the session logs in the folders below, and the names Codex, each Cursor app and Antigravity keep for those sessions. Nothing is uploaded.',
+        'A scan reads the session logs in the folders below, and the names Codex, each Cursor app and Antigravity keep for those sessions. Nothing is uploaded.',
       ),
       h(
         'dl',
         { class: 'scope-list' },
-        formats.map((f) => [
-          h('dt', null, AGENT_NAMES[f]),
+        AGENT_FORMATS.map((f) => [
+          h(
+            'dt',
+            null,
+            AGENT_NAMES[f],
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'link scope-edit',
+                title: `Change the folders a scan reads for ${AGENT_NAMES[f]}`,
+                onclick: () => {
+                  dialog.close();
+                  openSources(ctx, f);
+                },
+              },
+              'Edit',
+            ),
+          ),
           h(
             'dd',
             null,
@@ -119,13 +102,6 @@ function showScope(ctx: AppContext, formats: readonly AgentFormat[]) {
         h('dt', null, 'Logs copied from SSH hosts are kept in'),
         h('dd', null, h('code', null, `${ctx.state.workDirectory}/remote/<host>`)),
       ),
-      one &&
-        count > 0 &&
-        h(
-          'p',
-          { class: 'muted small' },
-          `${plural(count, 'session')} from ${AGENT_NAMES[one]} ${count === 1 ? 'is' : 'are'} in your list.`,
-        ),
       h(
         'p',
         { class: 'scope-note' },
@@ -137,7 +113,7 @@ function showScope(ctx: AppContext, formats: readonly AgentFormat[]) {
         h('button', { class: 'button primary', onclick: () => dialog.close() }, 'Got it'),
       ),
     ),
-    { title: one ? `${AGENT_NAMES[one]} session source` : 'Scan scope' },
+    { title: 'Scan scope' },
   );
 }
 
@@ -435,7 +411,7 @@ export const homePage: Page = (container, ctx) => {
               type: 'button',
               class: 'home-link',
               title: 'The folders a scan reads and where it keeps what it converts',
-              onclick: () => showScope(ctx, AGENT_FORMATS),
+              onclick: () => showScope(ctx),
             },
             icon('shield-check'),
             'View scan scope',
@@ -506,13 +482,15 @@ export const homePage: Page = (container, ctx) => {
       sourceGrid,
       AGENT_FORMATS.map((f) => {
         const count = ctx.state.sessionCounts[f];
+        const custom =
+          JSON.stringify(ctx.state.scanRoots[f]) !== JSON.stringify(ctx.state.defaultScanRoots[f]);
         return h(
           'button',
           {
             type: 'button',
             class: 'tile source',
-            title: `Where a scan looks for ${AGENT_NAMES[f]} sessions`,
-            onclick: () => showScope(ctx, [f]),
+            title: `Where a scan looks for ${AGENT_NAMES[f]} sessions; click to change the folders`,
+            onclick: () => openSources(ctx, f),
           },
           h(
             'span',
@@ -522,7 +500,7 @@ export const homePage: Page = (container, ctx) => {
               'span',
               { class: 'tile-text' },
               h('span', { class: 'tile-name' }, AGENT_NAMES[f]),
-              h('span', { class: 'tile-sub' }, SOURCES[f].what),
+              h('span', { class: 'tile-sub' }, custom ? 'Custom folders' : SOURCES[f].what),
             ),
           ),
           h(
@@ -663,6 +641,7 @@ export const homePage: Page = (container, ctx) => {
     } else if (event.type === 'health') renderEngines();
     else if (event.type === 'config') void loadConfig();
     else if (event.type === 'state') {
+      renderSources();
       renderStatus();
       renderEngines();
     }

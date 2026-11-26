@@ -180,7 +180,10 @@ export async function configView(path: string): Promise<ConfigView> {
       BUDGETS.flatMap((b) => (config.budgets[b] ? [[b, { ...config.budgets[b] }]] : [])),
     ),
     concurrency: { ...config.concurrency },
-    scan: { ...config.scan },
+    scan: {
+      ...config.scan,
+      ...(config.scan.sources ? { sources: { ...config.scan.sources } } : {}),
+    },
     issues: issues(config),
     options,
   };
@@ -205,8 +208,8 @@ const unique = (kind: string, names: Set<string>, name: unknown): string => {
 };
 
 /**
- * Replaces the whole file from the editor's form, keeping stored keys it was asked to keep and
- * the theme, which the page header sets.
+ * Replaces the whole file from the editor's form, keeping stored keys it was asked to keep, the
+ * theme, which the page header sets, and the scan's sources, which have a dialog of their own.
  */
 export async function saveConfigView(path: string, input: ConfigInput): Promise<ConfigView> {
   if (!input || typeof input !== 'object' || !Array.isArray(input.providers))
@@ -229,9 +232,11 @@ export async function saveConfigView(path: string, input: ConfigInput): Promise<
     if (input.scan === undefined) config.scan = old.scan;
     else if (!input.scan || typeof input.scan !== 'object')
       throw new HostError('scan: expected an object of scan settings');
-    else
+    else {
       for (const [name, value] of Object.entries(input.scan))
-        if (value !== undefined) apply(config, 'scan.' + name, value);
+        if (value !== undefined && name !== 'sources') apply(config, 'scan.' + name, value);
+      if (old.scan.sources) config.scan.sources = old.scan.sources;
+    }
     if (input.prefill) apply(config, 'prefill', input.prefill);
     if (input.language) apply(config, 'language', input.language);
     if (input.details) apply(config, 'details', input.details);

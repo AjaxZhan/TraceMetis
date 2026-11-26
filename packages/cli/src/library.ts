@@ -97,18 +97,22 @@ export interface LibraryOptions {
   readonly scope?: () => Promise<ScanScope>;
   /** How SSH hosts are reached; the user's ssh and configuration when omitted. */
   readonly ssh?: SshOptions;
-  readonly onChange: (change: 'sessions' | 'scan' | 'consent') => void;
+  /** `sources` says that the directories a scan reads changed. */
+  readonly onChange: (change: 'sessions' | 'scan' | 'consent' | 'sources') => void;
 }
 
 /**
- * A scan converts the logs of `agents` written in the last `days` days. Sessions with no more
- * actions than `moreActionsThan` are not listed, unless they were added by path, are followed
- * or have analyses.
+ * A scan converts the logs of `agents` written in the last `days` days, read from the folders
+ * `sources` names for an agent instead of its own. Sessions with no more actions than
+ * `moreActionsThan` are not listed, unless they were added by path, are followed or have
+ * analyses.
  */
 export interface ScanScope {
   readonly days: number;
   readonly moreActionsThan: number;
   readonly agents: readonly AgentFormat[];
+  /** Absolute, or starting with `~`. */
+  readonly sources?: Partial<Record<AgentFormat, readonly string[]>>;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -249,8 +253,10 @@ export class SessionLibrary {
   async rescope(): Promise<ScanScope> {
     const range = (await this.options.scope?.().catch(() => undefined)) ?? this.range;
     const listed = range.moreActionsThan !== this.range.moreActionsThan;
+    const roots = JSON.stringify(this.scanRoots);
     this.range = range;
     if (listed) this.options.onChange('sessions');
+    if (JSON.stringify(this.scanRoots) !== roots) this.options.onChange('sources');
     return range;
   }
 
@@ -278,10 +284,19 @@ export class SessionLibrary {
     return this.progress;
   }
 
+  /** Where each agent keeps its sessions, which a scan reads unless the scope names others. */
+  get defaultScanRoots(): Readonly<Record<AgentFormat, readonly string[]>> {
+    return this.rootsBy((format) => this.options.roots?.[format]);
+  }
+
   /** The directories a scan reads, so the consent request can name them exactly. */
   get scanRoots(): Readonly<Record<AgentFormat, readonly string[]>> {
+    return this.rootsBy((format) => this.range.sources?.[format] ?? this.options.roots?.[format]);
+  }
+
+  private rootsBy(chosen: (format: AgentFormat) => readonly string[] | undefined) {
     const roots = (format: AgentFormat) =>
-      this.options.roots?.[format]?.map((root) => resolve(root)) ?? defaultRoots[format]();
+      chosen(format)?.map((root) => resolve(expandHome(root))) ?? defaultRoots[format]();
     return {
       'claude-code': roots('claude-code'),
       codex: roots('codex'),
@@ -481,10 +496,11 @@ export class SessionLibrary {
   private async discoverLocal(range: ScanScope, signal: AbortSignal): Promise<SessionEntry[]> {
     const todo: SessionEntry[] = [];
     let found = 0;
+    const scanRoots = this.scanRoots;
     for (const format of formats) {
       if (!range.agents.includes(format)) continue;
-      const roots = this.options.roots?.[format]?.map((root) => pathToFileURL(root).href);
-      for await (const trace of sources[format].discover!(roots ? { roots } : {}, { signal })) {
+      const roots = scanRoots[format].map((root) => pathToFileURL(root).href);
+      for await (const trace of sources[format].discover!({ roots }, { signal })) {
         if (this.own(trace.directory) || !this.inScope(format, trace, range)) continue;
         const entry = this.merge(format, trace, 'scan');
         found++;

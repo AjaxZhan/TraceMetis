@@ -89,9 +89,11 @@ earlier 8–14 actions) finished with every batch accepted. It exposed these pro
   backend asks for a tool.
 - A provider and its model are taken together from the first layer that sets
   either (stage flag, shared flag, saved stage, saved default), so
-  `--model claude-opus-5.5` alone runs on the agent's own login. The agent and
-  the effort are each layered on their own. Providers come only from the
-  configuration file.
+  `--model claude-opus-5.5` alone runs on the agent's own login. A model on an
+  agent's own login is that agent's: a layer that picks another agent does not
+  take it from the layers below and runs that agent's default model, while a
+  provider and its model carry over. The agent and the effort are each layered
+  on their own. Providers come only from the configuration file.
 - Command-line flags are kebab-case (`--batch-min`, `--label-model`).
 - Resume compares each stage's agent, model, provider, effort and endpoint, not
   service names.

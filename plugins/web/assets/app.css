@@ -2035,6 +2035,104 @@ button.tile:hover {
   font-size: 13px;
 }
 
+.scope-list dt .scope-edit {
+  margin-left: 10px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* The folders a scan reads for one agent, which the dialog edits */
+
+.modal.sources-modal {
+  width: min(640px, calc(100vw - 32px));
+}
+
+.source-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.source-brand .brand-mark {
+  width: 15px;
+  height: 15px;
+}
+
+.source-brand .tile-logo {
+  border-radius: 4px;
+}
+
+.source-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin: 12px 0 8px;
+}
+
+.source-status code {
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.chip.custom {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.source-folders {
+  display: grid;
+  gap: 8px;
+}
+
+.source-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.source-line > .icon-folder {
+  color: var(--accent);
+}
+
+.source-line input.path-input {
+  height: 34px;
+}
+
+.source-remove {
+  display: grid;
+  flex: none;
+  place-items: center;
+}
+
+.source-remove .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.source-remove:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.source-row .field-error {
+  margin-left: 24px;
+}
+
+.source-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 10px 0 4px 24px;
+  font-weight: 550;
+}
+
+.source-add .icon {
+  width: 14px;
+  height: 14px;
+}
+
 /* Sessions */
 
 .buttons {
@@ -3187,6 +3285,64 @@ pre.log {
 .agent-toggle.on .brand-mark {
   opacity: 1;
   filter: none;
+}
+
+/* A toggle and the pencil that edits the folders a scan reads for its agent, as one control */
+.agent-source {
+  display: inline-flex;
+  border-radius: 8px;
+  transition: box-shadow 0.15s;
+}
+
+.agent-source > :hover {
+  position: relative;
+}
+
+.agent-source .agent-toggle {
+  border-radius: 8px 0 0 8px;
+}
+
+.agent-source.on {
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.agent-source .agent-toggle.on {
+  box-shadow: none;
+}
+
+.agent-source-edit {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 32px;
+  margin-left: -1px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 0 8px 8px 0;
+  background: var(--surface);
+  color: var(--faint);
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+
+.agent-source-edit .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.agent-source-edit:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.agent-source.on .agent-source-edit {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--muted);
+}
+
+.agent-source .agent-source-edit.custom {
+  color: var(--accent);
 }
 
 .clean-up {
@@ -6537,6 +6693,46 @@ body.static .page.page-analysis {
   background: var(--surface-3);
 }
 
+/* Empties the input; it sits left of the list's toggle when there is one. */
+.combo-clear {
+  position: absolute;
+  inset-block: 0;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-block: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.combo-clear .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.combo-clear:hover {
+  color: var(--text);
+  background: var(--surface-3);
+}
+
+.combo.has-list .combo-clear {
+  right: 31px;
+}
+
+.combo.clearable input[type='text'] {
+  padding-right: 30px;
+}
+
+.combo.clearable.has-list input[type='text'] {
+  padding-right: 56px;
+}
+
 .combo-list {
   position: fixed;
   z-index: 30;
@@ -6780,6 +6976,14 @@ body.static .page.page-analysis {
 
 .field-card .combo-toggle {
   right: -6px;
+}
+
+.field-card .combo-clear {
+  right: -2px;
+}
+
+.field-card .combo.has-list .combo-clear {
+  right: 23px;
 }
 
 .start-modal .combo {

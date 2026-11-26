@@ -72,13 +72,22 @@ export const isEmpty = (r: AgentRow) => !Object.keys(settingOf(r)).length;
  */
 export function resolveRow(row: AgentRow, base: Readonly<AgentRow>): AgentRow {
   const own = !!(row.provider || row.model.trim());
+  const client = row.client || base.client;
+  const inherits = !own && takesBinding(client, base);
   return {
-    client: row.client || base.client,
-    provider: own ? row.provider : base.provider,
-    model: own ? row.model.trim() : base.model,
+    client,
+    provider: own ? row.provider : inherits ? base.provider : '',
+    model: own ? row.model.trim() : inherits ? base.model : '',
     effort: row.effort || base.effort,
   };
 }
+
+/**
+ * Whether a row on `client` that names no provider or model takes those of `base`. A model on
+ * an agent's own login is one of that agent's models, so another agent runs its own default.
+ */
+const takesBinding = (client: string, base: Readonly<AgentRow>) =>
+  !!base.provider || client === base.client;
 
 /** Problems of one row, by field. */
 export function rowProblems(row: AgentRow, providers: readonly string[]) {
@@ -230,6 +239,22 @@ export function agentTable(o: AgentTableOptions) {
   const refreshers: (() => void)[] = [];
   const agentLabel = (id: string) => optionLabel(view.options.agents, id);
   const effortLabel = (id: string) => optionLabel(view.options.efforts, id).toLowerCase();
+  const everyRow: readonly (readonly [AnalysisStage | undefined, AgentRow])[] = [
+    [undefined, o.rows.agent],
+    ...STAGES.map((s) => [s, o.rows.stages[s]] as const),
+  ];
+  /** The agent each row runs on, the default row first. */
+  const agents = () =>
+    everyRow.map(([stage, row]) => row.client || o.fallback(stage).base.client || BUILT_IN.client);
+  /** Asks a provider, or an agent's own login, for its models unless they are known. */
+  const discover = (provider: string, agent: string) => {
+    const known = o.discoveries.get(provider || loginKey(agent));
+    if (known?.busy || known?.found) return;
+    const done = () => o.changed(false);
+    void (provider
+      ? o.discoveries.run(provider, done)
+      : o.discoveries.runLogin(agent, agentLabel(agent), done));
+  };
 
   function row(stage: AnalysisStage | undefined): HTMLElement {
     const r = stage ? o.rows.stages[stage] : o.rows.agent;
@@ -261,9 +286,17 @@ export function agentTable(o: AgentTableOptions) {
     const client = h('select', {
       'aria-label': `Agent ${scope}`,
       onchange: () => {
+        const before = agents();
         r.client = client.value;
-        // On the agent's own login the model suggestions are the agent's.
-        o.changed(!r.provider);
+        // A model on an agent's own login is one of that agent's models, here and in the rows
+        // that follow this one's agent.
+        agents().forEach((agent, i) => {
+          const row = everyRow[i]![1];
+          if (agent !== before[i] && !row.provider) row.model = '';
+        });
+        o.changed(true);
+        const now = resolveRow(r, o.fallback(stage).base);
+        if (!now.provider) discover('', now.client);
       },
     });
     replace(
@@ -277,10 +310,10 @@ export function agentTable(o: AgentTableOptions) {
       'aria-label': `Provider ${scope}`,
       onchange: () => {
         r.provider = provider.value;
+        // Each provider, and each agent's own login, serves models of its own.
+        r.model = '';
         o.changed(true);
-        const known = r.provider ? o.discoveries.get(r.provider) : undefined;
-        if (r.provider && !known?.busy && !known?.found)
-          void o.discoveries.run(r.provider, () => o.changed(false));
+        discover(r.provider, agentOf());
       },
     });
     const names = o.providers();
@@ -330,6 +363,7 @@ export function agentTable(o: AgentTableOptions) {
     const models = combo(model, found?.found ?? [], {
       fuzzy: true,
       action: discoverAction(found),
+      clear: 'Clear the model name',
     });
 
     const effort = h('select', {
@@ -366,7 +400,11 @@ export function agentTable(o: AgentTableOptions) {
         labelled('client', agentLabel(base.client), agentLabel(BUILT_IN.client)),
       );
       const ownModel = !!r.model.trim();
-      if (ownModel) firstOption(provider, undefined, 'Agent’s own login');
+      // Without a provider or model of its own the row takes those it falls back to, unless
+      // they are another agent's own login; choosing no provider clears the model.
+      const inherits = takesBinding(r.client || base.client, base);
+      if ((!r.provider && ownModel) || !inherits)
+        firstOption(provider, undefined, 'Agent’s own login');
       else
         firstOption(
           provider,
@@ -375,11 +413,13 @@ export function agentTable(o: AgentTableOptions) {
         );
       model.placeholder = r.provider
         ? 'Model name'
-        : labelled(
-            'model',
-            [base.provider, base.model || 'agent’s default model'].filter(Boolean).join(' · '),
-            'Agent’s default model',
-          );
+        : inherits
+          ? labelled(
+              'model',
+              [base.provider, base.model || 'agent’s default model'].filter(Boolean).join(' · '),
+              'Agent’s default model',
+            )
+          : 'Agent’s default model';
       firstOption(
         effort,
         'effort',
@@ -392,8 +432,8 @@ export function agentTable(o: AgentTableOptions) {
       if (dialog) {
         const inherited: Record<Field, boolean> = {
           client: !r.client,
-          provider: !r.provider && !ownModel,
-          model: !r.provider && !ownModel,
+          provider: !r.provider && !ownModel && inherits,
+          model: !r.provider && !ownModel && inherits,
           effort: !r.effort,
         };
         const controls: Record<Field, HTMLElement> = { client, provider, model, effort };

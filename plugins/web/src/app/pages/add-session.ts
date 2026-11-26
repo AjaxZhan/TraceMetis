@@ -15,6 +15,15 @@ const LIST_GAP = 4;
 const LIST_MARGIN = 8;
 const LIST_MAX = 264;
 
+export interface PathFieldOptions {
+  /** Prefix of the ids of the list and its entries, unique in the page. */
+  readonly id?: string;
+  readonly placeholder?: string;
+  readonly label?: string;
+  /** Lists folders only, for a field that names a folder. */
+  readonly folders?: boolean;
+}
+
 /**
  * A path input that lists the folders and session logs the typed path can continue with, as an
  * editor's file picker does: arrows move, Tab or Enter takes an entry, Escape closes the list.
@@ -22,19 +31,24 @@ const LIST_MAX = 264;
  * of the host, with the error of one that failed. While the host is asked a spinner turns in the
  * field, which keeps the dialog's size as the user types.
  */
-function pathField(target: () => string | undefined, answered: (error?: string) => void) {
+export function pathField(
+  target: () => string | undefined,
+  answered: (error?: string) => void,
+  options: PathFieldOptions = {},
+) {
+  const id = options.id ?? 'path';
   const wait = h('span', { class: 'spinner path-wait', hidden: true });
-  const list = h('ul', { class: 'path-suggestions', id: 'path-suggestions', role: 'listbox' });
+  const list = h('ul', { class: 'path-suggestions', id: `${id}-suggestions`, role: 'listbox' });
   const input = h('input', {
     type: 'text',
     class: 'path-input',
-    placeholder: '~/.claude/projects/…/session.jsonl',
-    'aria-label': 'Session file path',
+    placeholder: options.placeholder ?? '~/.claude/projects/…/session.jsonl',
+    'aria-label': options.label ?? 'Session file path',
     spellcheck: 'false',
     autocomplete: 'off',
     role: 'combobox',
     'aria-autocomplete': 'list',
-    'aria-controls': 'path-suggestions',
+    'aria-controls': `${id}-suggestions`,
     'aria-expanded': 'false',
   });
   let base = '';
@@ -84,7 +98,7 @@ function pathField(target: () => string | undefined, answered: (error?: string) 
       item.setAttribute('aria-selected', String(i === index));
       if (i === index) item.scrollIntoView({ block: 'nearest' });
     }
-    if (index >= 0) input.setAttribute('aria-activedescendant', `path-option-${index}`);
+    if (index >= 0) input.setAttribute('aria-activedescendant', `${id}-option-${index}`);
     else input.removeAttribute('aria-activedescendant');
   };
 
@@ -97,7 +111,7 @@ function pathField(target: () => string | undefined, answered: (error?: string) 
         h(
           'li',
           {
-            id: `path-option-${i}`,
+            id: `${id}-option-${i}`,
             role: 'option',
             'aria-selected': 'false',
             onmousedown: (event: Event) => event.preventDefault(),
@@ -145,7 +159,7 @@ function pathField(target: () => string | undefined, answered: (error?: string) 
       if (host) answered();
       if (document.activeElement !== input) return;
       base = found.base;
-      entries = found.entries;
+      entries = options.folders ? found.entries.filter((e) => e.directory) : found.entries;
       render(found.more);
     } catch (error) {
       if (ask !== asked) return;
@@ -165,6 +179,7 @@ function pathField(target: () => string | undefined, answered: (error?: string) 
     input.value = base + entry.name + (entry.directory ? '/' : '');
     input.setSelectionRange(input.value.length, input.value.length);
     input.focus();
+    input.dispatchEvent(new Event('change'));
     if (entry.directory) void suggest();
     else close();
   }

@@ -11,6 +11,7 @@ import {
   type ResolvedSubagent,
 } from '@tracemetis/trajectory';
 import {
+  AGENT_FORMATS,
   HostError,
   viewAnalysis,
   type ActionDetail,
@@ -42,6 +43,7 @@ import {
   type HostEvent,
   type PathCompletion,
   type ScanProgress,
+  type ScanSourcesRequest,
   type ServiceState,
   type SessionActions,
   type SessionEntry,
@@ -64,7 +66,7 @@ import {
 } from './analysis-files.js';
 import { resolveAgents, type AgentOverrides } from './agents.js';
 import { agentTargets, pingAgent, type AgentTester } from './connectivity.js';
-import { completePath } from './paths.js';
+import { completePath, expandHome } from './paths.js';
 import {
   DEFAULT_CONCURRENCY,
   LANGUAGES,
@@ -74,6 +76,7 @@ import {
   readConfig,
   scanOf,
   setConfigValue,
+  unsetConfigValue,
   writeConfig,
   type DetailsSetting,
   type Language,
@@ -396,7 +399,7 @@ export class Workbench implements WebHost {
     }
   }
 
-  private libraryChanged(change: 'sessions' | 'scan' | 'consent') {
+  private libraryChanged(change: 'sessions' | 'scan' | 'consent' | 'sources') {
     if (change === 'scan' && this.library)
       this.emit({ type: 'scan', scan: this.library.scanProgress });
     else if (change === 'sessions') {
@@ -439,6 +442,7 @@ export class Workbench implements WebHost {
         pending: 0,
       },
       scanRoots: this.library?.scanRoots ?? {},
+      defaultScanRoots: this.library?.defaultScanRoots ?? {},
       sessionCounts: this.library?.counts ?? {},
       analysisCount: this.tracked.size,
       ...(this.focus ? { focus: this.focus } : {}),
@@ -807,6 +811,29 @@ export class Workbench implements WebHost {
           void this.checkHealth({ kind: 'provider', id: name }).catch(() => {});
     }
     return view;
+  }
+
+  /** Folders that come to the agent's own are not saved, so the agent's own follow its home. */
+  async setScanSources(request: ScanSourcesRequest): Promise<ServiceState> {
+    const library = this.requireLibrary();
+    const { agent, folders } = request;
+    if (!AGENT_FORMATS.includes(agent)) throw new HostError('Unknown agent ' + String(agent));
+    const key = `scan.sources.${agent}`;
+    const own = (list: readonly string[]) =>
+      JSON.stringify(list.map((f) => resolve(expandHome(f.trim())))) ===
+      JSON.stringify(library.defaultScanRoots[agent]);
+    try {
+      await writeConfig(this.options.configPath, (config) => {
+        if (!folders || own(folders)) return unsetConfigValue(config, key);
+        setConfigValue(config, key, folders);
+        return true;
+      });
+    } catch (error) {
+      throw new HostError((error as Error).message);
+    }
+    await library.rescope();
+    this.emit({ type: 'config' });
+    return this.state();
   }
 
   discoverModels(request: DiscoverModelsRequest): Promise<DiscoverModelsResult> {

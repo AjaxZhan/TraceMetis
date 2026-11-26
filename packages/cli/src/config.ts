@@ -1,6 +1,6 @@
 import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { AGENT_FORMATS, type AgentFormat } from '@tracemetis/web';
 import type { CliOutput } from './index.js';
 
@@ -90,20 +90,31 @@ export const concurrencyOf = (config: UserConfig): Record<ConcurrencyName, numbe
 /**
  * Which sessions a scan converts: logs written in the last `days` days by one of `agents` (every
  * agent when unset). A converted session with no more actions than `moreActionsThan` is not
- * listed, unless it was added by path or analyzed.
+ * listed, unless it was added by path or analyzed. `sources` names the folders a scan reads for
+ * an agent instead of the agent's own, as typed: absolute, or starting with `~`.
  */
 export const SCAN_FIELDS = ['days', 'moreActionsThan', 'agents'] as const;
 export type ScanField = (typeof SCAN_FIELDS)[number];
 export const SCAN_AGENTS = AGENT_FORMATS;
 export type ScanAgent = AgentFormat;
-export type ScanSetting = { days?: number; moreActionsThan?: number; agents?: ScanAgent[] };
+export type ScanSetting = {
+  days?: number;
+  moreActionsThan?: number;
+  agents?: ScanAgent[];
+  sources?: Partial<Record<ScanAgent, string[]>>;
+};
 export const DEFAULT_SCAN = { days: 30, moreActionsThan: 1 } as const;
 export const MAX_SCAN_DAYS = 3650;
 
 /** The configured range over the defaults; `agents` lists every agent when unset. */
 export const scanOf = (
   config: UserConfig,
-): { days: number; moreActionsThan: number; agents: readonly ScanAgent[] } => ({
+): {
+  days: number;
+  moreActionsThan: number;
+  agents: readonly ScanAgent[];
+  sources?: Partial<Record<ScanAgent, readonly string[]>>;
+} => ({
   ...DEFAULT_SCAN,
   agents: SCAN_AGENTS,
   ...config.scan,
@@ -178,6 +189,7 @@ Keys: prefill                               ${PREFILLS.join('|')}: what the web 
       scan.days                             a scan converts logs written in the last this many days (default ${DEFAULT_SCAN.days})
       scan.moreActionsThan                  sessions with no more actions are not listed (default ${DEFAULT_SCAN.moreActionsThan})
       scan.agents                           agents a scan reads, comma-separated: ${SCAN_AGENTS.join(',')} (default all)
+      scan.sources.<agent>                  folders a scan reads for the agent instead of its own, separated by "${delimiter}"
 File: ~/.tracemetis/config.json
 List masks API keys. An explicit get prints the selected value.
 `;
@@ -196,7 +208,8 @@ type Path =
     }
   | { readonly kind: 'budget'; readonly name: BudgetName; readonly field: BudgetField }
   | { readonly kind: 'concurrency'; readonly name: ConcurrencyName }
-  | { readonly kind: 'scan'; readonly name: ScanField };
+  | { readonly kind: 'scan'; readonly name: ScanField }
+  | { readonly kind: 'source'; readonly agent: ScanAgent };
 
 const pick = <T extends string>(list: readonly T[], value: string | undefined) =>
   list.find((f) => f.toLowerCase() === value?.toLowerCase());
@@ -222,6 +235,10 @@ function keyPath(key: string): Path {
   }
   if (parts.length === 3) {
     const [, name, last] = parts as [string, string, string];
+    if (section === 'scan' && name.toLowerCase() === 'sources') {
+      const agent = pick(SCAN_AGENTS, last);
+      if (agent) return { kind: 'source', agent };
+    }
     if (section === 'stage' || section === 'stages') {
       const stage = pick(STAGES, name);
       const field = pick(agentFields, last);
@@ -252,9 +269,11 @@ const label = (path: Path) =>
       ? `agent.${path.field}`
       : path.kind === 'stage'
         ? `stage.${path.stage}.${path.field}`
-        : path.kind === 'concurrency' || path.kind === 'scan'
-          ? `${path.kind}.${path.name}`
-          : `${path.kind}.${path.name}.${path.field}`;
+        : path.kind === 'source'
+          ? `scan.sources.${path.agent}`
+          : path.kind === 'concurrency' || path.kind === 'scan'
+            ? `${path.kind}.${path.name}`
+            : `${path.kind}.${path.name}.${path.field}`;
 
 function check(path: Path, value: unknown): asserts value is string {
   const key = label(path);
@@ -267,7 +286,8 @@ function check(path: Path, value: unknown): asserts value is string {
     path.kind === 'theme' ||
     path.kind === 'budget' ||
     path.kind === 'concurrency' ||
-    path.kind === 'scan'
+    path.kind === 'scan' ||
+    path.kind === 'source'
       ? path.kind
       : path.field;
   switch (field) {
@@ -361,7 +381,33 @@ function scanValue(path: Path & { kind: 'scan' }, value: unknown): number | Scan
   return n;
 }
 
+/**
+ * The folders of a source, from JSON or from the command line, where they are separated as in
+ * PATH. Each is absolute or starts with `~`, and none is listed twice.
+ */
+function sourceFolders(path: Path & { kind: 'source' }, value: unknown): string[] {
+  const key = label(path);
+  const list =
+    typeof value === 'string' ? value.split(delimiter).map((f) => f.trim()) : (value as unknown[]);
+  if (!Array.isArray(list) || !list.length) throw new Error(`${key} must list one or more folders`);
+  const folders: string[] = [];
+  for (const folder of list) {
+    if (typeof folder !== 'string' || !folder.trim() || /[\r\n\0]/u.test(folder))
+      throw new Error(`${key} must list folders, one line each`);
+    const typed = folder.trim();
+    if (!(typed === '~' || typed.startsWith('~/') || isAbsolute(typed)))
+      throw new Error(`${key}: ${typed} is not an absolute path or a path from ~`);
+    if (folders.includes(typed)) throw new Error(`${key} lists ${typed} twice`);
+    folders.push(typed);
+  }
+  return folders;
+}
+
 function setPath(config: UserConfig, path: Path, value: unknown) {
+  if (path.kind === 'source') {
+    (config.scan.sources ??= {})[path.agent] = sourceFolders(path, value);
+    return;
+  }
   if (path.kind === 'budget') {
     (config.budgets[path.name] ??= {})[path.field] = limit(path, value);
     return;
@@ -456,6 +502,12 @@ function unsetPath(config: UserConfig, path: Path): boolean {
       return drop(config.concurrency, path.name);
     case 'scan':
       return drop(config.scan, path.name);
+    case 'source': {
+      const sources = config.scan.sources;
+      if (!sources || !drop(sources, path.agent)) return false;
+      if (!Object.keys(sources).length) delete config.scan.sources;
+      return true;
+    }
   }
 }
 
@@ -549,6 +601,16 @@ export async function readConfig(path = defaultConfigPath()): Promise<UserConfig
         case 'scan':
           if (!object(v)) throw fail('scan');
           for (const [name, value] of Object.entries(v)) {
+            if (name === 'sources') {
+              if (!object(value)) throw fail('scan sources');
+              for (const [agent, folders] of Object.entries(value)) {
+                const path = keyPath(`scan.sources.${agent}`);
+                if (path.kind !== 'source' || path.agent !== agent)
+                  throw fail('scan source ' + agent);
+                setPath(config, path, folders);
+              }
+              continue;
+            }
             if (!SCAN_FIELDS.some((f) => f === name)) throw fail('scan ' + name);
             setPath(config, keyPath('scan.' + name), value);
           }
@@ -582,8 +644,13 @@ export function serializeConfig(config: UserConfig): Record<string, unknown> {
   const concurrency = CONCURRENCY.filter((c) => config.concurrency[c] !== undefined);
   if (concurrency.length)
     out.concurrency = Object.fromEntries(concurrency.map((c) => [c, config.concurrency[c]]));
-  const scan = SCAN_FIELDS.filter((f) => config.scan[f] !== undefined);
-  if (scan.length) out.scan = Object.fromEntries(scan.map((f) => [f, config.scan[f]]));
+  const scan: Record<string, unknown> = Object.fromEntries(
+    SCAN_FIELDS.filter((f) => config.scan[f] !== undefined).map((f) => [f, config.scan[f]]),
+  );
+  const sources = SCAN_AGENTS.filter((a) => config.scan.sources?.[a]);
+  if (sources.length)
+    scan.sources = Object.fromEntries(sources.map((a) => [a, config.scan.sources![a]]));
+  if (Object.keys(scan).length) out.scan = scan;
   return out;
 }
 
@@ -618,6 +685,10 @@ function entries(config: UserConfig) {
   for (const name of SCAN_FIELDS) {
     const value = config.scan[name];
     if (value !== undefined) result.set('scan.' + name, String(value));
+  }
+  for (const agent of SCAN_AGENTS) {
+    const folders = config.scan.sources?.[agent];
+    if (folders) result.set('scan.sources.' + agent, folders.join(delimiter));
   }
   return result;
 }
@@ -662,6 +733,11 @@ export async function writeConfig(
 /** Applies `key=value` with the same validation as `tracemetis config set`. */
 export function setConfigValue(config: UserConfig, key: string, value: unknown): void {
   setPath(config, keyPath(key), value);
+}
+
+/** Removes `key` as `tracemetis config unset` does; false when it was not set. */
+export function unsetConfigValue(config: UserConfig, key: string): boolean {
+  return unsetPath(config, keyPath(key));
 }
 
 function update(key: string, value: string | undefined): Promise<boolean> {

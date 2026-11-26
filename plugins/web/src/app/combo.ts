@@ -1,4 +1,5 @@
 import { h, replace } from './dom.js';
+import { icon } from './icons.js';
 
 const SHOWN = 300;
 const LIST_GAP = 4;
@@ -30,6 +31,8 @@ export interface ComboOptions {
   readonly freeText?: boolean;
   /** Runs after a suggestion is chosen from the list. */
   readonly onPick?: (value: string) => void;
+  /** A button in the input that empties it, with this title, while it holds text. */
+  readonly clear?: string;
 }
 
 export interface Combo {
@@ -272,6 +275,35 @@ export function combo(
     });
     wrap.append(toggle, list);
   };
+
+  if (settings.clear) {
+    const clear = h(
+      'button',
+      {
+        type: 'button',
+        class: 'combo-clear',
+        tabindex: '-1',
+        'aria-label': settings.clear,
+        title: settings.clear,
+        onmousedown: (e: Event) => {
+          e.preventDefault();
+          if (input.disabled) return;
+          picking = true;
+          input.value = '';
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          picking = false;
+          close();
+          input.focus();
+        },
+      },
+      icon('x'),
+    );
+    const shown = () => (clear.hidden = !input.value);
+    input.addEventListener('input', shown);
+    shown();
+    wrap.classList.add('clearable');
+    wrap.append(clear);
+  }
 
   let signature: string | undefined;
   const update = (next: readonly ComboOption[], nextAction?: ComboAction) => {

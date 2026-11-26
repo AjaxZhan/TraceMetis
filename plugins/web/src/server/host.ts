@@ -21,6 +21,7 @@ import type {
   HealthTarget,
   PathCompletion,
   ScanProgress,
+  ScanSourcesRequest,
   ServiceEvent,
   ServiceState,
   SessionActions,
@@ -102,6 +103,8 @@ export interface WebHost {
   log(id: string): Promise<readonly string[]>;
   config(): Promise<ConfigView>;
   saveConfig(input: ConfigInput): Promise<ConfigView>;
+  /** Saves the folders a scan reads for one agent, or goes back to the agent's own. */
+  setScanSources?(request: ScanSourcesRequest): Promise<ServiceState>;
   /** Asks a provider which models it serves; fails when it does not list them. */
   discoverModels(request: DiscoverModelsRequest): Promise<DiscoverModelsResult>;
   /** Asks an agent which models its own login offers; no turn runs. */

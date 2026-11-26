@@ -9,7 +9,7 @@ import {
   utimes,
   writeFile,
 } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { delimiter, join } from 'node:path';
@@ -18,7 +18,7 @@ import { test, type TestContext } from 'node:test';
 import type { DiscoveredTrace } from '@tracemetis/core';
 import { claudeCodeSource, codexSource } from '@tracemetis/trajectory';
 import type { AgentFormat, SessionEntry } from '@tracemetis/web';
-import { SessionLibrary } from '../packages/cli/dist/library.js';
+import { SessionLibrary, type ScanScope } from '../packages/cli/dist/library.js';
 import { completePath, expandHome } from '../packages/cli/dist/paths.js';
 import {
   configView,
@@ -363,6 +363,125 @@ test('a scan converts the recent logs of the chosen agents and lists the session
     library.list().some((e) => e.title === 'Last month'),
     'a longer range reaches it',
   );
+});
+
+test('a scan reads the folders the scope names for an agent instead of its own', async (t) => {
+  const root = await temporary(t);
+  const workDirectory = join(root, 'work');
+  const { claude, codex } = await homes(root, workDirectory);
+  const elsewhere = join(root, 'elsewhere');
+  await mkdir(join(elsewhere, '-work-other'), { recursive: true });
+  await writeFile(
+    join(elsewhere, '-work-other', 'c9.jsonl'),
+    jsonl(claudeRows('c9', '/work/other', 'Somewhere else')),
+  );
+  let scope: ScanScope = {
+    days: 30,
+    moreActionsThan: 0,
+    agents: ['claude-code'],
+    sources: { 'claude-code': [elsewhere] },
+  };
+  const changes: string[] = [];
+  const library = await SessionLibrary.open({
+    workDirectory,
+    roots: { 'claude-code': [claude], codex: [codex] },
+    scope: async () => scope,
+    onChange: (change) => changes.push(change),
+  });
+  t.after(() => library.close());
+  assert.deepEqual(library.scanRoots['claude-code'], [elsewhere]);
+  assert.deepEqual(library.defaultScanRoots['claude-code'], [claude]);
+  await library.setConsent(true);
+  await library.scanAndWait();
+  assert.deepEqual(
+    library.list().map((e) => e.title),
+    ['Somewhere else'],
+  );
+
+  changes.length = 0;
+  scope = { ...scope, sources: { 'claude-code': ['~/sessions', elsewhere] } };
+  await library.rescope();
+  assert.deepEqual(changes, ['sources'], 'pages learn that the folders changed');
+  assert.deepEqual(library.scanRoots['claude-code'], [join(homedir(), 'sessions'), elsewhere]);
+  changes.length = 0;
+  await library.rescope();
+  assert.deepEqual(changes, [], 'the same folders change nothing');
+
+  scope = { days: 30, moreActionsThan: 0, agents: ['claude-code'] };
+  await library.rescope();
+  assert.deepEqual(library.scanRoots['claude-code'], [claude]);
+  await library.scanAndWait();
+  assert.deepEqual(
+    library
+      .list()
+      .map((e) => e.title)
+      .sort(),
+    ['Fix the login bug', 'Somewhere else'],
+    'the agent’s own folder again, and the sessions found before stay',
+  );
+});
+
+test('the session source of an agent is saved on its own, and its own folders are not written', async (t) => {
+  const root = await temporary(t);
+  const workDirectory = join(root, 'work');
+  const configPath = join(root, 'config.json');
+  const { claude, codex } = await homes(root, workDirectory);
+  const elsewhere = join(root, 'elsewhere');
+  const workbench = await Workbench.open({
+    workDirectory,
+    configPath,
+    version: 'test',
+    mode: 'service',
+    roots: { 'claude-code': [claude], codex: [codex] },
+  });
+  t.after(() => workbench.close());
+  const events: string[] = [];
+  workbench.subscribe((event) => events.push(event.type));
+  const file = async () =>
+    JSON.parse(await readFile(configPath, 'utf8')) as Record<string, unknown>;
+
+  let state = await workbench.setScanSources({
+    agent: 'claude-code',
+    folders: [elsewhere + '/', claude],
+  });
+  assert.deepEqual(state.scanRoots['claude-code'], [elsewhere, claude]);
+  assert.deepEqual(state.defaultScanRoots['claude-code'], [claude]);
+  assert.deepEqual(state.scanRoots.codex, [codex]);
+  assert.deepEqual((await file()).scan, { sources: { 'claude-code': [elsewhere + '/', claude] } });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(events.includes('config') && events.includes('state'), events.join());
+
+  const form = { agent: {}, stages: {}, providers: [] };
+  const view = await workbench.saveConfig({ ...form, scan: { days: 7 } });
+  assert.deepEqual(view.scan, { days: 7, sources: { 'claude-code': [elsewhere + '/', claude] } });
+  assert.deepEqual(
+    (await workbench.saveConfig({ ...form, scan: {} })).scan.sources,
+    view.scan.sources,
+    'Settings keep the sources they do not show',
+  );
+
+  for (const [folders, message] of [
+    [['relative/logs'], /not an absolute path/],
+    [[], /one or more folders/],
+    [[claude, claude], /twice/],
+  ] as const)
+    await assert.rejects(
+      workbench.setScanSources({ agent: 'claude-code', folders }),
+      message,
+      folders.join(),
+    );
+  await assert.rejects(
+    workbench.setScanSources({ agent: 'vim' as AgentFormat, folders: [claude] }),
+    /Unknown agent/,
+  );
+
+  state = await workbench.setScanSources({ agent: 'claude-code', folders: [claude + '/'] });
+  assert.deepEqual(state.scanRoots['claude-code'], [claude]);
+  assert.equal((await file()).scan, undefined, 'the agent’s own folders follow it');
+  await workbench.setScanSources({ agent: 'codex', folders: [elsewhere] });
+  state = await workbench.setScanSources({ agent: 'codex' });
+  assert.deepEqual(state.scanRoots.codex, [codex], 'restored');
+  assert.deepEqual(await file(), {});
 });
 
 test('a clean-up removes the conversions of old sessions and keeps what others still use', async (t) => {
@@ -1329,7 +1448,8 @@ test('a connectivity test lists the distinct agents and models of the stages, th
     entries: [
       { client: 'claude', model: 'opus', stages: ['label'] },
       { client: 'antigravity', model: 'gemini-a-high', stages: ['organize'] },
-      { client: 'codex', model: 'opus', stages: ['name'] },
+      // Claude's model on its own login is not Codex's.
+      { client: 'codex', stages: ['name'] },
       { client: 'claude', provider: 'gw', model: 'fast', stages: ['present'] },
     ],
   });
@@ -1338,7 +1458,7 @@ test('a connectivity test lists the distinct agents and models of the stages, th
     'antigravity//gemini-a-high',
     'claude//opus',
     'claude/gw/fast',
-    'codex//opus',
+    'codex//',
   ]);
   assert.deepEqual(
     result.entries.map((e) => [e.client, e.outcome?.ok, e.outcome?.error]),

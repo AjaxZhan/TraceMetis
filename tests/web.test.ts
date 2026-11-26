@@ -34,6 +34,7 @@ import {
   type HealthTarget,
   type HostEvent,
   type OrientNodeInput,
+  type ScanSourcesRequest,
   type ServiceEvent,
   type StartAnalysesRequest,
   type Theme,
@@ -218,6 +219,7 @@ function fakeHost() {
     scanned: (string | undefined)[];
     imported: [string, string | undefined][];
     cleaned: CleanUpRequest[];
+    sources: ScanSourcesRequest[];
   } = {
     frames: [],
     consent: false,
@@ -235,6 +237,7 @@ function fakeHost() {
     scanned: [],
     imported: [],
     cleaned: [],
+    sources: [],
   };
   const unsupported = async (): Promise<never> => {
     throw new HostError('not in this test', 501);
@@ -248,6 +251,7 @@ function fakeHost() {
         consent: { decided: state.consent, granted: state.consent },
         scan: { state: 'idle', found: 0, converted: 0, failed: 0, pending: 0 },
         scanRoots: {},
+        defaultScanRoots: {},
         sessionCounts: {},
         analysisCount: 1,
         health: [],
@@ -260,6 +264,10 @@ function fakeHost() {
     },
     async setTheme(theme) {
       state.theme = theme;
+      return host.state();
+    },
+    async setScanSources(request) {
+      state.sources.push(request);
       return host.state();
     },
     async sessions() {
@@ -659,6 +667,36 @@ test('the saved theme reaches the host and colors the page before its script run
   assert.equal(state.theme, 'dark');
   assert.equal((await put({ theme: 'auto' })).status, 200);
   assert.match(await page(), /<html lang="en">/);
+});
+
+test('the folders of a session source reach the host for one known agent', async (t) => {
+  const { port, token, state } = await serve(t);
+  const put = (value: unknown) =>
+    call(port, '/api/config/sources', {
+      method: 'PUT',
+      headers: {
+        host: `127.0.0.1:${port}`,
+        authorization: 'Bearer ' + token,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(value),
+    });
+  assert.equal((await put({ agent: 'codex', folders: ['~/a', '/b'] })).status, 200);
+  assert.equal((await put({ agent: 'codex' })).status, 200);
+  assert.equal((await put({ agent: 'codex', folders: null })).status, 200);
+  for (const bad of [
+    { agent: 'vim', folders: ['/a'] },
+    { folders: ['/a'] },
+    { agent: 'codex', folders: '/a' },
+    { agent: 'codex', folders: [3] },
+    { agent: 'codex', folders: Array.from({ length: 101 }, (_, i) => `/f${i}`) },
+  ])
+    assert.equal((await put(bad)).status, 400, JSON.stringify(bad).slice(0, 80));
+  assert.deepEqual(state.sources, [
+    { agent: 'codex', folders: ['~/a', '/b'] },
+    { agent: 'codex' },
+    { agent: 'codex' },
+  ]);
 });
 
 test('dark theme tokens stay in sync with auto dark mode and keep readable contrast', async (t) => {
