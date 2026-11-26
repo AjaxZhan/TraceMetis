@@ -1,4 +1,9 @@
-import type { ServiceEvent, ServiceState } from '../shared/protocol.js';
+import {
+  scanBusy,
+  type ScanProgress,
+  type ServiceEvent,
+  type ServiceState,
+} from '../shared/protocol.js';
 import { api, ApiError, listen, onUnauthorized, type Connection } from './api.js';
 import { h, toast } from './dom.js';
 import { overallStatus, recheckAll, statusTooltip } from './health.js';
@@ -57,6 +62,15 @@ function screen(root: HTMLElement, title: string, ...text: string[]) {
   );
 }
 
+/** Why Sessions and Analyses have nothing to open yet. */
+function nothingScanned(scan: ScanProgress): string {
+  if (scanBusy(scan))
+    return 'The scan is still looking for sessions; try again once it finds some.';
+  if (scan.state === 'done' && !scan.found)
+    return 'The last scan found no sessions. Scan an SSH host, or import a session file.';
+  return 'No sessions have been scanned yet. Scan this computer first, or import a session file.';
+}
+
 async function mountService(root: HTMLElement) {
   let state: ServiceState;
   try {
@@ -90,8 +104,28 @@ async function mountService(root: HTMLElement) {
   };
   watchCompletions(ctx.on, (s) => ctx.navigate(`#/analysis/${encodeURIComponent(s.id)}`));
   const viewer = state.mode === 'viewer';
+  /** Nothing was ever scanned or added, so the lists have nothing to show yet. */
+  const fresh = () => !Object.values(ctx.state.sessionCounts).some(Boolean);
+  /** The page `name` has nothing to show yet, so Home opens in its place. */
+  const empty = (name: string) =>
+    (name === 'sessions' && fresh()) ||
+    (name === 'analyses' && fresh() && !ctx.state.analysisCount);
   const link = (hash: string, name: IconName, label: string, title: string) =>
-    h('a', { href: `#/${hash}`, 'data-page': hash, title }, icon(name), label);
+    h(
+      'a',
+      {
+        href: `#/${hash}`,
+        'data-page': hash,
+        title,
+        onclick: (event: Event) => {
+          if (!empty(hash)) return;
+          event.preventDefault();
+          toast(nothingScanned(ctx.state.scan));
+        },
+      },
+      icon(name),
+      label,
+    );
   const nav = h(
     'nav',
     { class: 'tabs' },
@@ -240,8 +274,6 @@ async function mountService(root: HTMLElement) {
     setReach,
   );
 
-  /** Nothing was ever scanned or added, so the lists have nothing to show yet. */
-  const fresh = () => !Object.values(ctx.state.sessionCounts).some(Boolean);
   let cleanup: (() => void) | void;
   const route = () => {
     const [name, ...rest] = location.hash.replace(/^#\/?/, '').split('/');
@@ -257,11 +289,7 @@ async function mountService(root: HTMLElement) {
         return;
       }
       if (page !== 'analysis') page = 'analyses';
-    } else if (
-      !page ||
-      (page === 'sessions' && fresh()) ||
-      (page === 'analyses' && fresh() && !ctx.state.analysisCount)
-    ) {
+    } else if (!page || empty(page)) {
       // Otherwise a tab whose address is already shown would not open its page later.
       if (name) history.replaceState(null, '', '#/');
       page = 'home';
