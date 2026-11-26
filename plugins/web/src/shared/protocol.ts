@@ -151,9 +151,11 @@ export interface ServiceState {
 
 /**
  * `ok` passed its last check or model call, `down` failed it, `missing` is not installed,
- * `unknown` could not be told, `checking` is being checked.
+ * `unknown` could not be told, `checking` is being checked, `installing` is being installed,
+ * `signing-in` waits for a browser sign-in.
  */
-export type HealthState = 'ok' | 'down' | 'missing' | 'unknown' | 'checking';
+export type HealthState =
+  'ok' | 'down' | 'missing' | 'unknown' | 'checking' | 'installing' | 'signing-in';
 
 export interface HealthTarget {
   readonly kind: 'agent' | 'provider';
@@ -167,6 +169,12 @@ export interface HealthEntry extends HealthTarget {
   readonly checkedAt?: string;
   /** A check asked for it, or a model call of an analysis reported it. */
   readonly source?: 'check' | 'call';
+  /** The command that installs a missing agent; the service runs it when asked. */
+  readonly install?: string;
+  /** The command that signs in to an agent that is not logged in; the service runs it when asked. */
+  readonly login?: string;
+  /** The sign-in page a running login opened, in case the browser did not show it. */
+  readonly signInUrl?: string;
 }
 
 export type AnalysisMode = 'complete' | 'live';

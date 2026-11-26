@@ -102,6 +102,12 @@ export interface WebHost {
   agentModels(request: AgentModelsRequest): Promise<AgentModelsResult>;
   /** Checks one agent login or provider, or all of them, and returns every entry. */
   checkHealth(target?: HealthTarget): Promise<readonly HealthEntry[]>;
+  /** Runs the install command of a missing agent, then checks it again. */
+  installAgent?(id: string): Promise<readonly HealthEntry[]>;
+  /** Runs the browser sign-in of an agent until it ends, then checks it again. */
+  logInAgent?(id: string): Promise<readonly HealthEntry[]>;
+  /** Stops a browser sign-in that is still waiting. */
+  cancelAgentAction?(id: string): Promise<readonly HealthEntry[]>;
   /** `analysis` events say that committed state may have changed; the server rereads it. */
   subscribe(listener: (event: HostEvent) => void): () => void;
 }

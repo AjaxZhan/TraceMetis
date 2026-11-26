@@ -1,5 +1,8 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { constants } from 'node:fs';
+import { access, symlink } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listAgentModels, type AgentCall, type AgentClient } from '@tracemetis/model-anyagent';
 import { HostError, type HealthState } from '@tracemetis/web';
@@ -15,6 +18,18 @@ export type Probe = { readonly state: HealthState; readonly detail: string };
 export interface HealthProbes {
   agent(client: HealthAgent): Promise<Probe>;
   provider(provider: ProviderConfig): Promise<Probe>;
+  /** The command that installs an agent, when the service can run it. */
+  installCommand?(client: HealthAgent): string | undefined;
+  /** Runs `installCommand`; rejects with what the command said when it fails. */
+  install?(client: HealthAgent, signal: AbortSignal): Promise<void>;
+  /** The command that signs in to an agent through the browser, when the service can run it. */
+  loginCommand?(client: HealthAgent): string | undefined;
+  /** Runs `loginCommand` until the sign-in ends; `onSignInUrl` gets the page it opened. */
+  logIn?(
+    client: HealthAgent,
+    onSignInUrl: (url: string) => void,
+    signal: AbortSignal,
+  ): Promise<void>;
 }
 
 /** How a model call of an analysis in this process ended. */
@@ -66,6 +81,77 @@ function run(command: string, args: string[]) {
   );
 }
 
+/** Agents installed with `npm install -g`, and the command each puts in npm's global folder. */
+const NPM_AGENTS: Partial<Record<HealthAgent, { readonly pkg: string; readonly command: string }>> =
+  {
+    claude: { pkg: '@anthropic-ai/claude-code', command: 'claude' },
+    codex: { pkg: '@openai/codex', command: 'codex' },
+  };
+
+async function executable(file: string): Promise<boolean> {
+  try {
+    await access(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The PATH folder `name` runs from, if any. */
+async function pathFolder(name: string): Promise<string | undefined> {
+  for (const dir of (process.env.PATH ?? '').split(delimiter))
+    if (dir && (await executable(join(dir, name)))) return dir;
+  return undefined;
+}
+
+/** The folder `npm install -g` puts commands in. */
+async function npmGlobalBin(): Promise<string | undefined> {
+  const result = await run('npm', ['prefix', '-g']);
+  const prefix = result.code === 0 ? result.stdout.trim() : '';
+  if (!prefix) return undefined;
+  return process.platform === 'win32' ? prefix : join(prefix, 'bin');
+}
+
+/** Where npm installed `command` when no PATH folder has it. */
+async function offPath(command: string): Promise<string | undefined> {
+  const bin = await npmGlobalBin();
+  return bin && (await executable(join(bin, command))) ? bin : undefined;
+}
+
+/**
+ * Makes an npm-installed command run from any terminal. npm's global folder is not always on
+ * PATH, as when `npm` itself is a link into a Node folder; then the command is linked next to
+ * the `npm` that PATH finds.
+ */
+async function exposeNpmCommand(command: string): Promise<void> {
+  if (await pathFolder(command)) return;
+  const bin = await offPath(command);
+  if (!bin) throw new Error(`npm did not install the ${command} command`);
+  const npmDir = await pathFolder('npm');
+  const notOnPath = `${command} is installed in ${bin}, which is not on PATH`;
+  if (!npmDir || process.platform === 'win32')
+    throw new Error(`${notOnPath}; add that folder to PATH`);
+  try {
+    await symlink(join(bin, command), join(npmDir, command));
+  } catch (error) {
+    throw new Error(
+      `${notOnPath}, and linking it into ${npmDir} failed (${(error as Error).message}); add ${bin} to PATH`,
+      { cause: error },
+    );
+  }
+}
+
+/** Why an npm agent's command is missing: not installed, or installed off PATH. */
+async function npmMissing(command: string): Promise<Probe> {
+  const bin = await offPath(command);
+  return {
+    state: 'missing',
+    detail: bin
+      ? `The ${command} command is installed in ${bin}, which is not on PATH`
+      : `The ${command} command is not installed`,
+  };
+}
+
 const AUTH_METHODS: Record<string, string> = {
   oauth_token: 'Claude account',
   api_key: 'API key',
@@ -75,7 +161,7 @@ const AUTH_METHODS: Record<string, string> = {
 async function agentLogin(client: HealthAgent): Promise<Probe> {
   if (client === 'claude') {
     const result = await run('claude', ['auth', 'status', '--json']);
-    if (result.missing) return { state: 'missing', detail: 'The claude command is not installed' };
+    if (result.missing) return npmMissing('claude');
     let status: { loggedIn?: unknown; authMethod?: unknown } | undefined;
     try {
       status = JSON.parse(result.stdout) as typeof status;
@@ -84,14 +170,14 @@ async function agentLogin(client: HealthAgent): Promise<Probe> {
     }
     if (typeof status?.loggedIn !== 'boolean')
       return { state: 'unknown', detail: 'claude auth status gave no answer' };
-    if (!status.loggedIn) return { state: 'down', detail: 'Not logged in; run claude and /login' };
+    if (!status.loggedIn) return { state: 'down', detail: 'Not logged in; run claude auth login' };
     const method = typeof status.authMethod === 'string' ? status.authMethod : '';
     return { state: 'ok', detail: `Logged in (${AUTH_METHODS[method] ?? (method || 'login')})` };
   }
   if (client === 'cursor') return cursorLogin();
   if (client === 'antigravity') return antigravityLogin();
   const result = await run('codex', ['login', 'status']);
-  if (result.missing) return { state: 'missing', detail: 'The codex command is not installed' };
+  if (result.missing) return npmMissing('codex');
   const said = (result.stdout + '\n' + result.stderr)
     .split('\n')
     .map((line) => line.trim())
@@ -111,12 +197,8 @@ const CURSOR_SOURCES: Record<string, string> = {
 
 /** Asks Cursor whose the local credential is; no agent runs. The email is never shown. */
 async function cursorLogin(): Promise<Probe> {
-  let bin: string;
-  try {
-    bin = fileURLToPath(new URL('bin/agent-serve.js', import.meta.resolve('@grok/agent-sdk')));
-  } catch {
-    return { state: 'missing', detail: 'The Cursor Agent SDK is not installed' };
-  }
+  const bin = agentSdkBin();
+  if (!bin) return { state: 'missing', detail: 'The Cursor Agent SDK is not installed' };
   const result = await run(process.execPath, [bin, 'whoami', '--json']);
   let answer: { credentialSource?: unknown; error?: { message?: unknown } } | undefined;
   try {
@@ -195,4 +277,141 @@ async function providerReach(provider: ProviderConfig): Promise<Probe> {
   }
 }
 
-export const defaultHealthProbes: HealthProbes = { agent: agentLogin, provider: providerReach };
+/** Cursor has none: its Agent SDK comes with TraceMetis. */
+function installCommand(client: HealthAgent): string | undefined {
+  const npm = NPM_AGENTS[client];
+  if (npm) return `npm install -g ${npm.pkg}`;
+  if (client === 'antigravity' && process.platform !== 'win32')
+    return 'curl -fsSL https://antigravity.google/cli/install.sh | bash';
+  return undefined;
+}
+
+/**
+ * Runs `argv` without a terminal until it exits. `shell` runs `argv[0]` as a shell command line.
+ * Rejects with the line of its output that best says why it failed; an error named `AbortError`
+ * when `signal` stopped it, or `TimeoutError` when it ran out of time.
+ */
+function runToEnd(
+  argv: readonly string[],
+  options: {
+    shell?: boolean;
+    minutes: number;
+    signal: AbortSignal;
+    onOutput?: (text: string) => void;
+  },
+): Promise<void> {
+  const shown = options.shell ? argv[0]! : argv.join(' ');
+  return new Promise((resolve, reject) => {
+    const child = spawn(argv[0]!, argv.slice(1), {
+      shell: options.shell ?? false,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      signal: options.signal,
+    });
+    let output = '';
+    const take = (chunk: Buffer) => {
+      const text = String(chunk);
+      output = (output + text).slice(-64 * 1024);
+      options.onOutput?.(text);
+    };
+    child.stdout.on('data', take);
+    child.stderr.on('data', take);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill();
+    }, options.minutes * 60_000);
+    const named = (name: string, message: string) => Object.assign(new Error(message), { name });
+    child.on('error', (error: NodeJS.ErrnoException) => {
+      clearTimeout(timer);
+      if (error.name === 'AbortError') return reject(named('AbortError', `${shown} was stopped`));
+      reject(
+        new Error(
+          error.code === 'ENOENT' ? `The ${argv[0]} command is not installed` : error.message,
+        ),
+      );
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0 && !timedOut) return resolve();
+      if (timedOut)
+        return reject(
+          named('TimeoutError', `${shown} did not finish in ${options.minutes} minutes`),
+        );
+      const said = output
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const reason =
+        said.find((line) => /EACCES|permission denied/i.test(line)) ??
+        said.at(-1) ??
+        `exit code ${code}`;
+      reject(new Error(`${shown} failed: ${reason}`));
+    });
+  });
+}
+
+/** An npm agent already in npm's global folder is only made reachable, not installed again. */
+async function install(client: HealthAgent, signal: AbortSignal): Promise<void> {
+  const command = installCommand(client);
+  if (!command) throw new Error(`TraceMetis cannot install ${client}`);
+  const npm = NPM_AGENTS[client];
+  if (!npm) return runToEnd([command], { shell: true, minutes: 10, signal });
+  if (!(await offPath(npm.command)))
+    await runToEnd([command], { shell: true, minutes: 10, signal });
+  await exposeNpmCommand(npm.command);
+}
+
+function agentSdkBin(): string | undefined {
+  try {
+    return fileURLToPath(new URL('bin/agent-serve.js', import.meta.resolve('@grok/agent-sdk')));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Each opens a browser sign-in and waits for it; Antigravity signs in only inside `agy`. */
+function loginArgv(client: HealthAgent): readonly string[] | undefined {
+  if (client === 'claude') return ['claude', 'auth', 'login'];
+  if (client === 'codex') return ['codex', 'login'];
+  if (client === 'cursor') {
+    const bin = agentSdkBin();
+    return bin ? [process.execPath, bin, 'login'] : undefined;
+  }
+  return undefined;
+}
+
+function loginCommand(client: HealthAgent): string | undefined {
+  if (client === 'cursor') return agentSdkBin() ? 'npx agent-sdk login' : undefined;
+  return loginArgv(client)?.join(' ');
+}
+
+const SIGN_IN_URL = /https:\/\/[^\s"'<>]+/;
+
+function logIn(
+  client: HealthAgent,
+  onSignInUrl: (url: string) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const argv = loginArgv(client);
+  if (!argv) return Promise.reject(new Error(`TraceMetis cannot log in to ${client}`));
+  let seen = false;
+  return runToEnd(argv, {
+    minutes: 3,
+    signal,
+    onOutput: (text) => {
+      const url = !seen && SIGN_IN_URL.exec(text)?.[0];
+      if (!url) return;
+      seen = true;
+      onSignInUrl(url);
+    },
+  });
+}
+
+export const defaultHealthProbes: HealthProbes = {
+  agent: agentLogin,
+  provider: providerReach,
+  installCommand,
+  install,
+  loginCommand,
+  logIn,
+};
