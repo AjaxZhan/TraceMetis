@@ -312,11 +312,11 @@ test('invalid display and a card without its tags receive bounded repairs in the
     /^没有找到成对的 <card> 和 <\/card>/,
   );
 });
-test('a card still without its tags after the repair fails instead of using the whole reply', async (t) => {
+test('a card still without its tags after the repair and the retry fails instead of using the whole reply', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'presentation-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const { inputs, context } = fixture(),
-    model = fake([display, qs, card, cardText, cardText]);
+    model = fake([display, qs, card, cardText, cardText, qs, card, cardText, cardText]);
   const config = parseConfig({ model: 'test', directory: join(dir, 'display') });
   const base = await generateDisplay(config, model.provider, inputs, context);
   await assert.rejects(
@@ -328,6 +328,7 @@ test('a card still without its tags after the repair fails instead of using the 
     ),
     /1 of 1 detail cards failed, first n1: restructure validation failed/,
   );
+  assert.equal(model.calls.length, 9, 'the card is written twice before it fails');
 });
 test('interrupted nodes preserve the attempt and restart all three turns in a new conversation', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'presentation-'));
@@ -338,7 +339,10 @@ test('interrupted nodes preserve the attempt and restart all three turns in a ne
   const base = await generateDisplay(config, model.provider, inputs, context);
   const detail = { ...config, directory: join(dir, 'nodes') },
     data = { ...inputs, 'presentation.display': base };
-  await assert.rejects(generateDetails(detail, model.provider, data, context), /failed/);
+  await assert.rejects(
+    generateDetails({ ...detail, retries: 0 }, model.provider, data, context),
+    /failed/,
+  );
   await generateDetails({ ...detail, retryOutputTokens: 16000 }, model.provider, data, context);
   assert.deepEqual(
     model.calls.map((c) => c.id),
@@ -351,6 +355,79 @@ test('interrupted nodes preserve the attempt and restart all three turns in a ne
     'attempt-001',
     'attempt-002',
   ]);
+});
+test('a failed card is retried in the same run, then skipped so the other cards finish', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'presentation-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { inputs, context } = fixture();
+  const snapshot = inputs['analysis.snapshot'];
+  const second = {
+    ...snapshot.goals[0]!,
+    id: 's/k',
+    title: '核对方案',
+    evidence: [{ source: { uri: 'trace', locator: 'line:2' }, eventId: 'f' }],
+  };
+  const data: Inputs = {
+    ...inputs,
+    'analysis.snapshot': {
+      ...snapshot,
+      goals: [...snapshot.goals, second],
+      assignments: [
+        ...snapshot.assignments,
+        {
+          actionId: 'b',
+          target: { kind: 'goal', id: 's/k' },
+          rationale: { text: '属于目标', basis: 'observed', evidence: second.evidence },
+        },
+      ],
+    },
+    'trace.actions': [
+      ...inputs['trace.actions'],
+      { ...inputs['trace.actions'][0]!, id: 'b', eventIds: ['f'], description: '核对方案' },
+    ],
+  };
+  const base = presentationFromNames(
+    data['analysis.snapshot'],
+    { goals: { g: { short: '写方案' }, k: { short: '核对' } }, constraints: {} },
+    'zh-CN',
+  );
+  const options = {
+    ...parseConfig({ model: 'test', directory: dir, concurrency: 1, retryOutputTokens: 16000 }),
+    directory: join(dir, 'n'),
+  };
+  // The first card is cut off twice; the second one is written.
+  const model = fake([
+    qs,
+    new Error('truncated'),
+    new Error('truncated again'),
+    qs,
+    card,
+    restructured,
+  ]);
+  const progress: StageProgress[] = [];
+  const p = await generateDetails(
+    options,
+    model.provider,
+    { ...data, 'presentation.display': base },
+    { ...context, onProgress: (step) => progress.push(step) },
+  );
+  assert.deepEqual(
+    p.nodes.map((n) => [n.target.id, n.sections.length > 0]),
+    [
+      ['g', false],
+      ['s/k', true],
+    ],
+  );
+  assert.deepEqual(p.nodes[0], base.nodes[0]);
+  assert.deepEqual(progress.at(-1), { done: 1, total: 2, failed: 1 });
+  assert.equal(model.calls[1]!.request.maxOutputTokens, 8000);
+  // The retry gets the larger cap, less the one token the first reply spent.
+  assert.equal(model.calls[2]!.request.maxOutputTokens, context.budget.maxOutputTokens - 1);
+  const report = JSON.parse(await readFile(join(dir, 'n/report.json'), 'utf8'));
+  assert.deepEqual(report.errors, [
+    { id: 'n1', target: 'g', attempts: 2, message: 'truncated again' },
+  ]);
+  assert.deepEqual((await readdir(join(dir, 'n/n1'))).sort(), ['attempt-001', 'attempt-002']);
 });
 test('the detail material gives intents, commands and the files the node wrote', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'presentation-'));

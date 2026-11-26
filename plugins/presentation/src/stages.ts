@@ -22,6 +22,11 @@ export interface Config {
   maxOutputTokens: number;
   retryOutputTokens: number;
   /**
+   * Fresh attempts for a detail card after a failed one; a card still failing is skipped and
+   * its node keeps its display text. The stage fails only when every card fails.
+   */
+  retries: number;
+  /**
    * Nodes whose detail card the details stage writes, by ID with or without the
    * `<sessionId>/` prefix; every node when absent. The others keep their display text.
    */
@@ -51,7 +56,10 @@ export function parseConfig(value: unknown): Config {
   const targets = o.targets as string[] | undefined;
   const concurrency = o.concurrency ?? 3,
     maxOutputTokens = o.maxOutputTokens ?? 8000,
-    retryOutputTokens = o.retryOutputTokens ?? maxOutputTokens;
+    retryOutputTokens = o.retryOutputTokens ?? maxOutputTokens,
+    retries = o.retries ?? 1;
+  if (!Number.isSafeInteger(retries) || Number(retries) < 0 || Number(retries) > 5)
+    throw new Error('retries must be 0–5');
   if (!Number.isSafeInteger(concurrency) || Number(concurrency) < 1 || Number(concurrency) > 8)
     throw new Error('Concurrency must be 1–8');
   if (
@@ -72,6 +80,7 @@ export function parseConfig(value: unknown): Config {
     concurrency: Number(concurrency),
     maxOutputTokens: Number(maxOutputTokens),
     retryOutputTokens: Number(retryOutputTokens),
+    retries: Number(retries),
     ...(targets ? { targets: [...new Set(targets)] } : {}),
   };
 }
@@ -266,12 +275,20 @@ export async function generateDetails(
   const wanted = wantsDetail(ctx.snapshot, config.targets);
   const chosen = ctx.entities.filter((e) => wanted(e.id));
   const result = new Map<string, Presentation['nodes'][number]>(),
-    errors: { id: string; message: string }[] = [];
+    errors: { id: string; target: string; attempts: number; message: string }[] = [];
   await mkdir(config.directory, { recursive: true });
   let next = 0,
-    completed = 0;
+    completed = 0,
+    written = Promise.resolve();
   const report = () =>
     run.onProgress?.({ done: completed, total: chosen.length, failed: errors.length });
+  // Readers take the cards this file lists as skipped, so it describes the current run only.
+  const record = () => {
+    const value = { completed, total: chosen.length, usage: { ...used }, errors: [...errors] };
+    written = written.then(() => save(join(config.directory, 'report.json'), value));
+    return written;
+  };
+  await record();
   report();
   const nonempty = (text: string) => {
     if (!text.trim()) throw new Error(asks.empty);
@@ -285,8 +302,8 @@ export async function generateDetails(
         node = base.nodes.find((n) => n.target.id === entity.id)!,
         pack = material.pack(entity.id),
         name = material.name(entity.id);
-      try {
-        const card = await job({
+      const write = () =>
+        job({
           directory: join(config.directory, alias),
           identity: { pack, name, rules, locale: run.locale, version: '2' },
           key: digest({ pack, name }),
@@ -322,26 +339,34 @@ export async function generateDetails(
             return { questions, card: draft, restructured, markdown };
           },
         });
-        result.set(entity.id, { ...node, sections: cardSections(card) });
-        onProgress(`${++completed}/${chosen.length} ${alias} ${node.title}`);
-        report();
-      } catch (error) {
-        if (run.signal.aborted) throw error;
-        const message = error instanceof Error ? error.message : 'Generation failed';
-        errors.push({ id: alias, message });
-        onProgress(alias + ' failed: ' + message);
-        report();
+      const tries = config.retries + 1;
+      for (let attempt = 1; ; attempt++) {
+        try {
+          const card = await write();
+          result.set(entity.id, { ...node, sections: cardSections(card) });
+          onProgress(`${++completed}/${chosen.length} ${alias} ${node.title}`);
+          report();
+          break;
+        } catch (error) {
+          if (run.signal.aborted) throw error;
+          const message = error instanceof Error ? error.message : 'Generation failed';
+          // A spent budget fails every later attempt the same way.
+          if (attempt < tries && !message.startsWith('Presentation model budget')) {
+            onProgress(`${alias} failed (attempt ${attempt} of ${tries}), retrying: ${message}`);
+            continue;
+          }
+          errors.push({ id: alias, target: entity.id, attempts: attempt, message });
+          await record();
+          onProgress(`${alias} skipped after ${attempt} failed attempts: ${message}`);
+          report();
+          break;
+        }
       }
     }
   }
   await Promise.all(Array.from({ length: Math.min(config.concurrency, chosen.length) }, worker));
-  await save(join(config.directory, 'report.json'), {
-    completed,
-    total: chosen.length,
-    usage: used,
-    errors,
-  });
-  if (errors.length)
+  await record();
+  if (errors.length && errors.length === chosen.length)
     throw new Error(
       `${errors.length} of ${chosen.length} detail cards failed, first ${errors[0]!.id}: ${errors[0]!.message}; see ${config.directory}/report.json and resume the run`,
     );

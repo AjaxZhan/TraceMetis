@@ -90,6 +90,7 @@ function backend(t: TestContext) {
   const calls: Call[] = [];
   const batches = new Map<string, { from: number; to: number }>();
   let failPhase = '',
+    failures = 0,
     rejects = 0;
   let intercept: ((c: AdapterContext, phase: string) => Promise<void>) | undefined;
   t.mock.method(ClaudeAdapter.prototype, 'run', async (c: AdapterContext) => {
@@ -98,7 +99,7 @@ function backend(t: TestContext) {
     calls.push(call);
     await intercept?.(c, phase);
     if (failPhase === phase) {
-      failPhase = '';
+      if (--failures <= 0) failPhase = '';
       throw new Error('fixture interrupted');
     }
     const en =
@@ -180,8 +181,9 @@ function backend(t: TestContext) {
   });
   return {
     calls,
-    fail: (phase: string) => {
+    fail: (phase: string, count = 1) => {
       failPhase = phase;
+      failures = count;
     },
     reject: (count = 1) => {
       rejects = count;
@@ -354,7 +356,8 @@ for (const format of ['claude-code', 'codex'])
 
 test('an interrupted presentation resumes without repeating goal analysis or naming', async (t) => {
   const f = await fixture(t);
-  f.model.fail('card');
+  // The only card fails its attempt and its retry.
+  f.model.fail('card', 2);
   assert.equal(await f.run(), 1);
   const stopped = await json(join(f.out, 'analysis.state.json'));
   assert.equal(stopped.phase, 'presentation');
@@ -384,8 +387,43 @@ test('an interrupted presentation resumes without repeating goal analysis or nam
     f.model.calls.slice(before).map((c) => c.phase),
     ['questions', 'card', 'layout'],
   );
-  assert.equal((await json(join(f.out, 'presentation/nodes/n1/accepted.json'))).attempt, 2);
+  assert.equal((await json(join(f.out, 'presentation/nodes/n1/accepted.json'))).attempt, 3);
   assert.ok((await readdir(join(f.out, 'presentation/nodes/n1'))).includes('attempt-001'));
+});
+test('a card skipped after its retries shows as missing, not as still being written', async (t) => {
+  const f = await fixture(t);
+  assert.equal(await f.run(), 0, f.errors());
+  const snapshot = parseGoalSnapshot(await json(join(f.out, 'session.goals.json')));
+  const input = {
+    actions: parseActions(await jsonLines(join(f.out, 'session.actions.jsonl'))),
+    events: parseEvents(await jsonLines(join(f.out, 'session.events.jsonl'))),
+  };
+  const id = snapshot.goals[0]!.id;
+  // The finished presentation of a run whose only card failed every attempt and was skipped.
+  const path = join(f.out, 'session.presentation.json');
+  const saved = await json(path);
+  await writeFile(
+    path,
+    JSON.stringify({
+      ...saved,
+      nodes: saved.nodes.map((n: { target: { id: string } }) =>
+        n.target.id === id ? { ...n, sections: [] } : n,
+      ),
+    }),
+  );
+  await rm(join(f.out, 'presentation/nodes/n1/accepted.json'));
+  const report = join(f.out, 'presentation/nodes/report.json');
+  const run = await json(report);
+  await writeFile(
+    report,
+    JSON.stringify({ ...run, errors: [{ id: 'n1', target: id, attempts: 2, message: 'cut off' }] }),
+  );
+  const shown = await readPresentation(f.out, snapshot, input);
+  assert.deepEqual(shown.pending, []);
+  assert.deepEqual(shown.skipped, [id]);
+  // A later run that writes the card again starts a fresh report, so the card is pending.
+  await writeFile(report, JSON.stringify({ ...run, errors: [] }));
+  assert.deepEqual((await readPresentation(f.out, snapshot, input)).pending, [id]);
 });
 test('a presentation that runs out of its configured budget finishes on resume with a larger one', async (t) => {
   const f = await fixture(t);

@@ -196,7 +196,7 @@ export interface PresentationState {
   readonly presentation?: Presentation;
   /** Targets whose detail card is asked for and not written yet. */
   readonly pending: readonly string[];
-  /** Targets without a detail card that the analysis has not asked for. */
+  /** Targets without a detail card that the analysis has not asked for, or whose card failed. */
   readonly skipped: readonly string[];
 }
 
@@ -227,8 +227,18 @@ export async function readPresentation(
   if (saved !== undefined)
     try {
       finished = split(parsePresentation(saved, snapshot));
+      // Cards that failed every attempt were skipped; writing them again is a new request.
+      const report = await optional<{ errors?: { target?: unknown }[] }>(
+        join(paths.presentationRun, 'nodes', 'report.json'),
+      );
+      const failed = new Set((report?.errors ?? []).map((e) => e.target));
+      if (finished.pending.every((id) => failed.has(id)))
+        return {
+          ...finished,
+          pending: [],
+          skipped: [...finished.skipped, ...finished.pending],
+        };
       // Cards asked for since it was written come from the run that writes them.
-      if (!finished.pending.length) return finished;
     } catch {
       // A presentation of an older revision no longer matches; try the unfinished run.
     }
