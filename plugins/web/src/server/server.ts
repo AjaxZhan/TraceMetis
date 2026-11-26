@@ -520,6 +520,25 @@ export async function startWebServer(
           throw new HostError('Expected an agent or provider to check');
         return json(res, 200, await host.checkHealth({ kind, id }));
       }
+      case 'POST health/install': {
+        const { id } = record(await body(req));
+        if (!host.installAgent) throw new HostError('Installing agents is unavailable', 501);
+        if (typeof id !== 'string' || !id) throw new HostError('id must name an agent');
+        return json(res, 200, await host.installAgent(id));
+      }
+      case 'POST health/login': {
+        const { id } = record(await body(req));
+        if (!host.logInAgent) throw new HostError('Signing in to agents is unavailable', 501);
+        if (typeof id !== 'string' || !id) throw new HostError('id must name an agent');
+        return json(res, 200, await host.logInAgent(id));
+      }
+      case 'POST health/cancel': {
+        const { id } = record(await body(req));
+        if (!host.cancelAgentAction)
+          throw new HostError('Signing in to agents is unavailable', 501);
+        if (typeof id !== 'string' || !id) throw new HostError('id must name an agent');
+        return json(res, 200, await host.cancelAgentAction(id));
+      }
       case 'GET events':
         return events(req, res);
     }

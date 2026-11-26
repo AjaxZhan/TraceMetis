@@ -297,6 +297,14 @@ export class Workbench implements WebHost {
   /** By `kind:id`; agents first, then providers in the order of the configuration. */
   private readonly health = new Map<string, HealthEntry>();
   private readonly checks = new Map<string, Promise<void>>();
+  private readonly actions = new Map<
+    string,
+    {
+      readonly job: Promise<readonly HealthEntry[]>;
+      readonly controller: AbortController;
+      readonly action: 'install' | 'login';
+    }
+  >();
   private stopObserving: (() => void) | undefined;
 
   /** Deleted in this process; a registry read that raced the deletion must not list them again. */
@@ -345,7 +353,9 @@ export class Workbench implements WebHost {
     clearTimeout(this.listTimer);
     this.queue.length = 0;
     for (const job of this.jobs.values()) job.controller.abort();
-    await Promise.allSettled([...this.running]);
+    const actions = [...this.actions.values()];
+    for (const action of actions) action.controller.abort();
+    await Promise.allSettled([...this.running, ...actions.map((a) => a.job)]);
     await this.library?.close();
     await Promise.allSettled([...this.sourceChecks.values()]);
     await Promise.allSettled([...this.checks.values()]);
@@ -483,6 +493,7 @@ export class Workbench implements WebHost {
           throw new HostError('Unknown provider ' + t.id, 404);
         }
         const previous = this.health.get(key);
+        if (previous?.state === 'installing' || previous?.state === 'signing-in') return;
         this.setHealth(t, {
           state: 'checking',
           ...(previous?.detail ? { detail: previous.detail } : {}),
@@ -495,11 +506,22 @@ export class Workbench implements WebHost {
             detail: error instanceof Error ? error.message : String(error),
           }));
           if (this.closed) return;
+          const client = t.id as HealthAgent;
+          const install =
+            t.kind === 'agent' && result.state === 'missing'
+              ? probes.installCommand?.(client)
+              : undefined;
+          const login =
+            t.kind === 'agent' && result.state === 'down'
+              ? probes.loginCommand?.(client)
+              : undefined;
           this.setHealth(t, {
             state: result.state,
             detail: result.detail,
             checkedAt: new Date().toISOString(),
             source: 'check',
+            ...(install ? { install } : {}),
+            ...(login ? { login } : {}),
           });
         })().finally(() => this.checks.delete(key));
         this.checks.set(key, check);
@@ -507,6 +529,104 @@ export class Workbench implements WebHost {
       }),
     );
     return this.healthList();
+  }
+
+  installAgent(id: string): Promise<readonly HealthEntry[]> {
+    return this.agentAction(id, 'install');
+  }
+
+  logInAgent(id: string): Promise<readonly HealthEntry[]> {
+    return this.agentAction(id, 'login');
+  }
+
+  /** Stops a browser sign-in that is still waiting; the agent shows as not logged in. */
+  async cancelAgentAction(id: string): Promise<readonly HealthEntry[]> {
+    this.requireLibrary();
+    const running = this.actions.get(id);
+    if (running?.action !== 'login') return this.healthList();
+    running.controller.abort();
+    return running.job;
+  }
+
+  /**
+   * Runs an agent's install or browser sign-in, then checks it again. Until it ends, checks
+   * leave the agent alone; a second request joins the running one. A sign-in stopped by
+   * `cancelAgentAction` or out of time is no failure: the agent shows as not logged in again.
+   */
+  private async agentAction(
+    id: string,
+    action: 'install' | 'login',
+  ): Promise<readonly HealthEntry[]> {
+    this.requireLibrary();
+    if (!HEALTH_AGENTS.includes(id as HealthAgent)) throw new HostError('Unknown agent ' + id);
+    const client = id as HealthAgent;
+    const probes = this.options.health;
+    const install = action === 'install';
+    const command = install ? probes?.installCommand?.(client) : probes?.loginCommand?.(client);
+    if (!probes || !(install ? probes.install : probes.logIn) || !command)
+      throw new HostError(
+        install
+          ? `TraceMetis cannot install ${id}; install it yourself`
+          : `TraceMetis cannot log in to ${id}; log in yourself`,
+      );
+    const running = this.actions.get(id);
+    if (running) return running.job;
+    const target: HealthTarget = { kind: 'agent', id };
+    const keep = install ? { install: command } : { login: command };
+    const controller = new AbortController();
+    const job = (async () => {
+      this.setHealth(target, {
+        state: install ? 'installing' : 'signing-in',
+        detail: `Running ${command}`,
+        ...keep,
+      });
+      try {
+        const signal = controller.signal;
+        await (install
+          ? probes.install!(client, signal)
+          : probes.logIn!(
+              client,
+              (url) => {
+                if (!this.closed)
+                  this.setHealth(target, {
+                    state: 'signing-in',
+                    detail: 'Finish signing in in your browser',
+                    signInUrl: url,
+                    ...keep,
+                  });
+              },
+              signal,
+            ));
+      } catch (error) {
+        const name = error instanceof Error ? error.name : '';
+        const gaveUp = !install && (name === 'AbortError' || name === 'TimeoutError');
+        const message = gaveUp
+          ? name === 'AbortError'
+            ? 'Sign-in cancelled'
+            : 'Sign-in timed out; log in again when you are ready'
+          : error instanceof Error
+            ? error.message
+            : String(error);
+        if (!this.closed)
+          this.setHealth(target, {
+            state: install ? 'missing' : 'down',
+            detail: message,
+            checkedAt: new Date().toISOString(),
+            source: 'check',
+            ...keep,
+          });
+        if (gaveUp) return this.healthList();
+        throw new HostError(message);
+      }
+      if (this.closed) return this.healthList();
+      this.setHealth(target, {
+        state: 'checking',
+        detail: install ? 'Installed; checking it' : 'Signed in; checking it',
+      });
+      return this.checkHealth(target);
+    })().finally(() => this.actions.delete(id));
+    this.actions.set(id, { job, controller, action });
+    return job;
   }
 
   /**

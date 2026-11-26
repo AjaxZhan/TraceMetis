@@ -14,6 +14,8 @@ const STATE_TEXT: Readonly<Record<HealthEntry['state'], [agent: string, provider
   missing: ['not installed', 'not configured'],
   unknown: ['not checked yet', 'not checked yet'],
   checking: ['checking…', 'checking…'],
+  installing: ['installing…', 'installing…'],
+  'signing-in': ['signing in…', 'signing in…'],
 };
 
 export const healthLabel = (e: HealthTarget) =>
@@ -39,6 +41,20 @@ export function recheck(target: HealthTarget) {
   void api
     .post('/api/health', { kind: target.kind, id: target.id })
     .catch((error: Error) => toast(error.message, 'error'));
+}
+
+/**
+ * Installs an agent, signs in to it on this computer, or cancels a waiting sign-in; progress
+ * and the check that follows arrive as `health` events. `failed` gets what went wrong.
+ */
+export function agentAction(
+  target: HealthTarget,
+  action: 'install' | 'login' | 'cancel',
+  failed: (message: string) => void,
+) {
+  void api
+    .post(`/api/health/${action}`, { id: target.id })
+    .catch((error: Error) => failed(error.message));
 }
 
 /** Rechecks every agent and provider. */
