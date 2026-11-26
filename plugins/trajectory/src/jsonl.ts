@@ -21,6 +21,8 @@ export interface ReadState {
   time?: string;
   /** Language for synthesized tool labels; defaults to zh when no SessionStageContext is given. */
   language?: MessageLanguage;
+  /** What a format's decoder keeps between reads; the cursor stores it as is. */
+  custom?: JsonObject;
 }
 
 export function recordSourceDirectory(state: ReadState, value: unknown): void {
@@ -114,7 +116,8 @@ function resume(
     (c.state.turn !== undefined && !string(c.state.turn)) ||
     (c.state.time !== undefined && !string(c.state.time)) ||
     (c.state.claudeTurns !== undefined &&
-      (!object(c.state.claudeTurns) || !Object.values(c.state.claudeTurns).every(string)))
+      (!object(c.state.claudeTurns) || !Object.values(c.state.claudeTurns).every(string))) ||
+    (c.state.custom !== undefined && !object(c.state.custom))
   ) {
     throw new Error('Invalid cursor for this trace file');
   }
@@ -128,6 +131,7 @@ function resume(
     state.claudeTurns = Object.fromEntries(
       Object.entries(c.state.claudeTurns).map(([k, v]) => [k, String(v)]),
     );
+  if (object(c.state.custom)) state.custom = c.state.custom;
   return { offset: c.offset, state, hash: c.hash };
 }
 
@@ -177,6 +181,7 @@ export function jsonlSource(format: string, decode: Decode): TraceSource {
               claudeTurns: state.claudeTurns,
               sourceDirectory: state.sourceDirectory,
               time: state.time,
+              custom: state.custom,
             },
           });
         let events: TraceEvent[] = [];

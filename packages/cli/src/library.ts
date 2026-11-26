@@ -6,6 +6,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { diskSize } from '@tracemetis/local-store';
 import type { DiscoveredTrace } from '@tracemetis/runtime';
 import {
+  antigravityHead,
+  antigravityRoots,
+  antigravitySource,
   claudeCodeRoots,
   claudeCodeSource,
   claudeHead,
@@ -16,6 +19,9 @@ import {
   cursorHead,
   cursorRoots,
   cursorSource,
+  piHead,
+  piRoots,
+  piSource,
   workbuddyHead,
   workbuddyRoots,
   workbuddySource,
@@ -60,6 +66,8 @@ const sources = {
   codex: codexSource,
   cursor: cursorSource,
   workbuddy: workbuddySource,
+  antigravity: antigravitySource,
+  pi: piSource,
 } as const satisfies Record<AgentFormat, unknown>;
 const formats = AGENT_FORMATS;
 const defaultRoots = {
@@ -67,12 +75,16 @@ const defaultRoots = {
   codex: codexRoots,
   cursor: cursorRoots,
   workbuddy: workbuddyRoots,
+  antigravity: antigravityRoots,
+  pi: piRoots,
 } as const satisfies Record<AgentFormat, unknown>;
 const heads = {
   'claude-code': claudeHead,
   codex: codexHead,
   cursor: cursorHead,
   workbuddy: workbuddyHead,
+  antigravity: antigravityHead,
+  pi: piHead,
 } as const satisfies Record<AgentFormat, (path: string, signal: AbortSignal) => unknown>;
 
 export interface LibraryOptions {
@@ -275,6 +287,8 @@ export class SessionLibrary {
       codex: roots('codex'),
       cursor: roots('cursor'),
       workbuddy: roots('workbuddy'),
+      antigravity: roots('antigravity'),
+      pi: roots('pi'),
     };
   }
 

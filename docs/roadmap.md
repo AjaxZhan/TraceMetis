@@ -6,7 +6,7 @@ and covered by tests; unchecked items are open.
 ## Current state
 
 `tracemetis analyze <format> <session.jsonl> --out <directory>` reads a Claude Code, Codex,
-Cursor or WorkBuddy log, groups its actions, labels the goal tree batch by batch with
+Cursor, WorkBuddy, Antigravity or Pi log, groups its actions, labels the goal tree batch by batch with
 program checks and fix rounds, names the boxes, writes the detail cards and exports the
 offline page through AnyAgent. Every action resolves to its raw records and stays within
 one session, agent and turn; reading a full log and replaying it across an append produce
@@ -61,7 +61,8 @@ earlier 8–14 actions) finished with every batch accepted. It exposed these pro
 - Thinking effort reaches only Claude (SDK `effort` and CLI `--effort`), CodeBuddy
   (the `--effort` of each turn's session) and the Codex command
   (`model_reasoning_effort`). Codex, Pi and Cursor through AnyAgent ignore it; a
-  configured effort has the same limit.
+  configured effort has the same limit. Antigravity model names carry their effort, so
+  only a configured effort reaches `agy --effort`, for a model named without one.
 - Tests pin the earlier 8–14 batches with `--batch-min` / `--batch-max` so the
   multi-batch fixtures keep their shape; the default is 22–34.
 - Goal runs and analyses with an older manifest version cannot be resumed; start
@@ -136,7 +137,7 @@ earlier 8–14 actions) finished with every batch accepted. It exposed these pro
 
 ## First offline vertical slice
 
-- [x] Claude Code, Codex, Cursor and WorkBuddy source adapters preserving raw evidence references.
+- [x] Claude Code, Codex, Cursor, WorkBuddy, Antigravity and Pi source adapters preserving raw evidence references.
 - [x] Claude/Codex CLI model clients with isolated contexts, cancellation, reported
       usage accounting, output checks and model-call budgets.
 - [x] Deterministic action grouping.
@@ -153,7 +154,7 @@ earlier 8–14 actions) finished with every batch accepted. It exposed these pro
       program guards and rollback, neighborhood naming, per-call effort and a
       240-second call timeout.
 - [x] Goal-run checkpoint recovery, append verification, live watching and explicit completion.
-- [x] Independent Claude, Codex, Pi, Cursor and CodeBuddy SDK sessions with AnyAgent records under `~/.tracemetis`; user configuration/authentication inherited by default.
+- [x] Independent Claude, Codex, Pi, Cursor, CodeBuddy and Antigravity sessions with AnyAgent records under `~/.tracemetis`; user configuration/authentication inherited by default.
 - [x] Display and detail stage plugins with AnyAgent conversations; per-node reader
       questions, a Markdown card and its layout in three turns over the node's material. The
       `generate-presentation` command publishes the presentation and offline HTML.

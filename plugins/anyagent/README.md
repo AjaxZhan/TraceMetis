@@ -9,8 +9,8 @@ package may depend on it (`tooling/boundaries.js`).
 - **Runtime** (`AnyAgent`, `AgentSession`, `AgentRun`): sessions, resume, cancellation,
   per-run output limits and model provenance. `FileSessionStore` keeps snapshots and
   event journals; `MemorySessionStore` keeps them in memory.
-- **Backends**: `ClaudeAdapter`, `CodexAdapter`, `PiAdapter`, `CursorAdapter` and
-  `CodeBuddyAdapter`. An agent is a name and instructions. Every session advertises no
+- **Backends**: `ClaudeAdapter`, `CodexAdapter`, `PiAdapter`, `CursorAdapter`,
+  `CodeBuddyAdapter` and `AntigravityAdapter`. An agent is a name and instructions. Every session advertises no
   tools, MCP servers or project memory, and a run fails if the backend requests a tool.
 - **Model services** (`LlmServices`): named endpoints that replace a backend's own login.
 
@@ -34,13 +34,14 @@ const runtime = new AnyAgent({
 const session = await runtime.createSession(agent, { backend: 'claude', llm: 'gateway' });
 ```
 
-| Backend   | Service protocol                      | Binding                                                  |
-| --------- | ------------------------------------- | -------------------------------------------------------- |
-| Claude    | Anthropic Messages                    | Per-query `ANTHROPIC_BASE_URL`, key and model variables  |
-| Codex     | Responses                             | Per-run custom `model_providers` entry; key in child env |
-| Pi        | Chat Completions / Anthropic Messages | Per-run in-memory provider and key                       |
-| CodeBuddy | Chat Completions                      | Per-session child environment                            |
-| Cursor    | None                                  | Cursor login or `CURSOR_API_KEY`; services are rejected  |
+| Backend     | Service protocol                      | Binding                                                  |
+| ----------- | ------------------------------------- | -------------------------------------------------------- |
+| Claude      | Anthropic Messages                    | Per-query `ANTHROPIC_BASE_URL`, key and model variables  |
+| Codex       | Responses                             | Per-run custom `model_providers` entry; key in child env |
+| Pi          | Chat Completions / Anthropic Messages | Per-run in-memory provider and key                       |
+| CodeBuddy   | Chat Completions                      | Per-session child environment                            |
+| Cursor      | None                                  | Cursor login or `CURSOR_API_KEY`; services are rejected  |
+| Antigravity | None                                  | `agy` sign-in; services are rejected                     |
 
 Supply the OpenAI-compatible API base (usually ending in `/v1`) or the Anthropic server
 root. For `litellm`, supply the proxy root; `/v1` is added for the Chat Completions and

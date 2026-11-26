@@ -1,9 +1,17 @@
 import { open, readFile, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, join, sep } from 'node:path';
+import { basename, dirname, extname, join, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { DiscoveredTrace, DiscoveryRequest, OperationContext } from '@tracemetis/core';
+import {
+  antigravityConversation,
+  antigravityNotice,
+  antigravityRequest,
+  antigravityRoots,
+  antigravitySteps,
+  isAntigravityTranscript,
+} from './antigravity-log.js';
 import {
   cursorOrigin,
   cursorQuery,
@@ -27,6 +35,16 @@ export interface TraceHead {
 }
 
 type Head = { -readonly [K in keyof TraceHead]: TraceHead[K] };
+
+/**
+ * A name for a session log, for the files made from it: its file name without the extension.
+ * Every Antigravity transcript has the same file name, so it is named after its conversation.
+ */
+export function traceName(path: string): string {
+  return isAntigravityTranscript(path)
+    ? basename(dirname(dirname(dirname(path))))
+    : basename(path, extname(path));
+}
 
 const HEAD_BYTES = 256 * 1024;
 const NAME_BYTES = 256 * 1024;
@@ -397,6 +415,82 @@ export async function workbuddyHead(path: string, signal: AbortSignal): Promise<
   return head;
 }
 
+/**
+ * Recognize an Antigravity transcript and read its first request: what the person asked, or
+ * the task the agent that started the conversation sent it. The app's summaries name the
+ * conversation and its workspace, and the conversation that started it.
+ */
+export async function antigravityHead(
+  path: string,
+  signal: AbortSignal,
+): Promise<TraceHead | null> {
+  let head: Head | null = null;
+  let rows = 0;
+  for await (const row of headRows(path, signal)) {
+    if (++rows > 400) break;
+    if (typeof row.step_index !== 'number' || !antigravitySteps.has(row.type)) return null;
+    head ??= {};
+    head.startedAt ??= string(row.created_at);
+    const content = typeof row.content === 'string' ? row.content : '';
+    const notice = row.type === 'SYSTEM_MESSAGE' ? antigravityNotice(content) : undefined;
+    const request =
+      row.type === 'USER_INPUT'
+        ? antigravityRequest(content).request
+        : notice?.kind === 'message'
+          ? notice.text
+          : undefined;
+    if (request) {
+      head.title = clip(request);
+      break;
+    }
+  }
+  if (!head) return null;
+  const { session, title, directory, parent } = await antigravityConversation(path);
+  head.sessionId = session;
+  if (directory) head.directory = directory;
+  if (parent) head.parentSession = parent;
+  rename(head, title);
+  return head;
+}
+
+/** The name the person gave a Pi session with /name; the last one wins. */
+async function piName(path: string, signal: AbortSignal): Promise<string | undefined> {
+  let name: string | undefined;
+  for (const row of await markedRows(path, '"session_info"', signal))
+    if (row.type === 'session_info') name = string(row.name) ?? name;
+  return name;
+}
+
+/** Recognize a Pi session log by its header and read its session, project, name and first request. */
+export async function piHead(path: string, signal: AbortSignal): Promise<TraceHead | null> {
+  let head: Head | null = null;
+  let rows = 0;
+  for await (const row of headRows(path, signal)) {
+    if (++rows > 400) break;
+    if (!head) {
+      const session = string(row.id);
+      if (row.type !== 'session' || !session || typeof row.version !== 'number') return null;
+      head = { sessionId: session, startedAt: string(row.timestamp), directory: string(row.cwd) };
+      continue;
+    }
+    const message = row.type === 'message' && object(row.message) ? row.message : undefined;
+    if (message?.role !== 'user') continue;
+    const content = message.content;
+    const text =
+      typeof content === 'string'
+        ? content
+        : Array.isArray(content)
+          ? content.filter(object).find((b) => b.type === 'text' && string(b.text)?.trim())?.text
+          : undefined;
+    if (typeof text === 'string' && text.trim()) {
+      head.title = clip(text);
+      break;
+    }
+  }
+  if (head) rename(head, await piName(path, signal));
+  return head;
+}
+
 async function* files(
   directory: string,
   depth: number,
@@ -504,4 +598,34 @@ export const discoverWorkBuddy = discoverer({
   depth: 1,
   accept: () => true,
   head: workbuddyHead,
+});
+
+export const piRoots = () => {
+  const tilde = (path: string) => path.replace(/^~(?=$|[/\\])/u, homedir());
+  const sessions = process.env.PI_CODING_AGENT_SESSION_DIR?.trim();
+  if (sessions) return [tilde(sessions)];
+  const agent = process.env.PI_CODING_AGENT_DIR?.trim();
+  return [join(agent ? tilde(agent) : join(homedir(), '.pi', 'agent'), 'sessions')];
+};
+
+/**
+ * `~/.pi/agent/sessions/--<cwd>--/<timestamp>_<session>.jsonl`, or the files of the folder
+ * `PI_CODING_AGENT_SESSION_DIR` names; a fork is a session of its own.
+ */
+export const discoverPi = discoverer({
+  defaults: piRoots,
+  depth: 1,
+  accept: () => true,
+  head: piHead,
+});
+
+/**
+ * `~/.gemini/<app>/brain/<conversation>/.system_generated/logs/transcript_full.jsonl` of the
+ * Antigravity app, CLI and IDE; subagents and forks are conversations of their own.
+ */
+export const discoverAntigravity = discoverer({
+  defaults: antigravityRoots,
+  depth: 3,
+  accept: isAntigravityTranscript,
+  head: antigravityHead,
 });

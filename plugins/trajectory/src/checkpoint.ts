@@ -11,10 +11,12 @@ import type {
   TraceEvent,
 } from '@tracemetis/core';
 import { actionStage, groupActions } from './actions.js';
+import antigravity, { antigravitySource } from './antigravity.js';
 import claude, { claudeCodeSource } from './claude-code.js';
 import codex, { codexSource } from './codex.js';
 import cursor, { cursorSource } from './cursor.js';
 import { TraceRewrittenError } from './jsonl.js';
+import pi, { piSource } from './pi.js';
 import workbuddy, { workbuddySource } from './workbuddy.js';
 
 const formats = {
@@ -22,6 +24,8 @@ const formats = {
   codex: { source: codexSource, manifest: codex.manifest },
   cursor: { source: cursorSource, manifest: cursor.manifest },
   workbuddy: { source: workbuddySource, manifest: workbuddy.manifest },
+  antigravity: { source: antigravitySource, manifest: antigravity.manifest },
+  pi: { source: piSource, manifest: pi.manifest },
 };
 export type TrajectoryFormat = keyof typeof formats;
 

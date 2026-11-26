@@ -38,6 +38,7 @@
   --codex: #6a5cf0;
   --cursor: #6b7671;
   --workbuddy: #04a873;
+  --antigravity: #3186ff;
   --brand-qwen: #082dff;
   --brand-zhipu: #3859ff;
   --live: #e11d48;
@@ -97,6 +98,7 @@
   --codex: #a99ff8;
   --cursor: #a3aea9;
   --workbuddy: #2fd69e;
+  --antigravity: #6ea2ff;
   --brand-qwen: #5c7cfa;
   --brand-zhipu: #6b8afd;
   --live: #fb7185;
@@ -144,6 +146,7 @@
     --codex: #a99ff8;
     --cursor: #a3aea9;
     --workbuddy: #2fd69e;
+    --antigravity: #6ea2ff;
     --brand-qwen: #5c7cfa;
     --brand-zhipu: #6b8afd;
     --live: #fb7185;
@@ -685,6 +688,10 @@ a:focus-visible,
 
 .chip.agent.workbuddy {
   --agent: var(--workbuddy);
+}
+
+.chip.agent.antigravity {
+  --agent: var(--antigravity);
 }
 
 .chip.live {

@@ -1,20 +1,20 @@
 # Plugins
 
-| Package                       | Role                                                                                        |
-| ----------------------------- | ------------------------------------------------------------------------------------------- |
-| `@tracemetis/trajectory`      | Claude Code, Codex, Cursor and WorkBuddy sources, action grouping and document facts        |
-| `@tracemetis/local-store`     | Content-addressed artifacts and atomically committed checkpoints                            |
-| `@tracemetis/model-anyagent`  | The model provider of every analysis stage, over AnyAgent sessions                          |
-| `@tracemetis/anyagent`        | Text-only agent sessions on Claude, Codex, Pi, Cursor and CodeBuddy; used only by the above |
-| `@tracemetis/model-cli`       | One `claude -p` or `codex exec` process per call, for `analyze-goals --engine cli`          |
-| `@tracemetis/presentation`    | Display text and three-turn detail cards ([guide](presentation/README.md))                  |
-| `@tracemetis/web`             | Local web app, live viewer and offline page exporter ([guide](web/README.md))               |
-| `@tracemetis/plugin-template` | Compile-checked starter for a new plugin ([authoring guide](../docs/plugins.md))            |
+| Package                       | Role                                                                                         |
+| ----------------------------- | -------------------------------------------------------------------------------------------- |
+| `@tracemetis/trajectory`      | Claude Code, Codex, Cursor, WorkBuddy, Antigravity and Pi sources, action grouping and facts |
+| `@tracemetis/local-store`     | Content-addressed artifacts and atomically committed checkpoints                             |
+| `@tracemetis/model-anyagent`  | The model provider of every analysis stage, over AnyAgent sessions                           |
+| `@tracemetis/anyagent`        | Text-only agent sessions on Claude, Codex, Pi, Cursor, CodeBuddy and Antigravity             |
+| `@tracemetis/model-cli`       | One `claude -p` or `codex exec` process per call, for `analyze-goals --engine cli`           |
+| `@tracemetis/presentation`    | Display text and three-turn detail cards ([guide](presentation/README.md))                   |
+| `@tracemetis/web`             | Local web app, live viewer and offline page exporter ([guide](web/README.md))                |
+| `@tracemetis/plugin-template` | Compile-checked starter for a new plugin ([authoring guide](../docs/plugins.md))             |
 
 ## Read a trajectory
 
 After `npm ci` and `npm run build`, run this example from the repository root with a
-format (`claude-code`, `codex`, `cursor` or `workbuddy`) and a JSONL path.
+format (`claude-code`, `codex`, `cursor`, `workbuddy` or `antigravity`) and a JSONL path.
 
 ```sh
 node --input-type=module - claude-code ~/.claude/projects/<project>/<session>.jsonl <<'JS'
@@ -23,6 +23,7 @@ import {
   codexSource,
   cursorSource,
   workbuddySource,
+  antigravitySource,
   groupActions,
 } from '@tracemetis/trajectory';
 
@@ -32,6 +33,7 @@ const sources = {
   codex: codexSource,
   cursor: cursorSource,
   workbuddy: workbuddySource,
+  antigravity: antigravitySource,
 };
 const source = sources[format];
 if (!source) throw new Error('Expected ' + Object.keys(sources).join(', '));
@@ -48,8 +50,8 @@ console.log(JSON.stringify(groupActions(events), null, 2));
 JS
 ```
 
-The default exports of `@tracemetis/trajectory/claude-code`, `/codex`, `/cursor` and
-`/workbuddy` provide `TraceSource`; `@tracemetis/trajectory/actions` provides a session
+The default exports of `@tracemetis/trajectory/claude-code`, `/codex`, `/cursor`,
+`/workbuddy` and `/antigravity` provide `TraceSource`; `@tracemetis/trajectory/actions` provides a session
 stage from `trace.events` to `trace.actions`.
 
 - **Claude Code** reads transcript messages and content blocks. Tool calls carry
@@ -68,6 +70,19 @@ stage from `trace.events` to `trace.actions`.
 - **WorkBuddy** reads the prompt inside `<user_query>`, keeps harness reminders and
   compaction summaries as context, and marks tool calls with a nonzero exit code or
   an error as failed.
+- **Antigravity** reads `transcript_full.jsonl`, one numbered step per line, with the
+  title, workspace and parent from the app's `conversation_summaries.db`, read-only.
+  The request is the text inside `<USER_REQUEST>`; the app's metadata, reminders and
+  compaction checkpoints stay context. Call `k` of step `p` returns in step `p + 1 + k`,
+  which both carry as their call ID; a tool sent to the background returns later in a
+  message from its task. A rewind numbers its steps again, so steps after one are keyed
+  by how many rewinds came before. A conversation started by another agent takes that
+  agent's messages as requests; messages from its own subagents are reports.
+- **Pi** reads session JSONL that starts with a `session` header carrying the
+  working directory. A turn starts at each user message; tool calls pair with
+  `toolResult` messages by call ID, and `!` shell commands become bash calls.
+  Compaction and branch summaries, extension messages and failed replies stay
+  context; model, label and other bookkeeping entries are skipped.
 - **Evidence and replay** use a path or file URL for one explicitly supplied
   append-only file. Each event has a half-open UTF-8 byte range into that file.
   Each read captures its end position. An incomplete final record remains pending
@@ -82,7 +97,7 @@ stage from `trace.events` to `trace.actions`.
 
 Each format recorder captures different observations, and a source exposes only
 those. Session discovery (`claudeCodeRoots`, `codexRoots`, `cursorRoots`,
-`workbuddyRoots` and the matching `*Head` readers), live watching and end-to-end
+`workbuddyRoots`, `antigravityRoots` and the matching `*Head` readers), live watching and end-to-end
 analysis are composed by the CLI: `tracemetis sessions`, `tracemetis analyze --watch`
 and `tracemetis analyze`.
 

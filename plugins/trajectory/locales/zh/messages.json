@@ -18,5 +18,6 @@
   "documents.outlineOf.3": "字段: ",
   "documents.outlineOf.4": "定义 ",
   "claudeCode.label.1": "子 Agent {who} 回报：{p}",
-  "claudeCode.callText.1": "读终端输出"
+  "claudeCode.callText.1": "读终端输出",
+  "antigravity.label.1": "子 Agent {who} 回报：{p}"
 }

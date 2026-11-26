@@ -3,7 +3,7 @@
   "version": "0.1.0-dev.0",
   "private": true,
   "type": "module",
-  "description": "Text-only agent sessions with model services on Claude, Codex, Pi, Cursor or CodeBuddy.",
+  "description": "Text-only agent sessions with model services on Claude, Codex, Pi, Cursor, CodeBuddy or Antigravity.",
   "license": "MIT",
   "engines": {
     "node": ">=24"

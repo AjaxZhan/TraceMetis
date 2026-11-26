@@ -18,5 +18,6 @@
   "documents.outlineOf.3": "fields: ",
   "documents.outlineOf.4": "defines ",
   "claudeCode.label.1": "Subagent {who} reported: {p}",
-  "claudeCode.callText.1": "Read terminal output"
+  "claudeCode.callText.1": "Read terminal output",
+  "antigravity.label.1": "Subagent {who} reported: {p}"
 }

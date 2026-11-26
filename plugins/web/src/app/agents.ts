@@ -13,6 +13,7 @@ const CLIENTS: Readonly<Record<string, string>> = {
   pi: 'Pi',
   cursor: 'Cursor',
   codebuddy: 'CodeBuddy',
+  antigravity: 'Antigravity',
 };
 
 const SHORT: Readonly<Record<AnalysisStage, string>> = {

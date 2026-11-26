@@ -21,14 +21,14 @@ Usage: tracemetis [--help | --version]
 
        tracemetis analyze-goals <format> <trace.jsonl> --out <session.goals.json>
          [--standards-dir <repo>] [--engine cli|anyagent] [--rounds 3] [--watch | --finish] [--material <path>]
-         [--agent claude|codex|pi|cursor|codebuddy] [--model <model>] [--<stage>-agent <agent>] [--<stage>-model <model>]
+         [--agent claude|codex|pi|cursor|codebuddy|antigravity] [--model <model>] [--<stage>-agent <agent>] [--<stage>-model <model>]
          [--no-names] [--run-dir <directory>] [--resume]
        tracemetis goals <actions.jsonl> --candidate <snapshot.json> --out <session.goals.json>
        tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl>
          --out <presentation.json> --run-dir <directory> [--html <session.html>]
-         [--model <model>] [--agent claude|codex|pi|cursor|codebuddy] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--resume]
+         [--model <model>] [--agent claude|codex|pi|cursor|codebuddy|antigravity] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--resume]
 
-<format> is claude-code, codex, cursor or workbuddy.
+<format> is claude-code, codex, cursor, workbuddy, antigravity or pi.
 Analyze trajectories in incremental batches. Use --finish when the run has ended,
 --watch for continuous reads, and --resume --run-dir <directory> to continue.
 The trajectory command extracts actions and resumes automatically after an append.

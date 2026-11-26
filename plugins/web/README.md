@@ -35,8 +35,8 @@ Home lists the agents analyses can run on and the providers in the configuration
 with a light: green when the agent is logged in or the provider answers, red when not, hollow
 when the agent is not installed. Pi and CodeBuddy have no login check. An agent that is not
 logged in has a **Log in** link that shows the command to run. Logins are read from
-`claude auth status`, `codex login status` and the Cursor Agent SDK's `whoami`, which call no
-model; a provider is asked for its model list, which spends no tokens. This happens once when
+`claude auth status`, `codex login status`, the Cursor Agent SDK's `whoami` and `agy models`,
+which call no model; a provider is asked for its model list, which spends no tokens. This happens once when
 the service starts, when a provider is saved, and when a light or **Check again** is clicked.
 In between, model calls of analyses keep the lights current: a call that answers turns its
 light green, and one that cannot reach the provider or is refused its key or login turns it
@@ -150,13 +150,18 @@ Nothing is read before **Scan this computer** on Home, which gives the consent a
 names the exact directories a scan reads, all of them under **View scan scope** and each
 agent's on its tile (Claude Code `~/.claude/projects`, Codex `~/.codex/sessions` and
 `~/.codex/archived_sessions`, following `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, Cursor
-`~/.cursor/projects`, and WorkBuddy `~/.workbuddy/projects`, following `WORKBUDDY_CONFIG_DIR`),
+`~/.cursor/projects`, WorkBuddy `~/.workbuddy/projects`, following `WORKBUDDY_CONFIG_DIR`, and
+Antigravity `~/.gemini/antigravity/brain`, `~/.gemini/antigravity-cli/brain` and
+`~/.gemini/antigravity-ide/brain`, and Pi `~/.pi/agent/sessions`, following
+`PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`),
 where results are stored, and that scanning makes no model calls and uploads nothing. Once
 the scan has found sessions, the Sessions page opens and shows their conversion. Beside the logs, a scan
-reads the names Codex and the Cursor app keep for those sessions: Codex's
+reads the names Codex, the Cursor app and Antigravity keep for those sessions: Codex's
 `session_index.jsonl` in its home, and, read-only, the `cursorDiskKV` table of
 `User/globalStorage/state.vscdb` in the data directory of each Cursor app instance (`Cursor`,
-and others such as `Cursor-Second`) under the home that holds `.cursor/projects`. The decision is
+and others such as `Cursor-Second`) under the home that holds `.cursor/projects`, and the
+`conversation_summaries.db` beside each Antigravity `brain` folder, which also names the
+conversation's workspace and the conversation that started it. The decision is
 saved in `sessions/consent.json`; a single file can be imported without granting it.
 
 **Add session manually** on Home, **Import a single file** and **Add session** on Sessions
@@ -171,7 +176,8 @@ Each session is converted with the same code as `tracemetis trajectory` and inde
 `sessions/index.json`. A rescan reconverts only sessions whose size changed. Sessions
 TraceMetis itself started (its labelers under `<work>/agents`) are skipped. A session is
 titled by the name its agent keeps (a `/rename` or generated title in Claude Code and
-WorkBuddy logs, a Codex thread name, a Cursor chat name), else by its first request. The Cursor
+WorkBuddy logs, a Codex thread name, a Cursor chat name, an Antigravity conversation title, a Pi session name),
+else by its first request. The Cursor
 app stores chat names on the computer it runs on, so the chats of a remote workspace keep their
 first request as the title.
 

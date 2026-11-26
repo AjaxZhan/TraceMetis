@@ -1,11 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { appendFile, mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { diskSize } from '@tracemetis/local-store';
 import type { Action, GoalSnapshot, TraceEvent } from '@tracemetis/runtime';
 import {
   extractSubagents,
   resolveSubagentLogs,
+  traceName,
   type ResolvedSubagent,
 } from '@tracemetis/trajectory';
 import {
@@ -756,7 +757,7 @@ export class Workbench implements WebHost {
       title:
         entry?.title ??
         record.title ??
-        basename(record.source ?? files?.manifest?.sourcePath ?? record.directory),
+        traceName(record.source ?? files?.manifest?.sourcePath ?? record.directory),
       ...(record.session ? { session: record.session } : {}),
       createdAt: record.createdAt,
       ...(files?.updatedAt ? { updatedAt: files.updatedAt } : {}),
@@ -952,7 +953,7 @@ export class Workbench implements WebHost {
     const started: AnalysisSummary[] = [];
     for (const entry of entries) {
       const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
-      const name = `${stamp}-${slug(entry.title ?? basename(entry.path))}-${randomBytes(2).toString('hex')}`;
+      const name = `${stamp}-${slug(entry.title ?? traceName(entry.path))}-${randomBytes(2).toString('hex')}`;
       const directory = join(this.options.workDirectory, 'analyses', name);
       const record: AnalysisRecord = {
         id: analysisId(directory),

@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
+  AntigravityAdapter,
   AnyAgent,
   ClaudeAdapter,
   CodeBuddyAdapter,
@@ -25,7 +26,7 @@ import type {
 import { claudeAdapter } from './claude.js';
 import { codebuddyAdapter } from './codebuddy.js';
 
-export type AgentClient = 'claude' | 'codex' | 'pi' | 'cursor' | 'codebuddy';
+export type AgentClient = 'claude' | 'codex' | 'pi' | 'cursor' | 'codebuddy' | 'antigravity';
 export type { ModelChoice };
 export type Services = Record<string, LlmServiceConfig>;
 
@@ -60,6 +61,7 @@ export function validateServiceBindings(
       new PiAdapter(),
       new CursorAdapter(),
       new CodeBuddyAdapter(),
+      new AntigravityAdapter(),
     ],
   });
   const available = runtime.modelServices();
@@ -85,6 +87,7 @@ export async function listAgentModels(
     pi: () => new PiAdapter(),
     cursor: () => new CursorAdapter(options.cursorModels ? { models: options.cursorModels } : {}),
     codebuddy: () => codebuddyAdapter(),
+    antigravity: () => new AntigravityAdapter(),
   };
   const chosen = adapters[client]();
   if (!chosen.listModels) throw new Error(`${client} cannot list its models`);
@@ -134,6 +137,11 @@ function failureReason(
   maxOutputTokens: number,
   invalidUsage: boolean,
 ): NonNullable<AgentCall['failure']> {
+  if (client === 'antigravity' && error && /authentication required|not signed in/i.test(error))
+    return {
+      code: 'authentication-required',
+      message: 'Antigravity is not signed in. Run agy once and sign in with your Google account.',
+    };
   // Claude's SDK marks authentication messages as assistant output, then reports only
   // "Claude returned an API error.". Match known markers without echoing that output.
   if (client === 'claude' && error === 'Claude returned an API error.') {
@@ -181,6 +189,12 @@ function failureReason(
     message: 'The SDK backend failed; inspect the private session journal for its diagnostic.',
   };
 }
+
+/** Where a backend keeps its native session ID in the AnyAgent session state, when not `sessionId`. */
+const NATIVE_ID: Partial<Record<AgentClient, string>> = {
+  codex: 'threadId',
+  antigravity: 'conversationId',
+};
 
 export interface ProviderOptions {
   /** Root for AnyAgent records and workspaces; native configuration remains with the user. */
@@ -244,6 +258,9 @@ export class AnyAgentModelProvider implements ModelProvider {
       pi: () => new PiAdapter(),
       cursor: () => new CursorAdapter(),
       codebuddy: () => codebuddyAdapter(undefined, effort),
+      // Antigravity model names carry their effort; only an effort set for the stage is passed.
+      antigravity: () =>
+        new AntigravityAdapter(this.options.effort ? { effort: this.options.effort } : {}),
     };
     const runtime = new AnyAgent({
       adapters: [typeof adapter === 'function' ? adapter(effort) : (adapter ?? adapters[client]())],
@@ -378,7 +395,7 @@ export class AnyAgentModelProvider implements ModelProvider {
       const validUsage = [inputTokens, outputTokens].every(
         (v) => Number.isSafeInteger(v) && v! >= 0,
       );
-      const nativeId = current.agent.snapshot.state[client === 'codex' ? 'threadId' : 'sessionId'];
+      const nativeId = current.agent.snapshot.state[NATIVE_ID[client] ?? 'sessionId'];
       const call: AgentCall = {
         client,
         sessionId: result.sessionId,

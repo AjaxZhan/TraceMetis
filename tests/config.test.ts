@@ -149,7 +149,7 @@ test('the scan range is days, an action threshold and agents over the defaults',
   assert.deepEqual(scanOf(await readConfig(file)), {
     days: 30,
     moreActionsThan: 1,
-    agents: ['claude-code', 'codex', 'cursor', 'workbuddy'],
+    agents: ['claude-code', 'codex', 'cursor', 'workbuddy', 'antigravity', 'pi'],
   });
   assert.equal((await config('scan.days', '7')).code, 0);
   assert.equal((await config('scan.moreActionsThan', '0')).code, 0);
@@ -171,7 +171,7 @@ test('the scan range is days, an action threshold and agents over the defaults',
     agents: ['claude-code', 'codex'],
   });
   assert.equal((await config('unset', 'scan.agents')).code, 0);
-  assert.equal(scanOf(await readConfig(file)).agents.length, 4);
+  assert.equal(scanOf(await readConfig(file)).agents.length, 6);
   await writeFile(file, '{"scan":{"agents":["emacs"]}}');
   assert.equal((await config('list')).code, 1);
 });

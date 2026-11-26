@@ -1,6 +1,7 @@
 import { open, readFile, readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { Action, TraceEvent } from '@tracemetis/core';
+import { antigravityNotice, antigravityRequest, TRANSCRIPT_PATH } from './antigravity-log.js';
 import type { TrajectoryFormat } from './checkpoint.js';
 import { cursorQuery, messageTexts, originFile, sideChatStart } from './cursor-log.js';
 import { contentText, object, record, string, toolArguments, type JsonObject } from './json.js';
@@ -371,11 +372,47 @@ export function extractSubagents(
           ...(prompt ? { prompt } : {}),
           ...(report ? { report } : {}),
         });
+        continue;
+      }
+
+      // 3. Antigravity `invoke_subagent`: the subagent runs as a conversation of its own, named
+      //    in the call's result, and reports back in messages from that conversation.
+      if (name === 'invoke_subagent') {
+        const args = object(payload.input) ? payload.input : {};
+        const agentType = string(args.TypeName);
+        const prompt = string(args.Prompt);
+        const model = string(args.Model);
+        const res = ev.toolCallId
+          ? resultByCall.get(`${ev.sessionId}\0${ev.agentId}\0${ev.toolCallId}`)
+          : undefined;
+        const conversation = res?.text
+          ? /"conversationId":\s*"([^"]+)"/u.exec(res.text)?.[1]
+          : undefined;
+        const matching = conversation
+          ? reports.filter((r) => !r.used && r.actionIndex > actionIndex && r.who === conversation)
+          : [];
+        for (const r of matching) r.used = true;
+        const last = matching.at(-1);
+        const failed = object(res?.payload) && res.payload.isError === true;
+        list.push({
+          id: `sa-${list.length + 1}`,
+          actionIndex,
+          ...(last ? { reportActionIndex: last.actionIndex } : {}),
+          ...(agentType ? { agentType } : {}),
+          description:
+            string(args.Role) ??
+            (prompt ? firstMeaningfulLine(prompt) : (agentType ?? 'Subagent task')),
+          ...(conversation ? { nativeAgentId: conversation } : {}),
+          ...(model ? { model } : {}),
+          status: failed ? 'failed' : last ? 'completed' : 'running',
+          ...(prompt ? { prompt } : {}),
+          ...(last?.text ? { report: last.text } : {}),
+        });
       }
     }
   });
 
-  // 3. Any unmatched `AgentReport` (e.g. a log slice that started after the spawn)
+  // 4. Any unmatched `AgentReport` (e.g. a log slice that started after the spawn)
   for (const r of reports) {
     if (r.used) continue;
     list.push({
@@ -468,9 +505,19 @@ async function probeChildLog(format: TrajectoryFormat, path: string): Promise<Ch
     const stem = basename(path, '.jsonl');
     const agentFileMatch = /^agent-(.+)$/u.exec(stem);
     if (agentFileMatch) nativeId = agentFileMatch[1];
+    // An Antigravity conversation is named by the folder its transcript is in.
+    if (format === 'antigravity') nativeId = basename(dirname(dirname(dirname(path))));
 
     for (const row of headRows) {
-      if (format === 'claude-code') {
+      if (format === 'antigravity') {
+        if (firstPrompt) break;
+        const content = typeof row.content === 'string' ? row.content : '';
+        if (row.type === 'USER_INPUT') firstPrompt = antigravityRequest(content).request;
+        else if (row.type === 'SYSTEM_MESSAGE') {
+          const notice = antigravityNotice(content);
+          if (notice.kind === 'message') firstPrompt = notice.text;
+        }
+      } else if (format === 'claude-code') {
         sessionId ??= string(row.sessionId);
         nativeId ??= string(row.agentId);
         if (!firstPrompt && row.type === 'user' && object(row.message)) {
@@ -522,7 +569,13 @@ async function probeChildLog(format: TrajectoryFormat, path: string): Promise<Ch
 
     for (let i = tailRows.length - 1; i >= 0; i--) {
       const row = tailRows[i]!;
-      if (format === 'claude-code' && row.type === 'assistant' && object(row.message)) {
+      if (format === 'antigravity' && row.type === 'PLANNER_RESPONSE') {
+        const text = typeof row.content === 'string' ? row.content.trim() : '';
+        if (text) {
+          lastReply = text;
+          break;
+        }
+      } else if (format === 'claude-code' && row.type === 'assistant' && object(row.message)) {
         const text = contentText(row.message.content)?.trim();
         if (text) {
           lastReply = text;
@@ -613,6 +666,11 @@ export async function resolveSubagentLogs(
     for (const p of await listJsonl(join(dir, 'subagents'))) candidates.add(p);
   } else if (format === 'codex') {
     for (const p of await listJsonl(dir, 'rollout-')) if (p !== original) candidates.add(p);
+  } else if (format === 'antigravity') {
+    // Subagents are conversations beside the parent's, in the same `brain` folder.
+    const brain = dirname(dirname(dirname(dir)));
+    for (const sa of subagents)
+      if (sa.nativeAgentId) candidates.add(join(brain, sa.nativeAgentId, ...TRANSCRIPT_PATH));
   }
 
   if (!candidates.size) return [...subagents];

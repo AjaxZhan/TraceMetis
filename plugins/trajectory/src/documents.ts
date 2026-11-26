@@ -484,6 +484,24 @@ const commandOutput = (text: string) => {
   return m ? text.slice(m[0].length) : text;
 };
 
+/** Antigravity reports the exit code above a command's output. */
+const antigravityCommandOutput = (text: string) =>
+  text.replace(/^Command exited with code -?\d+\.\r?\n(?:\r?\nCommand output:\r?\n)?/u, '');
+
+/** Antigravity shows the lines it read as `12: text`, below the range they come from. */
+function antigravityRead(text: string) {
+  const body = text.replace(/^Showing lines \d+-\d+ of \d+\r?\n/u, '');
+  const sample = lines(body).slice(0, 10);
+  const numbered = sample.filter((l) => /^\d+: /u.test(l)).length;
+  return sample.length && numbered >= Math.ceil(sample.length / 2)
+    ? body.replace(/^\d+: /gmu, '')
+    : body;
+}
+
+/** Pi ends a partial read with a note in brackets on where to continue. */
+const piRead = (text: string) =>
+  text.replace(/\n\n\[(?:Showing lines \d+-\d+ of \d+|\d+ more lines in file)[^\]\n]*\]\s*$/u, '');
+
 // ---------- facts ----------
 
 interface Call {
@@ -496,9 +514,9 @@ interface Call {
 
 /**
  * Files written and read by each action, outlines of the documents it wrote or read, and
- * document snapshots, rebuilt from Claude Code, Codex and Cursor tool calls. Cursor logs no
- * tool output, so its reads list files without their contents. `root` makes paths under
- * the agent's working directory relative.
+ * document snapshots, rebuilt from Claude Code, Codex, Cursor, WorkBuddy, Antigravity and Pi
+ * tool calls. Cursor logs no tool output, so its reads list files without their contents.
+ * `root` makes paths under the agent's working directory relative.
  */
 /** Characters of a non-Codex tool output kept before a document is rebuilt from it. */
 const OUTPUT_LIMIT = 50_000;
@@ -547,7 +565,7 @@ export function documentFacts(
       const input: JsonObject = object(call.input) ? call.input : {};
       const out = call.failed ? '' : (call.outputText ?? '');
       const cut = out.length > OUTPUT_LIMIT ? Array.from(out).slice(0, OUTPUT_LIMIT).join('') : out;
-      const shell = (script: string, codex: boolean) => {
+      const shell = (script: string, codex: boolean, output = codex ? commandOutput(out) : cut) => {
         const r = bashReads(script).map(rel);
         writes.push(...bashWrites(script).map(rel));
         reads.push(...r);
@@ -556,7 +574,7 @@ export function documentFacts(
         if (call.failed) return;
         for (const [p, body] of python) note(tracker.write(n, p, body));
         for (const [p, body] of heredocWrites(script)) note(tracker.write(n, p, body));
-        if (r.length && out) note(tracker.read(n, r, codex ? commandOutput(out) : cut));
+        if (r.length && output) note(tracker.read(n, r, output));
       };
       const patch = (text: string) => {
         writes.push(...patchWrites(text, root));
@@ -625,6 +643,62 @@ export function documentFacts(
         case 'command_execution':
           shell(shellScript(call.input), true);
           break;
+        // Antigravity names its file inputs `Path`.
+        case 'run_command':
+          shell(string(input.CommandLine) ?? '', false, antigravityCommandOutput(cut));
+          break;
+        case 'read_file': {
+          const file = string(input.Path);
+          if (!file) break;
+          reads.push(rel(file));
+          if (out) note(tracker.read(n, [file], antigravityRead(cut)));
+          break;
+        }
+        case 'write_file': {
+          const file = string(input.Path);
+          if (!file) break;
+          writes.push(rel(file));
+          if (!call.failed && typeof input.Content === 'string')
+            note(tracker.write(n, file, input.Content));
+          break;
+        }
+        case 'edit_file': {
+          const file = string(input.Path);
+          if (!file) break;
+          writes.push(rel(file));
+          if (!call.failed && typeof input.Replacement === 'string')
+            note(tracker.replace(n, file, string(input.Target) ?? '', input.Replacement));
+          break;
+        }
+        // Pi's tools are lowercase and name the file `path`.
+        case 'bash':
+          shell(string(input.command) ?? '', false);
+          break;
+        case 'read':
+          if (path) {
+            reads.push(rel(path));
+            if (out) note(tracker.read(n, [path], piRead(cut)));
+          }
+          break;
+        case 'write':
+          if (!path) break;
+          writes.push(rel(path));
+          if (!call.failed && typeof input.content === 'string')
+            note(tracker.write(n, path, input.content));
+          break;
+        case 'edit': {
+          if (!path) break;
+          writes.push(rel(path));
+          if (call.failed) break;
+          const edits = Array.isArray(input.edits) ? input.edits : [input];
+          let outline = '';
+          for (const edit of edits)
+            if (object(edit) && typeof edit.newText === 'string')
+              outline =
+                tracker.replace(n, path, string(edit.oldText) ?? '', edit.newText) || outline;
+          note(outline);
+          break;
+        }
         case 'apply_patch':
           patch(
             typeof call.input === 'string'
