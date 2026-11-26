@@ -2057,8 +2057,7 @@ button.tile:hover {
 
 /* The hosts' addresses are longer than the field; the list takes the room they need. */
 .target-picker .combo-list {
-  right: auto;
-  min-width: 100%;
+  min-width: var(--combo-width);
   width: max-content;
   max-width: min(480px, calc(100vw - 32px));
 }
@@ -6528,11 +6527,9 @@ body.static .page.page-analysis {
 }
 
 .combo-list {
-  position: absolute;
+  position: fixed;
   z-index: 30;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
+  width: var(--combo-width);
   max-height: 260px;
   overflow-y: auto;
   margin: 0;

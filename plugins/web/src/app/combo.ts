@@ -1,6 +1,9 @@
 import { h, replace } from './dom.js';
 
 const SHOWN = 300;
+const LIST_GAP = 4;
+const LIST_MARGIN = 8;
+const LIST_MAX = 260;
 
 /** A suggestion, with an optional note shown after it, such as a display name. */
 export type ComboOption = string | { readonly value: string; readonly note?: string };
@@ -92,9 +95,29 @@ export function combo(
       li.setAttribute('aria-selected', String(i === active));
       if (i === active) li.scrollIntoView({ block: 'nearest' });
     });
+  /**
+   * The list is fixed to the window under the field, as a dialog clips what passes its edges;
+   * it opens upward when there is more room above, and a list wider than the field stays in the
+   * window.
+   */
+  const place = () => {
+    if (list.hidden) return;
+    const box = wrap.getBoundingClientRect();
+    const below = innerHeight - box.bottom - LIST_GAP - LIST_MARGIN;
+    const above = box.top - LIST_GAP - LIST_MARGIN;
+    const up = below < Math.min(LIST_MAX, list.scrollHeight) && above > below;
+    list.style.setProperty('--combo-width', `${box.width}px`);
+    list.style.maxHeight = `${Math.max(0, Math.min(LIST_MAX, up ? above : below))}px`;
+    list.style.top = up ? '' : `${box.bottom + LIST_GAP}px`;
+    list.style.bottom = up ? `${innerHeight - box.top + LIST_GAP}px` : '';
+    const right = innerWidth - list.offsetWidth - LIST_MARGIN;
+    list.style.left = `${Math.max(LIST_MARGIN, Math.min(box.left, right))}px`;
+  };
   const close = () => {
     list.hidden = true;
     input.setAttribute('aria-expanded', 'false');
+    removeEventListener('resize', place);
+    document.removeEventListener('scroll', place, true);
   };
   const pick = (value: string) => {
     picking = true;
@@ -184,6 +207,9 @@ export function combo(
     render();
     list.hidden = false;
     input.setAttribute('aria-expanded', 'true');
+    addEventListener('resize', place);
+    document.addEventListener('scroll', place, true);
+    place();
   };
 
   const toggle = h(
@@ -262,6 +288,7 @@ export function combo(
       items = filter(!filtered);
       active = Math.min(keep, reachable() - 1);
       render();
+      place();
     }
   };
   update(choices, action);
