@@ -1088,3 +1088,150 @@ test('logins and providers are checked once at start, then follow model calls un
   assert.equal((await states())['provider:gw'], undefined);
   assert.equal(probed.length, 7);
 });
+
+test('a missing agent offers its install command, and installing it checks it again', async (t) => {
+  const root = await temporary(t);
+  let installed = false;
+  let failing = true;
+  const runs: string[] = [];
+  const workbench = await Workbench.open({
+    workDirectory: join(root, 'work'),
+    configPath: join(root, 'config.json'),
+    version: 'test',
+    mode: 'service',
+    health: {
+      async agent(client) {
+        return client === 'codex' && !installed
+          ? { state: 'missing', detail: 'The codex command is not installed' }
+          : { state: 'ok', detail: 'Logged in' };
+      },
+      async provider() {
+        return { state: 'ok', detail: 'Reachable' };
+      },
+      installCommand: (client) => (client === 'codex' ? 'npm install -g @openai/codex' : undefined),
+      async install(client) {
+        runs.push(client);
+        if (failing) throw new Error('npm install -g @openai/codex failed: EACCES');
+        installed = true;
+      },
+    },
+  });
+  t.after(() => workbench.close());
+  const codex = async () =>
+    (await workbench.checkHealth({ kind: 'agent', id: 'codex' })).find((e) => e.id === 'codex')!;
+  const before = await codex();
+  assert.deepEqual([before.state, before.install], ['missing', 'npm install -g @openai/codex']);
+  assert.equal((await workbench.state()).health.find((e) => e.id === 'claude')!.install, undefined);
+
+  await assert.rejects(workbench.installAgent('codex'), /EACCES/);
+  const failed = (await workbench.state()).health.find((e) => e.id === 'codex')!;
+  assert.deepEqual(
+    [failed.state, failed.detail],
+    ['missing', 'npm install -g @openai/codex failed: EACCES'],
+  );
+
+  failing = false;
+  const after = (await workbench.installAgent('codex')).find((e) => e.id === 'codex')!;
+  assert.deepEqual([after.state, after.install], ['ok', undefined]);
+  assert.deepEqual(runs, ['codex', 'codex']);
+  await assert.rejects(workbench.installAgent('cursor'), /cannot install cursor/);
+  await assert.rejects(workbench.installAgent('nope'), /Unknown agent/);
+});
+
+test('an agent that is not logged in offers a browser sign-in, then is checked again', async (t) => {
+  const root = await temporary(t);
+  let signedIn = false;
+  let finish: (() => void) | undefined;
+  const workbench = await Workbench.open({
+    workDirectory: join(root, 'work'),
+    configPath: join(root, 'config.json'),
+    version: 'test',
+    mode: 'service',
+    health: {
+      async agent(client) {
+        return client === 'cursor' && !signedIn
+          ? { state: 'down', detail: 'Not signed in' }
+          : { state: 'ok', detail: 'Logged in' };
+      },
+      async provider() {
+        return { state: 'ok', detail: 'Reachable' };
+      },
+      loginCommand: (client) => (client === 'cursor' ? 'npx agent-sdk login' : undefined),
+      logIn: (_client, onSignInUrl) =>
+        new Promise<void>((resolve) => {
+          onSignInUrl('https://cursor.com/loginDeepControl?challenge=x');
+          finish = () => {
+            signedIn = true;
+            resolve();
+          };
+        }),
+    },
+  });
+  t.after(() => workbench.close());
+  const cursor = async () => (await workbench.state()).health.find((e) => e.id === 'cursor')!;
+  await workbench.checkHealth({ kind: 'agent', id: 'cursor' });
+  assert.equal((await cursor()).login, 'npx agent-sdk login');
+
+  const done = workbench.logInAgent('cursor');
+  const waiting = await cursor();
+  assert.deepEqual(
+    [waiting.state, waiting.signInUrl],
+    ['signing-in', 'https://cursor.com/loginDeepControl?challenge=x'],
+  );
+  await workbench.checkHealth();
+  assert.equal((await cursor()).state, 'signing-in', 'checks wait for the sign-in');
+
+  finish!();
+  const after = (await done).find((e) => e.id === 'cursor')!;
+  assert.deepEqual([after.state, after.login, after.signInUrl], ['ok', undefined, undefined]);
+  await assert.rejects(workbench.logInAgent('antigravity'), /cannot log in to antigravity/);
+});
+
+test('a waiting sign-in can be cancelled, and one out of time gives up quietly', async (t) => {
+  const root = await temporary(t);
+  let ending: 'abort' | 'timeout' = 'abort';
+  const workbench = await Workbench.open({
+    workDirectory: join(root, 'work'),
+    configPath: join(root, 'config.json'),
+    version: 'test',
+    mode: 'service',
+    health: {
+      async agent(client) {
+        return client === 'codex'
+          ? { state: 'down', detail: 'Not logged in' }
+          : { state: 'ok', detail: 'Logged in' };
+      },
+      async provider() {
+        return { state: 'ok', detail: 'Reachable' };
+      },
+      loginCommand: (client) => (client === 'codex' ? 'codex login' : undefined),
+      logIn: (_client, _onSignInUrl, signal) =>
+        new Promise<void>((_resolve, reject) => {
+          const end = (name: string) =>
+            reject(Object.assign(new Error('codex login ended'), { name }));
+          if (ending === 'timeout') setTimeout(() => end('TimeoutError'), 10);
+          signal.addEventListener('abort', () => end('AbortError'));
+        }),
+    },
+  });
+  t.after(() => workbench.close());
+  const codex = async () => (await workbench.state()).health.find((e) => e.id === 'codex')!;
+  await workbench.checkHealth({ kind: 'agent', id: 'codex' });
+
+  const waiting = workbench.logInAgent('codex');
+  assert.equal((await codex()).state, 'signing-in');
+  await workbench.cancelAgentAction('codex');
+  await waiting;
+  const cancelled = await codex();
+  assert.deepEqual(
+    [cancelled.state, cancelled.detail, cancelled.login],
+    ['down', 'Sign-in cancelled', 'codex login'],
+  );
+
+  ending = 'timeout';
+  await workbench.logInAgent('codex');
+  assert.deepEqual(
+    [(await codex()).state, (await codex()).detail],
+    ['down', 'Sign-in timed out; log in again when you are ready'],
+  );
+});

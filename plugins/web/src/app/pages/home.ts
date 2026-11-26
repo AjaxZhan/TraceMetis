@@ -12,7 +12,7 @@ import {
 import { api } from '../api.js';
 import type { AppContext, Page } from '../app.js';
 import { h, modal, plural, relative, replace, stamp, toast } from '../dom.js';
-import { healthButton, recheck, recheckAll } from '../health.js';
+import { agentAction, healthButton, recheck, recheckAll } from '../health.js';
 import { icon } from '../icons.js';
 import { FORMAT_LOGOS, logo, type LogoName } from '../logos.js';
 import { addSession } from './add-session.js';
@@ -49,6 +49,8 @@ const SOURCES: Readonly<Record<AgentFormat, { readonly what: string; readonly re
   },
 };
 
+type Steps = readonly (readonly [step: string, command: string])[];
+
 /** Agents that can run analyses, by their configuration ids, and how to log in to each. */
 const ENGINES: Readonly<
   Record<
@@ -56,23 +58,32 @@ const ENGINES: Readonly<
     {
       readonly name: string;
       readonly logo: LogoName;
-      readonly login?: readonly (readonly [step: string, command: string])[];
+      readonly login?: Steps;
     }
   >
 > = {
   claude: {
     name: 'Claude Code',
     logo: 'claude-code',
-    login: [
-      ['Run', 'claude'],
-      ['Then type', '/login'],
-    ],
+    login: [['Run', 'claude auth login']],
   },
-  codex: { name: 'Codex', logo: 'codex', login: [['Run', 'codex login']] },
+  codex: {
+    name: 'Codex',
+    logo: 'codex',
+    login: [['Run', 'codex login']],
+  },
   pi: { name: 'Pi', logo: 'pi' },
-  cursor: { name: 'Cursor', logo: 'cursor', login: [['Run', 'npx agent-sdk login']] },
+  cursor: {
+    name: 'Cursor',
+    logo: 'cursor',
+    login: [['Run', 'npx agent-sdk login']],
+  },
   codebuddy: { name: 'CodeBuddy', logo: 'codebuddy' },
-  antigravity: { name: 'Antigravity', logo: 'antigravity', login: [['Run', 'agy']] },
+  antigravity: {
+    name: 'Antigravity',
+    logo: 'antigravity',
+    login: [['Run', 'agy']],
+  },
 };
 
 /** The folders a scan reads for `formats`, and where it keeps what it converts. */
@@ -176,17 +187,29 @@ function illustration(): SVGSVGElement {
   return svg;
 }
 
-/** The commands that log in to an agent, then a check that picks the login up. */
-function showLogin(
+/**
+ * The commands that install or log in to an agent, then a check that picks the result up.
+ * `failure` says why installing from the page did not work.
+ */
+function showSteps(
   entry: HealthEntry,
   name: string,
-  steps: NonNullable<(typeof ENGINES)[string]['login']>,
+  action: 'install' | 'login',
+  steps: Steps,
+  failure?: string,
 ) {
   const dialog = modal(
     h(
       'div',
       { class: 'login-help' },
-      h('p', { class: 'muted' }, `In a terminal on this computer:`),
+      failure && h('p', { class: 'login-failure' }, failure),
+      h(
+        'p',
+        { class: 'muted' },
+        failure
+          ? 'Run it yourself in a terminal on this computer:'
+          : 'In a terminal on this computer:',
+      ),
       h(
         'ol',
         { class: 'login-steps' },
@@ -195,7 +218,9 @@ function showLogin(
       h(
         'p',
         { class: 'muted small' },
-        'Once you are logged in, check again. The check reads the login on this computer and spends no tokens.',
+        action === 'install'
+          ? `Once ${name} is installed, check again, then log in if it asks you to. The check spends no tokens.`
+          : 'Once you are logged in, check again. The check reads the login on this computer and spends no tokens.',
       ),
       h(
         'div',
@@ -215,8 +240,62 @@ function showLogin(
         ),
       ),
     ),
-    { title: `Log in to ${name}` },
+    { title: action === 'install' ? `Install ${name}` : `Log in to ${name}` },
   );
+}
+
+/** Under an agent's name: what fixes it, run by the service when it can. */
+function engineAction(entry: HealthEntry, name: string, login: Steps | undefined) {
+  const button = (label: string, title: string, onclick: () => void, more = false) =>
+    h(
+      'button',
+      { type: 'button', class: 'home-link engine-help', title, onclick },
+      label,
+      more && icon('chevron-right'),
+    );
+  if (entry.state === 'missing' && entry.install) {
+    const command = entry.install;
+    return button('Install', `Install ${name} on this computer: ${command}`, () =>
+      agentAction(entry, 'install', (failure) =>
+        showSteps(entry, name, 'install', [['Run', command]], failure),
+      ),
+    );
+  }
+  if (entry.state === 'down' && entry.login) {
+    const steps = login ?? [['Run', entry.login]];
+    return button('Log in', `Sign in to ${name} in your browser: ${entry.login}`, () =>
+      agentAction(entry, 'login', (failure) => showSteps(entry, name, 'login', steps, failure)),
+    );
+  }
+  if (entry.state === 'down' && login)
+    return button(
+      'How to log in',
+      `How to log in to ${name}`,
+      () => showSteps(entry, name, 'login', login),
+      true,
+    );
+  if (entry.state === 'signing-in')
+    return h(
+      'span',
+      { class: 'engine-helps' },
+      entry.signInUrl &&
+        h(
+          'a',
+          {
+            class: 'home-link engine-help',
+            href: entry.signInUrl,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            title: 'Open the sign-in page again if the browser did not show it',
+          },
+          'Sign-in page',
+          icon('chevron-right'),
+        ),
+      button('Cancel', `Stop waiting for the ${name} sign-in`, () =>
+        agentAction(entry, 'cancel', (failure) => toast(failure, 'error')),
+      ),
+    );
+  return undefined;
 }
 
 function engineRow(option: ConfigOption, entry: HealthEntry | undefined): HTMLElement {
@@ -230,7 +309,12 @@ function engineRow(option: ConfigOption, entry: HealthEntry | undefined): HTMLEl
       { class: 'engine-badge' },
       known ? logo(known.logo) : option.id.slice(0, 2).toUpperCase(),
     ),
-    h('span', { class: 'engine-text' }, h('span', { class: 'engine-name' }, name)),
+    h(
+      'span',
+      { class: 'engine-text' },
+      h('span', { class: 'engine-name' }, name),
+      entry && engineAction(entry, name, known?.login),
+    ),
     h(
       'span',
       { class: 'engine-status' },
@@ -245,18 +329,6 @@ function engineRow(option: ConfigOption, entry: HealthEntry | undefined): HTMLEl
             },
             'No login check',
           ),
-      entry?.state === 'down' &&
-        known?.login &&
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'home-link',
-            title: `How to log in to ${name}`,
-            onclick: () => showLogin(entry, name, known.login!),
-          },
-          'Log in',
-        ),
     ),
   );
 }
