@@ -3918,6 +3918,8 @@ html:has(dialog.modal[open]) {
   position: absolute;
   inset: 0;
   overflow: auto;
+  /* fitSizer() sizes the content from clientWidth; a vertical scrollbar that comes and goes would feed back into it. */
+  scrollbar-gutter: stable;
   outline: none;
   background-color: var(--bg);
   background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px);
