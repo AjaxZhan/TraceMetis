@@ -14,6 +14,7 @@ import {
   HostError,
   viewAnalysis,
   type ActionDetail,
+  type AgentActionOptions,
   type AgentChoices,
   type AgentFormat,
   type AgentSetting,
@@ -474,7 +475,11 @@ export class Workbench implements WebHost {
     const before = this.health.get(key);
     const next: HealthEntry = { kind: target.kind, id: target.id, ...change };
     this.health.set(key, next);
-    if (before?.state !== next.state || before.detail !== next.detail)
+    if (
+      before?.state !== next.state ||
+      before.detail !== next.detail ||
+      before.failed !== next.failed
+    )
       this.emit({ type: 'health', health: this.healthList() });
   }
 
@@ -549,12 +554,12 @@ export class Workbench implements WebHost {
     return this.healthList();
   }
 
-  installAgent(id: string): Promise<readonly HealthEntry[]> {
-    return this.agentAction(id, 'install');
+  installAgent(id: string, options?: AgentActionOptions): Promise<readonly HealthEntry[]> {
+    return this.agentAction(id, 'install', options);
   }
 
-  logInAgent(id: string): Promise<readonly HealthEntry[]> {
-    return this.agentAction(id, 'login');
+  logInAgent(id: string, options?: AgentActionOptions): Promise<readonly HealthEntry[]> {
+    return this.agentAction(id, 'login', options);
   }
 
   /** Stops a browser sign-in that is still waiting; the agent shows as not logged in. */
@@ -574,6 +579,7 @@ export class Workbench implements WebHost {
   private async agentAction(
     id: string,
     action: 'install' | 'login',
+    options: AgentActionOptions = {},
   ): Promise<readonly HealthEntry[]> {
     this.requireLibrary();
     if (!HEALTH_AGENTS.includes(id as HealthAgent)) throw new HostError('Unknown agent ' + id);
@@ -588,7 +594,7 @@ export class Workbench implements WebHost {
           : `TraceMetis cannot log in to ${id}; log in yourself`,
       );
     const running = this.actions.get(id);
-    if (running) return running.job;
+    if (running) return options.background ? this.healthList() : running.job;
     const target: HealthTarget = { kind: 'agent', id };
     const keep = install ? { install: command } : { login: command };
     const controller = new AbortController();
@@ -632,6 +638,7 @@ export class Workbench implements WebHost {
             checkedAt: new Date().toISOString(),
             source: 'check',
             ...keep,
+            ...(gaveUp ? {} : { failed: action }),
           });
         if (gaveUp) return this.healthList();
         throw new HostError(message);
@@ -644,7 +651,9 @@ export class Workbench implements WebHost {
       return this.checkHealth(target);
     })().finally(() => this.actions.delete(id));
     this.actions.set(id, { job, controller, action });
-    return job;
+    if (!options.background) return job;
+    job.catch(() => {});
+    return this.healthList();
   }
 
   /**

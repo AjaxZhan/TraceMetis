@@ -4,7 +4,7 @@ export {
   type WebServer,
   type WebServerOptions,
 } from './server/server.js';
-export { HostError, type HostEvent, type WebHost } from './server/host.js';
+export { HostError, type AgentActionOptions, type HostEvent, type WebHost } from './server/host.js';
 export {
   renderExport,
   renderStaticPage,

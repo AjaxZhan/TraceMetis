@@ -306,5 +306,11 @@ TRACEMETIS_DEBUG_BUNDLE=1 node plugins/web/scripts/bundle.mjs  # unminified
 
 `src/app/**` runs in the browser and is checked by `tsconfig.app.json`; it must not import
 Node modules (the bundle fails if it does). `src/shared/**` is used on both sides.
-`src/server/**` and `src/export.ts` run in Node. Tests: `tests/web.test.ts` (codec, page,
+`src/server/**` and `src/export.ts` run in Node. `src/app/streams-worker.ts` is bundled on its
+own as `dist/browser/streams.js`, a shared worker that holds one connection per event stream
+for all pages of the service in a browser: a browser opens at most six connections to the
+service, and streams held by each page would leave the pages' requests waiting. `app.js` names
+the worker with its digest, so pages of a new build start their own; where shared workers are
+missing, each page opens its streams itself. Installs and sign-ins answer at once and report
+how they end in `health` events, so they hold no connection either. Tests: `tests/web.test.ts` (codec, page,
 server rules) and the service flows in `tests/analysis.test.ts` and `tests/workbench.test.ts`.

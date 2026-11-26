@@ -175,6 +175,8 @@ export interface HealthEntry extends HealthTarget {
   readonly login?: string;
   /** The sign-in page a running login opened, in case the browser did not show it. */
   readonly signInUrl?: string;
+  /** The install or sign-in the service ran for it failed; `detail` says why. */
+  readonly failed?: 'install' | 'login';
 }
 
 export type AnalysisMode = 'complete' | 'live';

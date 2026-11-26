@@ -33,8 +33,8 @@ Before publication, confirm namespace ownership, define the compatibility policy
 packed dependency packages in a clean directory, and test the CLI there. Releases should pin the workspace dependency versions and
 publish dependencies before the CLI. Publishing remains a deliberate release step.
 
-The `@tracemetis/web` package ships the prebuilt browser bundle (`dist/browser/app.js`,
-built by `npm run build`) and its `assets/` styles. The bundle has no browser runtime
+The `@tracemetis/web` package ships the prebuilt browser bundle (`dist/browser/app.js` and
+the stream worker `dist/browser/streams.js`, built by `npm run build`) and its `assets/` styles. The bundle has no browser runtime
 dependencies; esbuild is a build-time development dependency only. It keeps the `/*!`
 license comments of the bundled icons, so `app.js` and every exported page carry them. The service binds
 to loopback and needs no network access. Its implementation stays outside the data

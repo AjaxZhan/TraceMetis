@@ -43,6 +43,10 @@ export class HostError extends Error {
 
 export type HostEvent = ServiceEvent | { readonly type: 'analysis'; readonly id: string };
 
+export interface AgentActionOptions {
+  readonly background?: boolean;
+}
+
 /**
  * Everything the web service needs from the application. The server owns HTTP, access
  * control and streaming; the host owns files, conversion and analysis runs.
@@ -106,10 +110,13 @@ export interface WebHost {
   testAgents(request: AgentTestRequest): Promise<AgentTestResult>;
   /** Checks one agent login or provider, or all of them, and returns every entry. */
   checkHealth(target?: HealthTarget): Promise<readonly HealthEntry[]>;
-  /** Runs the install command of a missing agent, then checks it again. */
-  installAgent?(id: string): Promise<readonly HealthEntry[]>;
-  /** Runs the browser sign-in of an agent until it ends, then checks it again. */
-  logInAgent?(id: string): Promise<readonly HealthEntry[]>;
+  /**
+   * Runs the install command of a missing agent, then checks it again. With `background`, it
+   * resolves once the command runs: progress, the check and a failure arrive as `health` events.
+   */
+  installAgent?(id: string, options?: AgentActionOptions): Promise<readonly HealthEntry[]>;
+  /** Runs the browser sign-in of an agent until it ends, then checks it again; as `installAgent`. */
+  logInAgent?(id: string, options?: AgentActionOptions): Promise<readonly HealthEntry[]>;
   /** Stops a browser sign-in that is still waiting. */
   cancelAgentAction?(id: string): Promise<readonly HealthEntry[]>;
   /** `analysis` events say that committed state may have changed; the server rereads it. */

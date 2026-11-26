@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 export interface AppAssets {
   readonly script: string;
   readonly style: string;
+  /** The shared worker the service's pages receive their event streams through. */
+  readonly streams: string;
 }
 
 const faviconSvg =
@@ -23,8 +25,9 @@ export function appAssets(): Promise<AppAssets> {
   loaded ??= Promise.all([
     readFile(new URL('./browser/app.js', import.meta.url), 'utf8'),
     readFile(new URL('../assets/app.css', import.meta.url), 'utf8'),
+    readFile(new URL('./browser/streams.js', import.meta.url), 'utf8'),
   ]).then(
-    ([script, style]) => ({ script, style }),
+    ([script, style, streams]) => ({ script, style, streams }),
     (error: unknown) => {
       loaded = undefined;
       throw new Error(

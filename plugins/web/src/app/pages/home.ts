@@ -246,7 +246,7 @@ function showSteps(
 }
 
 /** Under an agent's name: what fixes it, run by the service when it can. */
-function engineAction(entry: HealthEntry, name: string, login: Steps | undefined) {
+function engineAction(ctx: AppContext, entry: HealthEntry, name: string, login: Steps | undefined) {
   const button = (label: string, title: string, onclick: () => void, more = false) =>
     h(
       'button',
@@ -257,7 +257,7 @@ function engineAction(entry: HealthEntry, name: string, login: Steps | undefined
   if (entry.state === 'missing' && entry.install) {
     const command = entry.install;
     return button('Install', `Install ${name} on this computer: ${command}`, () =>
-      agentAction(entry, 'install', (failure) =>
+      agentAction(ctx, entry, 'install', (failure) =>
         showSteps(entry, name, 'install', [['Run', command]], failure),
       ),
     );
@@ -265,7 +265,9 @@ function engineAction(entry: HealthEntry, name: string, login: Steps | undefined
   if (entry.state === 'down' && entry.login) {
     const steps = login ?? [['Run', entry.login]];
     return button('Log in', `Sign in to ${name} in your browser: ${entry.login}`, () =>
-      agentAction(entry, 'login', (failure) => showSteps(entry, name, 'login', steps, failure)),
+      agentAction(ctx, entry, 'login', (failure) =>
+        showSteps(entry, name, 'login', steps, failure),
+      ),
     );
   }
   if (entry.state === 'down' && login)
@@ -293,13 +295,17 @@ function engineAction(entry: HealthEntry, name: string, login: Steps | undefined
           icon('chevron-right'),
         ),
       button('Cancel', `Stop waiting for the ${name} sign-in`, () =>
-        agentAction(entry, 'cancel', (failure) => toast(failure, 'error')),
+        agentAction(ctx, entry, 'cancel', (failure) => toast(failure, 'error')),
       ),
     );
   return undefined;
 }
 
-function engineRow(option: ConfigOption, entry: HealthEntry | undefined): HTMLElement {
+function engineRow(
+  ctx: AppContext,
+  option: ConfigOption,
+  entry: HealthEntry | undefined,
+): HTMLElement {
   const known = ENGINES[option.id];
   const name = known?.name ?? option.label;
   return h(
@@ -314,7 +320,7 @@ function engineRow(option: ConfigOption, entry: HealthEntry | undefined): HTMLEl
       'span',
       { class: 'engine-text' },
       h('span', { class: 'engine-name' }, name),
-      entry && engineAction(entry, name, known?.login),
+      entry && engineAction(ctx, entry, name, known?.login),
     ),
     h(
       'span',
@@ -600,6 +606,7 @@ export const homePage: Page = (container, ctx) => {
       engineList,
       agents.map((a) =>
         engineRow(
+          ctx,
           a,
           health.find((e) => e.kind === 'agent' && e.id === a.id),
         ),

@@ -1,3 +1,5 @@
+import { openStream } from './streams.js';
+
 /** `status` is 0 when the service did not answer at all. */
 export class ApiError extends Error {
   constructor(
@@ -65,59 +67,46 @@ export const api = {
   delete: <T>(path: string) => request<T>('DELETE', path),
 };
 
-/** Asks the service whether it answers and still accepts this page. */
-export async function probe(): Promise<Connection> {
+async function reach(): Promise<Connection> {
   try {
     const response = await fetch('/api/state', { credentials: 'same-origin', cache: 'no-store' });
-    if (response.status === 401) {
-      denied();
-      return 'unauthorized';
-    }
-    return 'open';
+    return response.status === 401 ? 'unauthorized' : 'open';
   } catch {
     return 'offline';
   }
 }
 
-/** Server-sent events with reconnection. Returns a function that closes the stream. */
+/** Asks the service whether it answers and still accepts this page. */
+export async function probe(): Promise<Connection> {
+  const connection = await reach();
+  if (connection === 'unauthorized') denied();
+  return connection;
+}
+
+/**
+ * Server-sent events with reconnection, on a connection the pages of this browser share when
+ * they can. Returns a function that stops listening.
+ */
 export function listen<T>(
   path: string,
   onMessage: (message: T) => void,
   onConnection?: (connection: Connection) => void,
 ): () => void {
-  let source: EventSource | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let closed = false;
-  const open = () => {
-    source = new EventSource(path);
-    source.onopen = () => onConnection?.('open');
-    source.onmessage = (event: MessageEvent<string>) => {
-      try {
-        onMessage(JSON.parse(event.data) as T);
-      } catch (error) {
-        console.error(error);
-      }
-    };
-    source.onerror = () => {
-      // The browser retries on its own after a network error; an HTTP error closes the stream
-      // and says nothing of its status, so ask the service what went wrong.
-      if (source?.readyState !== EventSource.CLOSED) {
-        onConnection?.('offline');
-        return;
-      }
-      source.close();
-      if (closed) return;
-      void probe().then((connection) => {
-        if (closed) return;
+  return openStream(
+    path,
+    {
+      text: (text) => {
+        try {
+          onMessage(JSON.parse(text) as T);
+        } catch (error) {
+          console.error(error);
+        }
+      },
+      connection: (connection) => {
+        if (connection === 'unauthorized') denied();
         onConnection?.(connection);
-        timer = setTimeout(open, connection === 'unauthorized' ? 5000 : 3000);
-      });
-    };
-  };
-  open();
-  return () => {
-    closed = true;
-    if (timer) clearTimeout(timer);
-    source?.close();
-  };
+      },
+    },
+    reach,
+  );
 }

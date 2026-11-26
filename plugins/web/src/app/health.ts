@@ -1,5 +1,6 @@
 import type { HealthEntry, HealthTarget } from '../shared/protocol.js';
 import { api, type Connection } from './api.js';
+import type { AppContext } from './app.js';
 import { h, relative, toast, type Child } from './dom.js';
 
 const AGENT_LABELS: Readonly<Record<string, string>> = {
@@ -43,18 +44,49 @@ export function recheck(target: HealthTarget) {
     .catch((error: Error) => toast(error.message, 'error'));
 }
 
+const BUSY: ReadonlySet<HealthEntry['state']> = new Set(['installing', 'signing-in', 'checking']);
+
 /**
- * Installs an agent, signs in to it on this computer, or cancels a waiting sign-in; progress
- * and the check that follows arrive as `health` events. `failed` gets what went wrong.
+ * Installs an agent, signs in to it on this computer, or cancels a waiting sign-in. The service
+ * answers at once; progress, the check that follows and a failure arrive as `health` events,
+ * and `failed` gets what went wrong.
  */
 export function agentAction(
+  ctx: Pick<AppContext, 'on'>,
   target: HealthTarget,
   action: 'install' | 'login' | 'cancel',
   failed: (message: string) => void,
 ) {
-  void api
-    .post(`/api/health/${action}`, { id: target.id })
-    .catch((error: Error) => failed(error.message));
+  const same = (e: HealthEntry) => e.kind === target.kind && e.id === target.id;
+  // Entries from before the service started the action are not its outcome.
+  let begun = false;
+  const settled = (health: readonly HealthEntry[]) => {
+    const entry = health.find(same);
+    if (!entry) return;
+    if (BUSY.has(entry.state)) {
+      begun = true;
+      return;
+    }
+    if (!begun) return;
+    off?.();
+    if (entry.failed === action) failed(entry.detail ?? `The ${action} did not work`);
+  };
+  const off =
+    action === 'cancel'
+      ? undefined
+      : ctx.on((event) => {
+          if (event.type === 'health') settled(event.health);
+        });
+  api.post<readonly HealthEntry[]>(`/api/health/${action}`, { id: target.id }).then(
+    (health) => {
+      const entry = health.find(same);
+      if (entry && BUSY.has(entry.state)) begun = true;
+    },
+    (error: Error) => {
+      off?.();
+      failed(error.message);
+    },
+  );
 }
 
 /** Rechecks every agent and provider. */

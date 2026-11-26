@@ -538,13 +538,15 @@ export async function startWebServer(
         const { id } = record(await body(req));
         if (!host.installAgent) throw new HostError('Installing agents is unavailable', 501);
         if (typeof id !== 'string' || !id) throw new HostError('id must name an agent');
-        return json(res, 200, await host.installAgent(id));
+        // An install takes minutes; a request held that long takes one of the six connections
+        // a browser opens to this server, which the pages' event streams mostly fill.
+        return json(res, 202, await host.installAgent(id, { background: true }));
       }
       case 'POST health/login': {
         const { id } = record(await body(req));
         if (!host.logInAgent) throw new HostError('Signing in to agents is unavailable', 501);
         if (typeof id !== 'string' || !id) throw new HostError('id must name an agent');
-        return json(res, 200, await host.logInAgent(id));
+        return json(res, 202, await host.logInAgent(id, { background: true }));
       }
       case 'POST health/cancel': {
         const { id } = record(await body(req));
@@ -611,6 +613,10 @@ export async function startWebServer(
     if (url.pathname === '/app.js')
       return send(res, 200, assets.script, 'text/javascript; charset=utf-8');
     if (url.pathname === '/app.css') return send(res, 200, assets.style, 'text/css; charset=utf-8');
+    if (url.pathname === '/streams.js')
+      return send(res, 200, assets.streams, 'text/javascript; charset=utf-8', {
+        'content-security-policy': "default-src 'none'; connect-src 'self'",
+      });
     if (url.pathname === '/favicon.ico') return send(res, 204, '', 'image/x-icon');
     if (!url.pathname.startsWith('/api/')) {
       if (url.pathname !== '/') return fail(res, 404, 'Not found');

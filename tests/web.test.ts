@@ -23,6 +23,7 @@ import {
   solveOrientLayout,
   startWebServer,
   toolParts,
+  type AgentActionOptions,
   type AnalysisControl,
   type AnalysisEvent,
   type AnalysisSnapshot,
@@ -206,6 +207,7 @@ function fakeHost() {
     started: StartAnalysesRequest[];
     controlled: [string, AnalysisControl][];
     checked: (HealthTarget | undefined)[];
+    agentActions: [string, string, AgentActionOptions | undefined][];
     listed: string[];
     details: [string, DetailRequest][];
     tests: AgentTestRequest[];
@@ -222,6 +224,7 @@ function fakeHost() {
     started: [],
     controlled: [],
     checked: [],
+    agentActions: [],
     listed: [],
     details: [],
     tests: [],
@@ -370,6 +373,14 @@ function fakeHost() {
       state.checked.push(target);
       return [];
     },
+    async installAgent(id, options) {
+      state.agentActions.push([id, 'install', options]);
+      return [];
+    },
+    async logInAgent(id, options) {
+      state.agentActions.push([id, 'login', options]);
+      return [];
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -494,7 +505,15 @@ test('the local service admits only its own pages and holders of the printed add
   assert.equal(shell.status, 200);
   assert.match(String(shell.headers['content-security-policy']), /script-src 'self'/);
   assert.match(shell.body, /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/);
-  assert.equal((await call(port, '/app.js', { headers: { host } })).status, 200);
+  const app = await call(port, '/app.js', { headers: { host } });
+  assert.equal(app.status, 200);
+  // Pages of one build share their event streams through the worker of that build.
+  const workerPath = /\/streams\.js\?v=[0-9a-f]{16}/.exec(app.body)?.[0];
+  assert.ok(workerPath, 'the app names its stream worker by digest');
+  const worker = await call(port, workerPath, { headers: { host } });
+  assert.equal(worker.status, 200);
+  assert.match(String(worker.headers['content-type']), /^text\/javascript/);
+  assert.equal(worker.headers['content-security-policy'], "default-src 'none'; connect-src 'self'");
   const missing = await call(port, '/api/analyses/nope', {
     headers: { host, authorization: 'Bearer ' + token },
   });
@@ -750,6 +769,14 @@ test('start choices, controls, detail requests and health checks reach the host 
   assert.equal((await post('/api/health', {})).status, 200);
   assert.equal((await post('/api/health', { kind: 'disk', id: 'x' })).status, 400);
   assert.deepEqual(state.checked, [{ kind: 'provider', id: 'gw' }, undefined]);
+  // An install or sign-in runs for minutes; its request must not hold a connection that long.
+  assert.equal((await post('/api/health/install', { id: 'codex' })).status, 202);
+  assert.equal((await post('/api/health/login', { id: 'cursor' })).status, 202);
+  assert.equal((await post('/api/health/install', {})).status, 400);
+  assert.deepEqual(state.agentActions, [
+    ['codex', 'install', { background: true }],
+    ['cursor', 'login', { background: true }],
+  ]);
 
   const listing = await post('/api/config/agent-models', { client: 'claude' });
   assert.equal(listing.status, 200);

@@ -1129,16 +1129,66 @@ test('a missing agent offers its install command, and installing it checks it ag
   await assert.rejects(workbench.installAgent('codex'), /EACCES/);
   const failed = (await workbench.state()).health.find((e) => e.id === 'codex')!;
   assert.deepEqual(
-    [failed.state, failed.detail],
-    ['missing', 'npm install -g @openai/codex failed: EACCES'],
+    [failed.state, failed.detail, failed.failed],
+    ['missing', 'npm install -g @openai/codex failed: EACCES', 'install'],
   );
 
   failing = false;
   const after = (await workbench.installAgent('codex')).find((e) => e.id === 'codex')!;
-  assert.deepEqual([after.state, after.install], ['ok', undefined]);
+  assert.deepEqual([after.state, after.install, after.failed], ['ok', undefined, undefined]);
   assert.deepEqual(runs, ['codex', 'codex']);
   await assert.rejects(workbench.installAgent('cursor'), /cannot install cursor/);
   await assert.rejects(workbench.installAgent('nope'), /Unknown agent/);
+});
+
+test('an install in the background answers at once, then reports how it ended in health events', async (t) => {
+  const root = await temporary(t);
+  let finish: ((error?: Error) => void) | undefined;
+  const workbench = await Workbench.open({
+    workDirectory: join(root, 'work'),
+    configPath: join(root, 'config.json'),
+    version: 'test',
+    mode: 'service',
+    health: {
+      async agent(client) {
+        return client === 'codex'
+          ? { state: 'missing', detail: 'The codex command is not installed' }
+          : { state: 'ok', detail: 'Logged in' };
+      },
+      async provider() {
+        return { state: 'ok', detail: 'Reachable' };
+      },
+      installCommand: (client) => (client === 'codex' ? 'npm install -g @openai/codex' : undefined),
+      install: () =>
+        new Promise<void>((resolve, reject) => {
+          finish = (error) => (error ? reject(error) : resolve());
+        }),
+    },
+  });
+  t.after(() => workbench.close());
+  await workbench.checkHealth({ kind: 'agent', id: 'codex' });
+  const codex = <T extends { id: string }>(health: readonly T[]) =>
+    health.find((e) => e.id === 'codex')!;
+
+  const started = codex(await workbench.installAgent('codex', { background: true }));
+  assert.equal(started.state, 'installing');
+  const again = codex(await workbench.installAgent('codex', { background: true }));
+  assert.equal(again.state, 'installing', 'a second request joins it');
+  const ended = new Promise<typeof started>((resolve) => {
+    const stop = workbench.subscribe((event) => {
+      if (event.type !== 'health' || codex(event.health).state === 'installing') return;
+      stop();
+      resolve(codex(event.health));
+    });
+  });
+  finish!(new Error('npm install -g @openai/codex failed: EACCES'));
+  const { state, detail, failed } = await ended;
+  assert.deepEqual(
+    [state, detail, failed],
+    ['missing', 'npm install -g @openai/codex failed: EACCES', 'install'],
+  );
+  const checked = codex(await workbench.checkHealth({ kind: 'agent', id: 'codex' }));
+  assert.equal(checked.failed, undefined, 'a check clears the failure');
 });
 
 test('an agent that is not logged in offers a browser sign-in, then is checked again', async (t) => {
