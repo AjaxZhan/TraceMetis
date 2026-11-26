@@ -53,6 +53,12 @@ const options: ConfigView['options'] = {
       description:
         'CodeBuddy Code. Uses your CodeBuddy login, or a provider with the Chat Completions API.',
     },
+    {
+      id: 'antigravity',
+      label: 'Antigravity',
+      description:
+        'The Antigravity CLI (agy). Uses your Google sign-in; its model names carry their effort.',
+    },
   ],
   protocols: [
     {

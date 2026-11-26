@@ -1,9 +1,9 @@
 import { homedir } from 'node:os';
-import { basename, dirname, extname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { LocalArtifactStore, publishProjectFiles, removeRuns } from '@tracemetis/local-store';
-import { updateTrajectory, type TrajectorySession } from '@tracemetis/trajectory';
+import { traceName, updateTrajectory, type TrajectorySession } from '@tracemetis/trajectory';
 import { AGENT_FORMATS, type AgentFormat } from '@tracemetis/web';
 import type { CliOutput } from './index.js';
 import { t } from './locales.gen.js';
@@ -85,7 +85,7 @@ export async function convertTrajectory(
     const project = await publishProjectFiles({
       workDirectory,
       sourceDirectory: update.sourceDirectory ?? dirname(path),
-      stem: basename(path, extname(path)),
+      stem: traceName(path),
       runId,
       revision,
       files: {

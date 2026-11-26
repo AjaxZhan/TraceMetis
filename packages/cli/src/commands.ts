@@ -21,11 +21,11 @@ const sessionsUsage = `Usage: tracemetis sessions list [--json] [--work-dir <dir
        tracemetis sessions import <file.jsonl> [--ssh <host>] [--format ${FORMAT_USAGE}] [--work-dir <directory>]
        tracemetis sessions follow|unfollow <session-id> [--work-dir <directory>]
 
-scan finds the Claude Code, Codex, Cursor and WorkBuddy sessions on this computer and converts them into
-TraceMetis events and actions under the work directory; nothing is uploaded. import converts
-one log only. With --ssh, they read a host of your SSH configuration instead: its logs are
-copied to the work directory and converted here, and a later scan of the host copies only what
-was appended. A running "tracemetis serve" does the work, so its web app shows the result.
+scan finds the Claude Code, Codex, Cursor, WorkBuddy and Antigravity sessions on this computer and
+converts them into TraceMetis events and actions under the work directory; nothing is uploaded.
+import converts one log only. With --ssh, they read a host of your SSH configuration instead: its
+logs are copied to the work directory and converted here, and a later scan of the host copies only
+what was appended. A running "tracemetis serve" does the work, so its web app shows the result.
 follow makes the service continue a session's latest complete analysis by itself when the log
 gains new actions; unfollow stops that.
 `;

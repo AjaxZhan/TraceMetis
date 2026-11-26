@@ -1,9 +1,17 @@
 import { open, readFile, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, join, sep } from 'node:path';
+import { basename, dirname, extname, join, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { DiscoveredTrace, DiscoveryRequest, OperationContext } from '@tracemetis/core';
+import {
+  antigravityConversation,
+  antigravityNotice,
+  antigravityRequest,
+  antigravityRoots,
+  antigravitySteps,
+  isAntigravityTranscript,
+} from './antigravity-log.js';
 import {
   cursorOrigin,
   cursorQuery,
@@ -27,6 +35,16 @@ export interface TraceHead {
 }
 
 type Head = { -readonly [K in keyof TraceHead]: TraceHead[K] };
+
+/**
+ * A name for a session log, for the files made from it: its file name without the extension.
+ * Every Antigravity transcript has the same file name, so it is named after its conversation.
+ */
+export function traceName(path: string): string {
+  return isAntigravityTranscript(path)
+    ? basename(dirname(dirname(dirname(path))))
+    : basename(path, extname(path));
+}
 
 const HEAD_BYTES = 256 * 1024;
 const NAME_BYTES = 256 * 1024;
@@ -397,6 +415,44 @@ export async function workbuddyHead(path: string, signal: AbortSignal): Promise<
   return head;
 }
 
+/**
+ * Recognize an Antigravity transcript and read its first request: what the person asked, or
+ * the task the agent that started the conversation sent it. The app's summaries name the
+ * conversation and its workspace, and the conversation that started it.
+ */
+export async function antigravityHead(
+  path: string,
+  signal: AbortSignal,
+): Promise<TraceHead | null> {
+  let head: Head | null = null;
+  let rows = 0;
+  for await (const row of headRows(path, signal)) {
+    if (++rows > 400) break;
+    if (typeof row.step_index !== 'number' || !antigravitySteps.has(row.type)) return null;
+    head ??= {};
+    head.startedAt ??= string(row.created_at);
+    const content = typeof row.content === 'string' ? row.content : '';
+    const notice = row.type === 'SYSTEM_MESSAGE' ? antigravityNotice(content) : undefined;
+    const request =
+      row.type === 'USER_INPUT'
+        ? antigravityRequest(content).request
+        : notice?.kind === 'message'
+          ? notice.text
+          : undefined;
+    if (request) {
+      head.title = clip(request);
+      break;
+    }
+  }
+  if (!head) return null;
+  const { session, title, directory, parent } = await antigravityConversation(path);
+  head.sessionId = session;
+  if (directory) head.directory = directory;
+  if (parent) head.parentSession = parent;
+  rename(head, title);
+  return head;
+}
+
 async function* files(
   directory: string,
   depth: number,
@@ -504,4 +560,15 @@ export const discoverWorkBuddy = discoverer({
   depth: 1,
   accept: () => true,
   head: workbuddyHead,
+});
+
+/**
+ * `~/.gemini/<app>/brain/<conversation>/.system_generated/logs/transcript_full.jsonl` of the
+ * Antigravity app, CLI and IDE; subagents and forks are conversations of their own.
+ */
+export const discoverAntigravity = discoverer({
+  defaults: antigravityRoots,
+  depth: 3,
+  accept: isAntigravityTranscript,
+  head: antigravityHead,
 });

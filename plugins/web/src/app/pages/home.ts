@@ -38,6 +38,11 @@ const SOURCES: Readonly<Record<AgentFormat, { readonly what: string; readonly re
     what: 'Project sessions',
     reads: 'the WorkBuddy session logs in this folder, with the names kept in them',
   },
+  antigravity: {
+    what: 'App, CLI and IDE conversations',
+    reads:
+      'the Antigravity conversation transcripts in these folders, and, without changing anything, the conversation titles and workspaces Antigravity keeps',
+  },
 };
 
 /** Agents that can run analyses, by their configuration ids, and how to log in to each. */
@@ -63,6 +68,7 @@ const ENGINES: Readonly<
   pi: { name: 'Pi', logo: 'pi' },
   cursor: { name: 'Cursor', logo: 'cursor', login: [['Run', 'npx agent-sdk login']] },
   codebuddy: { name: 'CodeBuddy', logo: 'codebuddy' },
+  antigravity: { name: 'Antigravity', logo: 'antigravity', login: [['Run', 'agy']] },
 };
 
 /** The folders a scan reads for `formats`, and where it keeps what it converts. */
@@ -79,7 +85,7 @@ function showScope(ctx: AppContext, formats: readonly AgentFormat[]) {
         { class: 'scope-intro' },
         one
           ? `A scan reads ${SOURCES[one].reads}. Nothing is uploaded.`
-          : 'A scan reads the session logs in the folders below, and the names Codex and each Cursor app keep for those sessions. Nothing is uploaded.',
+          : 'A scan reads the session logs in the folders below, and the names Codex, each Cursor app and Antigravity keep for those sessions. Nothing is uploaded.',
       ),
       h(
         'dl',

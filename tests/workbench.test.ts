@@ -249,21 +249,25 @@ test('the session library scans only with consent, skips its own agents and conv
   const { claude, codex } = await homes(root, workDirectory);
   const cursor = join(root, 'cursor-projects');
   const workbuddy = join(root, 'workbuddy-projects');
+  const antigravity = join(root, 'antigravity-brain');
+  const roots = {
+    'claude-code': [claude],
+    codex: [codex],
+    cursor: [cursor],
+    workbuddy: [workbuddy],
+    antigravity: [antigravity],
+  };
   const changes: string[] = [];
   const open = () =>
     SessionLibrary.open({
       workDirectory,
-      roots: { 'claude-code': [claude], codex: [codex], cursor: [cursor], workbuddy: [workbuddy] },
+      roots,
       onChange: (change) => changes.push(change),
     });
   const library = await open();
   t.after(() => library.close());
   assert.equal(library.consent.decided, false);
-  assert.deepEqual(
-    library.scanRoots,
-    { 'claude-code': [claude], codex: [codex], cursor: [cursor], workbuddy: [workbuddy] },
-    'the consent request names exactly what a scan reads',
-  );
+  assert.deepEqual(library.scanRoots, roots, 'the consent request names exactly what a scan reads');
   assert.throws(() => library.scan(), /consent/);
   await library.setConsent(true);
   const progress = await library.scanAndWait();
@@ -419,7 +423,7 @@ test('importing one log detects its format and rejects files that are not agent 
   await writeFile(notes, '{"hello":"world"}\n');
   await assert.rejects(
     library.import(notes),
-    /not a Claude Code, Codex, Cursor or WorkBuddy session log/,
+    /not a Claude Code, Codex, Cursor, WorkBuddy or Antigravity session log/,
   );
   await assert.rejects(library.import(join(root, 'missing.jsonl')), /No such file/);
 });
@@ -1025,16 +1029,17 @@ test('logins and providers are checked once at start, then follow model calls un
   const states = async () =>
     Object.fromEntries((await workbench.state()).health.map((e) => [e.kind + ':' + e.id, e.state]));
   const deadline = Date.now() + 5_000;
-  while (probed.length < 4 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+  while (probed.length < 5 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(await states(), {
     'agent:claude': 'ok',
     'agent:codex': 'down',
     'agent:cursor': 'down',
+    'agent:antigravity': 'down',
     'provider:gw': 'ok',
   });
   await workbench.state();
-  assert.equal(probed.length, 4, 'reading the state never checks again');
+  assert.equal(probed.length, 5, 'reading the state never checks again');
 
   reportModelCall({ client: 'claude', provider: 'gw', status: 'failed', failure: 'unavailable' });
   const gw = (await workbench.state()).health.find((e) => e.id === 'gw')!;
@@ -1049,12 +1054,14 @@ test('logins and providers are checked once at start, then follow model calls un
   assert.equal((await states())['agent:claude'], 'down');
   reportModelCall({ client: 'cursor', status: 'completed' });
   assert.equal((await states())['agent:cursor'], 'ok');
-  assert.equal(probed.length, 4, 'model calls never cause checks');
+  reportModelCall({ client: 'antigravity', status: 'completed' });
+  assert.equal((await states())['agent:antigravity'], 'ok');
+  assert.equal(probed.length, 5, 'model calls never cause checks');
 
   reachable = false;
   const rechecked = await workbench.checkHealth({ kind: 'provider', id: 'gw' });
   assert.equal(rechecked.find((e) => e.id === 'gw')!.state, 'down');
-  assert.deepEqual(probed.slice(4), ['https://gw.example']);
+  assert.deepEqual(probed.slice(5), ['https://gw.example']);
   await assert.rejects(workbench.checkHealth({ kind: 'provider', id: 'nope' }), /Unknown provider/);
 
   // Saving checks the providers that changed, and drops removed ones.
@@ -1067,9 +1074,9 @@ test('logins and providers are checked once at start, then follow model calls un
       { name: 'new', baseURL: 'https://new.example', apiKey: { kind: 'value', value: 'k2' } },
     ],
   });
-  while (probed.length < 6 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+  while (probed.length < 7 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
   await new Promise((r) => setTimeout(r, 10));
-  assert.deepEqual(probed.slice(5), ['https://new.example']);
+  assert.deepEqual(probed.slice(6), ['https://new.example']);
   assert.equal((await states())['provider:new'], 'ok');
   await workbench.saveConfig({
     agent: {},
@@ -1077,5 +1084,5 @@ test('logins and providers are checked once at start, then follow model calls un
     providers: [{ name: 'new', baseURL: 'https://new.example', apiKey: { kind: 'keep' } }],
   });
   assert.equal((await states())['provider:gw'], undefined);
-  assert.equal(probed.length, 6);
+  assert.equal(probed.length, 7);
 });

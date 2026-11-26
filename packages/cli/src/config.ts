@@ -4,7 +4,14 @@ import { dirname, join } from 'node:path';
 import { AGENT_FORMATS, type AgentFormat } from '@tracemetis/web';
 import type { CliOutput } from './index.js';
 
-export const AGENT_CLIENTS = ['claude', 'codex', 'pi', 'cursor', 'codebuddy'] as const;
+export const AGENT_CLIENTS = [
+  'claude',
+  'codex',
+  'pi',
+  'cursor',
+  'codebuddy',
+  'antigravity',
+] as const;
 /**
  * Model-driven stages of tree building. Turning the log into actions is mechanical and has no
  * agent: `label` groups actions into goal blocks, `organize` consolidates blocks, `name`

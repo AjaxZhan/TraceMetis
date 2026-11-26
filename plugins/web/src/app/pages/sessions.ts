@@ -46,7 +46,7 @@ const groupKey = projectKey;
 type Location = 'all' | 'local' | `ssh:${string}`;
 
 const LOCAL_SCAN =
-  'Look again for Claude Code, Codex, Cursor and WorkBuddy sessions on this computer and convert new or grown logs; no model is called';
+  'Look again for Claude Code, Codex, Cursor, WorkBuddy and Antigravity sessions on this computer and convert new or grown logs; no model is called';
 const remoteScan = (host: string) =>
   `Look again for sessions on ${host}, copy new and grown logs to this computer and convert them here; no model is called`;
 

@@ -20,6 +20,7 @@ import {
   type TraceEvent,
 } from '@tracemetis/runtime';
 import {
+  antigravitySource,
   claudeCodeSource,
   codexSource,
   cursorSource,
@@ -423,6 +424,7 @@ export class GoalRun {
         codex: codexSource,
         cursor: cursorSource,
         workbuddy: workbuddySource,
+        antigravity: antigravitySource,
       }[this.options.format];
       for await (const read of source.read(
         { uri: pathToFileURL(this.options.input).href, locator: 'file' },

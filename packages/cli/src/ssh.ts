@@ -449,7 +449,10 @@ if [ -n "$x" ]; then
   each "$x/session_index.jsonl" -maxdepth 0 -type f
 fi
 [ -n "$u" ] && root cursor "$u/projects" 5 -path '*/agent-transcripts/*' -name '*.jsonl'
-[ -n "$w" ] && root workbuddy "$w/projects" 4 -name '*.jsonl'`;
+[ -n "$w" ] && root workbuddy "$w/projects" 4 -name '*.jsonl'
+for a in antigravity antigravity-cli antigravity-ide; do
+  root antigravity "$HOME/.gemini/$a/brain" 4 -path '*/.system_generated/logs/transcript_full.jsonl'
+done`;
   let home = '';
   const roots = Object.fromEntries(AGENT_FORMATS.map((f) => [f, [] as string[]])) as Record<
     AgentFormat,

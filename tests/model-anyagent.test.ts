@@ -694,7 +694,7 @@ test('named service configuration requires environment references and clean cred
   );
 });
 
-for (const client of ['claude', 'codex', 'pi', 'cursor', 'codebuddy'] as const) {
+for (const client of ['claude', 'codex', 'pi', 'cursor', 'codebuddy', 'antigravity'] as const) {
   test(`${client} keeps isolated sessions and resumes across provider instances`, async (t) => {
     const stateDirectory = await storage(t);
     const before = { ...process.env };
@@ -755,7 +755,15 @@ for (const client of ['claude', 'codex', 'pi', 'cursor', 'codebuddy'] as const) 
 test('different backends and concurrent providers never share session directories', async (t) => {
   const stateDirectory = await storage(t);
   const workspaces: string[] = [];
-  const clients: AgentClient[] = ['claude', 'codex', 'pi', 'cursor', 'codebuddy', 'claude'];
+  const clients: AgentClient[] = [
+    'claude',
+    'codex',
+    'pi',
+    'cursor',
+    'codebuddy',
+    'antigravity',
+    'claude',
+  ];
   await Promise.all(
     clients.map(async (client) => {
       const provider = new AnyAgentModelProvider({

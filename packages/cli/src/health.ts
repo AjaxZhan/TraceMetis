@@ -7,7 +7,7 @@ import type { ProviderConfig } from './config.js';
 import { listModels, type AgentModelLister } from './config-editor.js';
 
 /** Agents whose login the service shows; the others have no local status command. */
-export const HEALTH_AGENTS = ['claude', 'codex', 'cursor'] as const;
+export const HEALTH_AGENTS = ['claude', 'codex', 'cursor', 'antigravity'] as const;
 export type HealthAgent = (typeof HEALTH_AGENTS)[number];
 
 export type Probe = { readonly state: HealthState; readonly detail: string };
@@ -89,6 +89,7 @@ async function agentLogin(client: HealthAgent): Promise<Probe> {
     return { state: 'ok', detail: `Logged in (${AUTH_METHODS[method] ?? (method || 'login')})` };
   }
   if (client === 'cursor') return cursorLogin();
+  if (client === 'antigravity') return antigravityLogin();
   const result = await run('codex', ['login', 'status']);
   if (result.missing) return { state: 'missing', detail: 'The codex command is not installed' };
   const said = (result.stdout + '\n' + result.stderr)
@@ -134,6 +135,20 @@ async function cursorLogin(): Promise<Probe> {
   if (/did not authenticate/i.test(said))
     return { state: 'down', detail: 'Cursor refused the stored credential; sign in again' };
   return { state: 'unknown', detail: 'agent-sdk whoami gave no answer' };
+}
+
+/** Lists the models of the Antigravity account, which needs its sign-in; no turn starts. */
+async function antigravityLogin(): Promise<Probe> {
+  try {
+    const models = await listAgentModels('antigravity', AbortSignal.timeout(CHECK_TIMEOUT_MS));
+    return { state: 'ok', detail: `Signed in; lists ${models.length} models` };
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    if (code === 'SDK_UNAVAILABLE')
+      return { state: 'missing', detail: 'The agy command is not installed' };
+    if (code === 'BACKEND_FAILED') return { state: 'down', detail: 'Not signed in; run agy' };
+    return { state: 'unknown', detail: 'agy models gave no answer' };
+  }
 }
 
 /**

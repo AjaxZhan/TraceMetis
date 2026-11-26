@@ -1,6 +1,7 @@
 export type JsonValue = null | boolean | number | string | JsonValue[] | JsonObject;
 export type JsonObject = { [key: string]: JsonValue };
-export type BackendId = 'claude' | 'cursor' | 'codex' | 'pi' | 'codebuddy' | (string & {});
+export type BackendId =
+  'claude' | 'cursor' | 'codex' | 'pi' | 'codebuddy' | 'antigravity' | (string & {});
 
 export type LlmProtocol = 'chat-completions' | 'responses' | 'anthropic-messages';
 export interface LlmServiceConfig {

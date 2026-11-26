@@ -3,13 +3,14 @@ import type { FrameDelta } from './timeline.js';
 
 /** Wire types shared by the local service, the browser app and exported pages. */
 
-export type AgentFormat = 'claude-code' | 'codex' | 'cursor' | 'workbuddy';
+export type AgentFormat = 'claude-code' | 'codex' | 'cursor' | 'workbuddy' | 'antigravity';
 
 export const AGENT_NAMES: Readonly<Record<AgentFormat, string>> = {
   'claude-code': 'Claude Code',
   codex: 'Codex',
   cursor: 'Cursor',
   workbuddy: 'WorkBuddy',
+  antigravity: 'Antigravity',
 };
 export const AGENT_FORMATS = Object.keys(AGENT_NAMES) as AgentFormat[];
 

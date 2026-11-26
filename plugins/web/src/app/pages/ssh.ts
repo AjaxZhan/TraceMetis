@@ -171,7 +171,7 @@ export function scanHost(ctx: AppContext, started: (progress: ScanProgress) => v
       h(
         'p',
         null,
-        'TraceMetis lists the Claude Code, Codex, Cursor and WorkBuddy session folders on the host, copies new and grown logs to this computer and converts them here.',
+        'TraceMetis lists the Claude Code, Codex, Cursor, WorkBuddy and Antigravity session folders on the host, copies new and grown logs to this computer and converts them here.',
       ),
       h('div', { class: 'scan-host-row' }, select.element, scan),
       h(
