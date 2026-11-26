@@ -75,7 +75,6 @@ export const sessionsPage: Page = (container, ctx) => {
     active: false,
   };
 
-  const count = h('span', { class: 'count' });
   const scanStatus = h('div', { class: 'scan-status' });
   /** The SSH host Rescan reads; this computer when unset. */
   let scanTarget: string | undefined;
@@ -235,7 +234,6 @@ export const sessionsPage: Page = (container, ctx) => {
       'div',
       { class: 'page-head' },
       h('h1', null, icon('comment-discussion'), 'Sessions'),
-      count,
       h('span', { class: 'grow' }),
       scanStatus,
       addButton,
@@ -384,7 +382,6 @@ export const sessionsPage: Page = (container, ctx) => {
   }
 
   function renderList() {
-    count.textContent = sessions.length ? String(sessions.length) : '';
     const consent = ctx.state.consent;
     const list = visible();
     shown.textContent = loaded ? `${list.length} shown` : '';

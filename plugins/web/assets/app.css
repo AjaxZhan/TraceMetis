@@ -1060,11 +1060,6 @@ button.health-state:hover {
   min-height: 34px;
 }
 
-.page-head .count {
-  color: var(--muted);
-  font-size: 15px;
-}
-
 .page-head h1 {
   display: inline-flex;
   align-items: center;
