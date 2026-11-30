@@ -88,6 +88,26 @@ test('config reads and writes across processes, masks listed secrets and replace
   assert.equal(after.stages, undefined);
 });
 
+test('top-level keys of a newer version are ignored when read and kept when saved', async (t) => {
+  const { config, file } = await sandbox(t);
+  const service = { url: 'http://127.0.0.1:8766/api/v1/tracemetis', default: true };
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(
+    file,
+    JSON.stringify({ theme: 'dark', service, future: [1, { nested: 'kept' }], engine: 'cli' }),
+  );
+  const listed = await config('list');
+  assert.equal(listed.code, 0, listed.stderr);
+  assert.equal(listed.stdout, 'theme=dark\n');
+  assert.equal((await config('language', 'zh')).code, 0);
+  assert.equal((await config('unset', 'theme')).code, 0);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), {
+    language: 'zh',
+    service,
+    future: [1, { nested: 'kept' }],
+  });
+});
+
 test('budgets are whole-number limits over the defaults', async (t) => {
   const { config, file } = await sandbox(t);
   assert.equal((await config('budget.presentation.maxInputTokens', '9000000')).code, 0);
