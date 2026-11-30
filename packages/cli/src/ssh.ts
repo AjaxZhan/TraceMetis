@@ -11,6 +11,7 @@ import {
   type PathEntry,
   type SshTarget,
 } from '@tracemetis/web';
+import { AGENT_CLIENTS } from './config.js';
 import { DATED, completion, typedPath } from './paths.js';
 
 /**
@@ -412,6 +413,23 @@ export interface RemoteListing {
 export const ownAgentsDirectory = (home: string) => posix.join(home, '.tracemetis', 'agents');
 
 /**
+ * The working directory TraceMetis makes for each agent it runs: `<role>-` and six random
+ * characters in `agents/<agent>/workspaces` or `agents/<agent>/cli-workspaces` of its state
+ * directory, which `--state-dir` or a work directory may move anywhere. `separator` stands
+ * between the parts: a slash in a path, a dash in the name Claude Code gives the folder.
+ */
+const ownWorkspace = (separator: string) =>
+  new RegExp(
+    `(?:^|${separator})agents${separator}(?:${AGENT_CLIENTS.join('|')})${separator}` +
+      `(?:cli-)?workspaces${separator}[a-z]+-[A-Za-z0-9]{6}(?:${separator}|$)`,
+  );
+const OWN_WORKSPACE = ownWorkspace('[\\\\/]');
+const OWN_CLAUDE_WORKSPACE = ownWorkspace('-');
+
+/** Whether `directory` is, or is in, the working directory of an agent TraceMetis ran. */
+export const isOwnWorkspace = (directory: string) => OWN_WORKSPACE.test(directory);
+
+/**
  * The prefix of the Claude Code project folders of TraceMetis's own agents, which Claude Code
  * names after their working directories with every other character than a letter or a digit
  * made a dash. A scan skips their sessions, so a host's are not copied.
@@ -422,7 +440,7 @@ export const ownClaudeProjects = (home: string) =>
 /** Whether a Claude Code project folder is one of TraceMetis's own agents. */
 export const isOwnClaudeProject = (name: string, home: string) => {
   const own = ownClaudeProjects(home);
-  return name === own || name.startsWith(own + '-');
+  return name === own || name.startsWith(own + '-') || OWN_CLAUDE_WORKSPACE.test(name);
 };
 
 /**
@@ -473,7 +491,14 @@ done`;
     }
   }
   if (!home.startsWith('/')) throw new HostError(`${target} did not report its home folder`);
-  return { home, roots, files: [...files.values()] };
+  // `find` can leave out only the agents of the state directory in the home folder.
+  const claude = roots['claude-code'].map((root) => root + '/');
+  const own = (path: string) =>
+    claude.some(
+      (root) =>
+        path.startsWith(root) && isOwnClaudeProject(path.slice(root.length).split('/')[0]!, home),
+    );
+  return { home, roots, files: [...files.values()].filter((file) => !own(file.path)) };
 }
 
 /**

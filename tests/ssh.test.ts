@@ -5,6 +5,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   realpath,
   rm,
   stat,
@@ -14,9 +15,9 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import type { AgentFormat, ScanProgress } from '@tracemetis/web';
+import type { AgentFormat, ScanProgress, SessionEntry } from '@tracemetis/web';
 import { SessionLibrary } from '../packages/cli/dist/library.js';
-import { sshTargets } from '../packages/cli/dist/ssh.js';
+import { isOwnClaudeProject, isOwnWorkspace, sshTargets } from '../packages/cli/dist/ssh.js';
 
 const jsonl = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
 
@@ -144,6 +145,11 @@ async function remoteHome(root: string) {
   const own = join(home, '.claude', 'projects', ownCwd.replace(/[^A-Za-z0-9]/g, '-'));
   await mkdir(own, { recursive: true });
   await writeFile(join(own, 'n1.jsonl'), jsonl(claudeRows('n1', ownCwd, 'Name these goals')));
+  // A TraceMetis whose state directory is not in the home folder ran this one.
+  const movedCwd = join(home, 'viz', 'data', 'agents', 'claude', 'workspaces', 'labeler-XKqag1');
+  const moved = join(home, '.claude', 'projects', movedCwd.replace(/[^A-Za-z0-9]/g, '-'));
+  await mkdir(moved, { recursive: true });
+  await writeFile(join(moved, 'm1.jsonl'), jsonl(claudeRows('m1', movedCwd, 'Label these too')));
   const day = join(home, '.codex', 'sessions', '2026', '01', '02');
   await mkdir(day, { recursive: true });
   await writeFile(join(day, 'rollout-a.jsonl'), jsonl(codexRows('thread-a', 'Refactor the cache')));
@@ -163,7 +169,7 @@ async function remoteHome(root: string) {
     join(home, 'elsewhere', 'solo.jsonl'),
     jsonl(codexRows('solo', 'Write the release notes')),
   );
-  return { home, app, day, workspace, own };
+  return { home, app, day, workspace, own, moved };
 }
 
 test('the SSH configuration lists the hosts it names, following Include', async (t) => {
@@ -306,6 +312,62 @@ test('a scan of an SSH host copies its logs, converts them here and copies only 
   assert.match(down.error ?? '', /Could not connect to down: ssh: Could not resolve hostname/);
 });
 
+test('the workspaces of TraceMetis’s agents are known by their shape wherever the state directory is', () => {
+  const workspace = '/data/me/viz/data/tracemetis/agents/claude/workspaces/labeler-XKqag1';
+  for (const path of [
+    workspace,
+    workspace + '/src',
+    '/srv/state/agents/codex/cli-workspaces/call-a1B2c3',
+    'C:\\state\\agents\\pi\\workspaces\\namer-a1B2c3',
+  ])
+    assert.ok(isOwnWorkspace(path), path);
+  for (const path of [
+    '/work/agents/claude/workspaces/website',
+    '/work/agents/claude/workspaces/labeler-1',
+    '/work/agents/claude/workspaces/labeler-XKqag12',
+    '/work/agents/gpt/workspaces/labeler-XKqag1',
+    '/work/my-agents/claude/workspaces/labeler-XKqag1',
+  ])
+    assert.ok(!isOwnWorkspace(path), path);
+  const home = '/home/me';
+  assert.ok(isOwnClaudeProject(workspace.replace(/[^A-Za-z0-9]/g, '-'), home));
+  assert.ok(isOwnClaudeProject('-home-me--tracemetis-agents-claude-1', home));
+  assert.ok(!isOwnClaudeProject('-work-agents-claude-workspaces-website', home));
+});
+
+test('a host scan leaves out the agents of a state directory outside the home folder, and what earlier scans took of them', async (t) => {
+  const root = await temporary(t);
+  const remote = await remoteHome(root);
+  const ssh = await fakeSsh(root, remote.home);
+  const workDirectory = join(root, 'work');
+  const open = () => SessionLibrary.open({ workDirectory, ssh, onChange() {} });
+
+  // A scan before this one copied the labeler's log and listed its session.
+  const before = await open();
+  const listed = await before.import(join(remote.moved, 'm1.jsonl'), undefined, 'box');
+  await before.close();
+  const index = join(workDirectory, 'sessions', 'index.json');
+  const saved = JSON.parse(await readFile(index, 'utf8')) as { sessions: SessionEntry[] };
+  await writeFile(
+    index,
+    JSON.stringify({ ...saved, sessions: saved.sessions.map((e) => ({ ...e, origin: 'scan' })) }),
+  );
+  const copy = join(workDirectory, 'remote', 'box', remote.moved);
+  const projects = async () => readdir(join(workDirectory, 'projects'), { recursive: true });
+  assert.ok((await stat(copy)).isDirectory());
+  assert.ok((await projects()).some((p) => p.includes('m1.')));
+
+  const library = await open();
+  t.after(() => library.close());
+  await library.setConsent(true);
+  const scan = await library.scanAndWait(undefined, 'box');
+  assert.equal(scan.state, 'done', scan.error);
+  assert.equal(scan.found, 3);
+  assert.equal(library.get(listed.id), undefined, 'the session listed before is gone');
+  await assert.rejects(stat(copy), { code: 'ENOENT' }, 'its copy is not kept or copied again');
+  assert.ok(!(await projects()).some((p) => p.includes('m1.')), 'its conversion goes too');
+});
+
 test('a host scan copies only the recent logs of the chosen agents, and a clean-up removes old copies', async (t) => {
   const root = await temporary(t);
   const remote = await remoteHome(root);
@@ -373,7 +435,7 @@ test('a log on an SSH host is added by its path and follows rescans of the host'
   assert.equal(listed.base, '~/.claude/projects/');
   assert.deepEqual(
     listed.entries.map((e) => e.name).sort(),
-    ['-labeler', '-srv-app', basename(remote.own)].sort(),
+    ['-labeler', '-srv-app', basename(remote.own), basename(remote.moved)].sort(),
   );
   const logs = await library.completeRemote('~/elsewhere/SO', 'box');
   assert.equal(logs.entries.length, 1);
