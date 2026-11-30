@@ -315,6 +315,63 @@ test('the session library scans only with consent, skips its own agents and conv
   assert.ok(updated.conversion!.events > app.conversion!.events);
 });
 
+test('a scan skips the agents of a state directory moved out of the work directory, and forgets those it listed', async (t) => {
+  const root = await temporary(t);
+  const workDirectory = join(root, 'work');
+  const { claude, codex } = await homes(root, workDirectory);
+  const workspaces = join(root, 'data', 'tracemetis', 'agents', 'claude', 'workspaces');
+  const log = async (cwd: string, session: string, request: string) => {
+    const project = join(claude, cwd.replace(/[^A-Za-z0-9]/g, '-'));
+    await mkdir(project, { recursive: true });
+    await writeFile(join(project, session + '.jsonl'), jsonl(claudeRows(session, cwd, request)));
+    return join(project, session + '.jsonl');
+  };
+  const labeler = await log(join(workspaces, 'labeler-XKqag1'), 'l2', 'Label these actions');
+  const namer = await log(join(workspaces, 'namer-7dQ0pZ'), 'n2', 'Name these goals');
+  await log(join(root, 'agents', 'claude', 'workspaces', 'website'), 'w1', 'Build the website');
+  const open = () =>
+    SessionLibrary.open({
+      workDirectory,
+      roots: { 'claude-code': [claude], codex: [codex] },
+      scope: async () => ({ days: 365_000, moreActionsThan: -1, agents: ['claude-code', 'codex'] }),
+      onChange() {},
+    });
+
+  // Scans before this one listed the labeler; the namer was added by its path.
+  const before = await open();
+  const listed = await before.import(labeler);
+  const added = await before.import(namer);
+  await before.close();
+  const index = join(workDirectory, 'sessions', 'index.json');
+  const saved = JSON.parse(await readFile(index, 'utf8')) as { sessions: SessionEntry[] };
+  await writeFile(
+    index,
+    JSON.stringify({
+      ...saved,
+      sessions: saved.sessions.map((e) => (e.id === listed.id ? { ...e, origin: 'scan' } : e)),
+    }),
+  );
+  const projects = async () => readdir(join(workDirectory, 'projects'), { recursive: true });
+  assert.ok((await projects()).some((p) => p.includes('l2.')));
+
+  const library = await open();
+  t.after(() => library.close());
+  await library.setConsent(true);
+  const scan = await library.scanAndWait();
+  assert.equal(scan.state, 'done', scan.error);
+  assert.equal(scan.found, 3, 'neither agent is found, the look-alike project is');
+  assert.deepEqual(
+    library
+      .list()
+      .map((e) => e.title)
+      .sort(),
+    ['Add tests for the parser', 'Build the website', 'Fix the login bug', 'Name these goals'],
+  );
+  assert.equal(library.get(listed.id), undefined);
+  assert.equal(library.get(added.id)!.origin, 'import', 'a session added by path stays');
+  assert.ok(!(await projects()).some((p) => p.includes('l2.')), 'its conversion goes too');
+});
+
 test('a scan converts the recent logs of the chosen agents and lists the sessions with enough actions', async (t) => {
   const root = await temporary(t);
   const workDirectory = join(root, 'work');

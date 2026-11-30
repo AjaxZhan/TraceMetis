@@ -48,6 +48,7 @@ import {
   completeRemotePath,
   cursorWorkspaces,
   filesInScope,
+  isOwnWorkspace,
   listRemote,
   mirrorFiles,
   mirrorName,
@@ -183,6 +184,18 @@ export function blocked(entry: SessionEntry): string | undefined {
     return 'The file holds several sessions; analyses take one session per file.';
   if (!entry.conversion.actions) return 'The session has no actions to analyze.';
   return undefined;
+}
+
+/**
+ * Whether a session ran where TraceMetis runs its agents: below one of `roots`, or in the
+ * workspace of one of them wherever its state directory is.
+ */
+function ownedBy(directory: string | undefined, roots: readonly string[], separator: string) {
+  return (
+    !!directory &&
+    (isOwnWorkspace(directory) ||
+      roots.some((root) => directory === root || directory.startsWith(root + separator)))
+  );
 }
 
 /** The Cursor project folder a transcript path on a host is in. */
@@ -404,10 +417,30 @@ export class SessionLibrary {
   }
 
   private own(directory: string | undefined): boolean {
-    return (
-      !!directory &&
-      this.ownDirectories.some((d) => directory === d || directory.startsWith(d + sep))
+    return ownedBy(directory, this.ownDirectories, sep);
+  }
+
+  /**
+   * Takes the sessions of TraceMetis's own agents that `own` picks off the list, with their
+   * conversions: scans before their state directory was recognized listed them. Sessions
+   * added by path, followed or analyzed stay.
+   */
+  private async forget(own: (entry: SessionEntry) => boolean): Promise<void> {
+    const gone = this.list().filter(
+      (entry) => entry.origin === 'scan' && !entry.follow && !entry.analyses.length && own(entry),
     );
+    if (!gone.length) return;
+    const run = Promise.allSettled([...this.converting]).then(() =>
+      removeConversions(gone, this.options.workDirectory),
+    );
+    this.cleaning = run;
+    try {
+      await run;
+    } finally {
+      this.cleaning = undefined;
+    }
+    for (const entry of gone) this.entries.delete(entry.id);
+    if (this.opened && !this.entries.has(this.opened.id)) this.opened = undefined;
   }
 
   private save(): Promise<void> {
@@ -494,6 +527,7 @@ export class SessionLibrary {
 
   /** Lists the sessions on this computer; returns those to convert. */
   private async discoverLocal(range: ScanScope, signal: AbortSignal): Promise<SessionEntry[]> {
+    await this.forget((entry) => !entry.remote && this.own(entry.directory));
     const todo: SessionEntry[] = [];
     let found = 0;
     const scanRoots = this.scanRoots;
@@ -524,6 +558,10 @@ export class SessionLibrary {
     const mirror = this.mirror(target);
     const listing = await listRemote(target, this.ssh, signal);
     await pruneOwnClaudeProjects(mirror, listing.roots['claude-code'], listing.home);
+    const own = [ownAgentsDirectory(listing.home)];
+    await this.forget(
+      (entry) => entry.remote?.target === target && ownedBy(entry.directory, own, '/'),
+    );
     const added = this.list().filter(
       (e) => e.remote?.target === target && (e.origin === 'import' || e.follow),
     );
@@ -544,7 +582,6 @@ export class SessionLibrary {
     );
     this.report({ state: 'discovering', current: target }, true);
 
-    const own = ownAgentsDirectory(listing.home);
     const todo: SessionEntry[] = [];
     const seen = new Set<string>();
     const cursor = new Map<string, string[]>();
@@ -557,7 +594,7 @@ export class SessionLibrary {
       for await (const trace of sources[format].discover!({ roots }, { signal })) {
         const path = remotePathOf(mirror, fileURLToPath(trace.source.uri));
         if (!path || !this.inScope(format, trace, range)) continue;
-        if (trace.directory === own || trace.directory?.startsWith(own + '/')) continue;
+        if (ownedBy(trace.directory, own, '/')) continue;
         const project = format === 'cursor' ? cursorProject(path) : undefined;
         const entry = this.merge(
           format,
