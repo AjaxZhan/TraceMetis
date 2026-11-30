@@ -528,12 +528,23 @@ function readAgent(value: unknown, at: (field: string) => Path): AgentSetting {
 }
 
 export async function readConfig(path = defaultConfigPath()): Promise<UserConfig> {
+  return (await readConfigFile(path)).config;
+}
+
+/**
+ * The settings, and the top-level keys this version does not know, such as those a newer
+ * version wrote. Those are ignored here and written back unchanged by `writeConfig`.
+ */
+async function readConfigFile(
+  path: string,
+): Promise<{ config: UserConfig; unknown: Record<string, unknown> }> {
   const config = emptyConfig();
+  const unknown: Record<string, unknown> = {};
   let raw: string;
   try {
     raw = await readFile(path, 'utf8');
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return config;
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { config, unknown };
     throw e;
   }
   // JSON parser diagnostics may include a fragment containing an API key.
@@ -616,7 +627,7 @@ export async function readConfig(path = defaultConfigPath()): Promise<UserConfig
           }
           break;
         default:
-          throw new Error('Unknown top-level key in ' + path);
+          unknown[k] = v;
       }
     }
   } catch (error) {
@@ -625,7 +636,7 @@ export async function readConfig(path = defaultConfigPath()): Promise<UserConfig
       ? error
       : new Error(`${(error as Error).message} (${path})`);
   }
-  return config;
+  return { config, unknown };
 }
 
 /** The file's JSON form: empty sections are left out. */
@@ -713,11 +724,13 @@ export async function writeConfig(
   let committed = false;
   try {
     try {
-      let config = await readConfig(path);
+      const file = await readConfigFile(path);
+      let config = file.config;
       const result = change(config);
       if (result === false) return false;
       if (result !== true) config = result;
-      await handle.writeFile(JSON.stringify(serializeConfig(config), null, 2) + '\n');
+      const out = { ...serializeConfig(config), ...file.unknown };
+      await handle.writeFile(JSON.stringify(out, null, 2) + '\n');
       await handle.sync();
     } finally {
       await handle.close();
