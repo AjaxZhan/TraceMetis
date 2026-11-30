@@ -349,6 +349,13 @@ test('cursors reject changed input, malformed complete records fail at their byt
     events: [],
     cursor: first.cursor,
   });
+  const legacy = JSON.parse(first.cursor) as { input: string };
+  legacy.input = JSON.stringify([...(JSON.parse(legacy.input) as string[]), '16777230', '4242']);
+  assert.deepEqual(
+    await read(claudeCodeSource, source, JSON.stringify(legacy)),
+    { events: [], cursor: first.cursor },
+    'a cursor that also names a device and inode resumes',
+  );
   const other = await fixture(t, row);
   await assert.rejects(read(claudeCodeSource, other.source, first.cursor), /cursor/);
   await assert.rejects(read(codexSource, source, first.cursor), /cursor/);
