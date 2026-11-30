@@ -96,6 +96,23 @@ async function* lines(
     yield { start: lineStart, end, bytes: Buffer.concat(pieces), terminated: false };
 }
 
+/**
+ * Whether a cursor's input names this format and path. Older cursors also carry the file's device
+ * and inode; those are ignored, so a log replaced by a rename (as sync tools write it) resumes
+ * when the bytes already read are unchanged, which the prefix hash checks.
+ */
+function sameInput(saved: unknown, input: string): boolean {
+  if (typeof saved !== 'string') return false;
+  if (saved === input) return true;
+  try {
+    const value: unknown = JSON.parse(saved);
+    const [format, uri] = JSON.parse(input) as [string, string];
+    return Array.isArray(value) && value.length === 4 && value[0] === format && value[1] === uri;
+  } catch {
+    return false;
+  }
+}
+
 function resume(
   cursor: string | undefined,
   input: string,
@@ -107,7 +124,7 @@ function resume(
     !object(c) ||
     c.v !== 2 ||
     typeof c.hash !== 'string' ||
-    c.input !== input ||
+    !sameInput(c.input, input) ||
     typeof c.offset !== 'number' ||
     !Number.isSafeInteger(c.offset) ||
     c.offset < 0 ||
@@ -162,7 +179,7 @@ export function jsonlSource(format: string, decode: Decode): TraceSource {
         const stat = await file.stat({ bigint: true });
         if (!stat.isFile()) throw new Error('Expected a regular JSONL file');
         const end = Number(stat.size);
-        const input = JSON.stringify([format, uri, String(stat.dev), String(stat.ino)]);
+        const input = JSON.stringify([format, uri]);
         const { offset, state, hash: savedHash } = resume(cursor, input, end);
         const locale = (context as Partial<SessionStageContext>).locale;
         state.language = locale ? languageOf(locale) : 'en';

@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  appendFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -265,6 +274,38 @@ for (const format of ['claude-code', 'codex'] as const) {
     }
   });
 }
+
+test('a log a sync tool replaces by rename resumes when it grew and converts afresh when it changed', async (t) => {
+  const dir = await scratch(t);
+  const file = join(dir, 'trace.jsonl');
+  const directory = join(dir, 'checkpoints');
+  const row = (i: number, text = 'Step ' + i) =>
+    JSON.stringify({
+      sessionId: 'synced',
+      uuid: 'm' + i,
+      type: 'assistant',
+      message: { content: [{ type: 'text', text }] },
+    }) + '\n';
+  const replace = async (text: string) => {
+    await writeFile(file + '.tmp', text);
+    await rename(file + '.tmp', file);
+  };
+  await writeFile(file, row(0) + row(1) + row(2));
+  const first = await runCli('claude-code', file, directory);
+  assert.equal(first.eventsRead, 3);
+  const inode = (await stat(file)).ino;
+  await replace(row(0) + row(1) + row(2) + row(3));
+  assert.notEqual((await stat(file)).ino, inode, 'the rename gives the log a new inode');
+  const grown = await runCli('claude-code', file, directory);
+  assert.equal(grown.revision, 2);
+  assert.equal(grown.eventsRead, 1, 'only the appended record is read');
+  assert.equal(grown.events, 4);
+  await replace(row(0) + row(1, 'Step one, edited') + row(2) + row(3));
+  const rewritten = await runCli('claude-code', file, directory);
+  assert.equal(rewritten.revision, 3);
+  assert.equal(rewritten.eventsRead, 4, 'a changed prefix is converted from the start');
+  assert.equal(rewritten.events, 4);
+});
 
 test('local store rejects missing content and concurrent stale writers across processes', async (t) => {
   const dir = await scratch(t);
