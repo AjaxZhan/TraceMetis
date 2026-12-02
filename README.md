@@ -22,11 +22,8 @@
 
 <br><br>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/hero/overview-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/hero/overview-light.svg">
-  <img src="docs/hero/overview-light.svg" alt="A 184-call raw JSONL session log is normalized into 96 actions, reconstructed via a 15-op edit algebra and active-frontier folding into a nested means-end goal tree with failed attempts and standing constraints, paired with a 30-second evidence card and a batch timeline scrubber" width="960">
-</picture>
+<!-- TODO: replace src with the GitHub user-attachments URL for TraceMetis-showcase-en.mp4 after publishing -->
+<video src="https://github.com/user-attachments/assets/REPLACE_ME" controls muted playsinline width="960" title="TraceMetis showcase: a raw coding-agent session is reconstructed into a nested goal tree with evidence cards and a timeline scrubber in the web viewer"></video>
 
 </div>
 
