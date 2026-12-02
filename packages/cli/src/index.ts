@@ -14,7 +14,7 @@ Usage: tracemetis [--help | --version]
        tracemetis trajectory <format> <file.jsonl> [--work-dir <directory>]
        tracemetis analyze <format> <trace.jsonl> --out <directory>
          [--agent <agent>] [--model <model>] [--<stage>-agent <agent>] [--<stage>-model <model>]
-         [--material <file>] [--resume] [--watch | --finish] [--no-serve]
+         [--material <file>] [--resume] [--watch | --finish] [--no-web]
          Run the complete AnyAgent pipeline; see analyze --help for all options.
        tracemetis export <analysis-directory> [--out <page.html>] [--title <title>]
          Write an offline page with the tree, its details and timeline replay.
