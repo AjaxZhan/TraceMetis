@@ -37,6 +37,7 @@ import {
   type ScanSourcesRequest,
   type ServiceEvent,
   type StartAnalysesRequest,
+  type GuideId,
   type Theme,
   type WebHost,
 } from '@tracemetis/web';
@@ -214,6 +215,7 @@ function fakeHost() {
     tests: AgentTestRequest[];
     deleted: string[];
     theme: Theme;
+    guidesSeen: GuideId[];
     actionDetails: [string, number][];
     completed: string[];
     scanned: (string | undefined)[];
@@ -232,6 +234,7 @@ function fakeHost() {
     tests: [],
     deleted: [],
     theme: 'auto',
+    guidesSeen: [],
     actionDetails: [],
     completed: [],
     scanned: [],
@@ -256,6 +259,7 @@ function fakeHost() {
         analysisCount: 1,
         health: [],
         theme: state.theme,
+        guidesSeen: state.guidesSeen,
       };
     },
     async setConsent(granted) {
@@ -264,6 +268,10 @@ function fakeHost() {
     },
     async setTheme(theme) {
       state.theme = theme;
+      return host.state();
+    },
+    async setGuidesSeen(seen) {
+      state.guidesSeen = [...seen];
       return host.state();
     },
     async setScanSources(request) {
@@ -667,6 +675,28 @@ test('the saved theme reaches the host and colors the page before its script run
   assert.equal(state.theme, 'dark');
   assert.equal((await put({ theme: 'auto' })).status, 200);
   assert.match(await page(), /<html lang="en">/);
+});
+
+test('the guides a user finished or skipped reach the host once each, and only known ones', async (t) => {
+  const { port, token, state } = await serve(t);
+  const put = (value: unknown) =>
+    call(port, '/api/guides', {
+      method: 'PUT',
+      headers: {
+        host: `127.0.0.1:${port}`,
+        authorization: 'Bearer ' + token,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(value),
+    });
+  const seen = await put({ seen: ['home', 'sessions', 'home'] });
+  assert.equal(seen.status, 200);
+  assert.deepEqual(JSON.parse(seen.body).guidesSeen, ['home', 'sessions']);
+  assert.equal((await put({ seen: ['tour'] })).status, 400);
+  assert.equal((await put({ seen: 'home' })).status, 400);
+  assert.deepEqual(state.guidesSeen, ['home', 'sessions']);
+  assert.equal((await put({ seen: [] })).status, 200);
+  assert.deepEqual(state.guidesSeen, []);
 });
 
 test('the folders of a session source reach the host for one known agent', async (t) => {

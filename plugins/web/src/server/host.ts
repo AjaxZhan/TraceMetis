@@ -17,6 +17,7 @@ import type {
   DetailRequest,
   DiscoverModelsRequest,
   DiscoverModelsResult,
+  GuideId,
   HealthEntry,
   HealthTarget,
   PathCompletion,
@@ -57,6 +58,8 @@ export interface WebHost {
   setConsent(granted: boolean): Promise<ConsentState>;
   /** Saves the colors of the pages in the configuration file. */
   setTheme(theme: Theme): Promise<ServiceState>;
+  /** Saves which page guides were finished or skipped; an empty list shows them all again. */
+  setGuidesSeen(seen: readonly GuideId[]): Promise<ServiceState>;
   sessions(): Promise<readonly SessionEntry[]>;
   /**
    * Starts a scan of the default agent locations and returns at once: on this computer, or on

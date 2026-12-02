@@ -12,6 +12,7 @@ import {
 } from '@tracemetis/trajectory';
 import {
   AGENT_FORMATS,
+  GUIDES,
   HostError,
   viewAnalysis,
   type ActionDetail,
@@ -38,6 +39,7 @@ import {
   type DiscoverModelsResult,
   type ConfigView,
   type ConsentState,
+  type GuideId,
   type HealthEntry,
   type HealthTarget,
   type HostEvent,
@@ -449,7 +451,28 @@ export class Workbench implements WebHost {
       health: this.healthList(),
       // A configuration file that does not read leaves the pages in the system's colors.
       theme: (await readConfig(this.options.configPath).catch(() => undefined))?.theme ?? 'auto',
+      guidesSeen: await this.guidesSeen(),
     };
+  }
+
+  private get guidesPath() {
+    return join(this.options.workDirectory, 'guides.json');
+  }
+
+  /** A missing or unreadable file shows every guide again. */
+  private async guidesSeen(): Promise<GuideId[]> {
+    const saved: unknown = await readFile(this.guidesPath, 'utf8').then(
+      (text) => (JSON.parse(text) as { seen?: unknown }).seen,
+      () => undefined,
+    );
+    return Array.isArray(saved) ? GUIDES.filter((id) => saved.includes(id)) : [];
+  }
+
+  async setGuidesSeen(seen: readonly GuideId[]): Promise<ServiceState> {
+    await writeJson(this.guidesPath, { seen });
+    const state = await this.state();
+    this.emit({ type: 'state', state });
+    return state;
   }
 
   /** The viewer may set it too: it is the same person's configuration file. */

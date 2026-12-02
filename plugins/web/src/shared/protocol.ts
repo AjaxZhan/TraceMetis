@@ -149,6 +149,8 @@ export interface ServiceState {
   readonly health: readonly HealthEntry[];
   /** The colors the pages use, saved in the configuration file. */
   readonly theme: Theme;
+  /** The page guides finished or skipped, kept in the work directory for every browser. */
+  readonly guidesSeen: readonly GuideId[];
 }
 
 /**
@@ -434,6 +436,10 @@ export type DetailsSetting = 'all' | 'none';
 
 /** The colors of the pages: `auto` follows the system. */
 export type Theme = 'auto' | 'light' | 'dark';
+
+/** The pages whose important controls a guide walks through on the first visit. */
+export const GUIDES = ['home', 'sessions', 'analyses'] as const;
+export type GuideId = (typeof GUIDES)[number];
 
 /** Where an offline page keeps the theme its reader picked; it wins over the embedded one. */
 export const OFFLINE_THEME_KEY = 'tracemetis.theme';

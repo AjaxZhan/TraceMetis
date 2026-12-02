@@ -5,6 +5,7 @@ import type { Action, TimelineFrame } from '@tracemetis/core';
 import { appAssets, faviconLink } from '../assets.js';
 import {
   AGENT_FORMATS,
+  GUIDES,
   type AgentChoices,
   type AgentFormat,
   type AgentTestRequest,
@@ -15,6 +16,7 @@ import {
   type CleanUpRequest,
   type ConfigInput,
   type DiscoverModelsRequest,
+  type GuideId,
   type ServiceEvent,
   type StartAnalysesRequest,
   type Theme,
@@ -350,6 +352,12 @@ export async function startWebServer(
         if (theme !== 'auto' && theme !== 'light' && theme !== 'dark')
           throw new HostError('theme must be auto, light or dark');
         return json(res, 200, await host.setTheme(theme));
+      }
+      case 'PUT guides': {
+        const { seen } = record(await body(req));
+        if (!Array.isArray(seen) || !seen.every((id) => GUIDES.some((g) => g === id)))
+          throw new HostError(`seen must list guides of ${GUIDES.join(', ')}`);
+        return json(res, 200, await host.setGuidesSeen([...new Set(seen as GuideId[])]));
       }
       case 'GET sessions':
         return json(res, 200, await host.sessions());
