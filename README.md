@@ -9,7 +9,8 @@
 
 **Reconstruct goal hierarchies from linear coding-agent traces—with evidence cards in an HTML page.<br>Claude Code · Codex · Cursor · WorkBuddy · Antigravity · Pi. Unmodified `.jsonl` logs. Nothing leaves your machine.**
 
-[![CI](https://img.shields.io/github/actions/workflow/status/AuQWQuA/trace-goal-tree/ci.yml?style=flat-square&label=CI)](https://github.com/AuQWQuA/trace-goal-tree/actions/workflows/ci.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/tencent/tracemetis/ci.yml?style=flat-square&label=CI)](https://github.com/tencent/tracemetis/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/tracemetis?style=flat-square)](https://www.npmjs.com/package/tracemetis)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D24-19705e?style=flat-square)](package.json)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-555555?style=flat-square)](tsconfig.base.json)
 
@@ -17,7 +18,7 @@
 
 [Install](#install) · [How it compares](#how-it-compares) · [Why we built it](#why-we-built-it) · [What it makes](#what-it-makes) · [Verified runs](#verified-on-real-long-horizon-runs) · [Quickstart](#quickstart) · [Models & dials](#models-providers-and-stages) · [How it works](#how-reconstruction-stays-bounded-and-drift-free) · [Architecture](#architecture)
 
-<code>npm run web -- --open</code>
+<code>npx tracemetis web --open</code>
 
 <br><br>
 
@@ -44,16 +45,27 @@ TraceMetis coalesces low-level events into numbered actions, reconstructs the mi
 
 ## Install
 
-Requires **Node.js 24+** and **npm 11+**. Every workspace package builds locally with no private registry access:
+Requires **Node.js 24+**. Install the `tracemetis` command from npm:
 
 ```bash
-git clone https://github.com/AuQWQuA/trace-goal-tree.git
-cd trace-goal-tree
+npm install -g tracemetis
+tracemetis web --open
+```
+
+Or run it once without installing: `npx tracemetis web --open`. `web` starts the local loopback workbench on `127.0.0.1` and opens it in your browser.
+
+To run from source instead (needs **npm 11+**; every workspace package builds locally with no private registry access):
+
+```bash
+git clone https://github.com/tencent/tracemetis.git
+cd tracemetis
 npm ci
 npm run web -- --open
 ```
 
-`npm run web` builds the workspace, starts the local loopback workbench on `127.0.0.1`, and opens it in your browser. Out of the box, TraceMetis uses your existing **Claude Code**, **Codex**, **Cursor**, **Pi**, **CodeBuddy**, or **Antigravity** login—no config file or separate API key is required to run your first analysis.
+In a source checkout, `npm start --` stands in for `tracemetis` in every command below (`npm start -- analyze …`), and `npm run web` builds the workspace before it starts the workbench.
+
+Out of the box, TraceMetis uses your existing **Claude Code**, **Codex**, **Cursor**, **Pi**, **CodeBuddy**, or **Antigravity** login—no config file or separate API key is required to run your first analysis.
 
 <details>
 <summary><b>Claude Code</b> and <b>Codex</b>: zero-config native authentication</summary>
@@ -200,7 +212,7 @@ TraceMetis has been stress-tested across coding and research trajectories spanni
 ### 1. Browse and analyze in the local workbench
 
 ```bash
-npm run web -- --open
+tracemetis web --open
 ```
 
 1. Click **Scan this computer** on Home. TraceMetis shows the exact directories it will read before scanning; conversion into normalized events and coalesced actions uses **zero model calls and zero uploads**. (Prefer one file? Use **Add session manually** with path completion.)
@@ -211,10 +223,10 @@ npm run web -- --open
 
 ```bash
 # Minimal — uses your existing Claude/Codex login and defaults
-npm start -- analyze codex /path/to/rollout.jsonl --out /tmp/my-run
+tracemetis analyze codex /path/to/rollout.jsonl --out /tmp/my-run
 
 # With governing task specs (SKILL.md, briefs) to ground domain terms & flag skipped stages
-npm start -- analyze claude-code ~/.claude/projects/<project>/<session>.jsonl \
+tracemetis analyze claude-code ~/.claude/projects/<project>/<session>.jsonl \
   --material BRIEF.md \
   --material SKILL.md \
   --out /tmp/proposal-run
@@ -223,17 +235,17 @@ npm start -- analyze claude-code ~/.claude/projects/<project>/<session>.jsonl \
 While `analyze` runs, it prints a local URL so you can watch the tree grow in your browser (`--no-serve` disables this). When finished, open `/tmp/proposal-run/session.html`. Interrupted runs resume cleanly from the last committed batch or card:
 
 ```bash
-npm start -- analyze codex /path/to/rollout.jsonl --out /tmp/my-run --resume
+tracemetis analyze codex /path/to/rollout.jsonl --out /tmp/my-run --resume
 ```
 
 ### 3. Follow live runs and remote SSH hosts
 
 ```bash
 # Poll an active log; press Ctrl+C anytime to pause without losing progress
-npm start -- analyze codex /path/to/rollout.jsonl --out /tmp/live-run --watch
+tracemetis analyze codex /path/to/rollout.jsonl --out /tmp/live-run --watch
 
 # Once the agent finishes, settle pending placements and write detail cards
-npm start -- analyze codex /path/to/rollout.jsonl --out /tmp/live-run --resume --finish
+tracemetis analyze codex /path/to/rollout.jsonl --out /tmp/live-run --resume --finish
 
 # Or let `tracemetis web` auto-continue a session whenever ≥22 new actions arrive
 tracemetis sessions follow <session-id>
@@ -246,7 +258,7 @@ tracemetis sessions import --ssh devbox '~/projects/run/session.jsonl'
 ### 4. Re-export or script deterministically
 
 ```bash
-npm start -- export /tmp/proposal-run --out /tmp/proposal-share.html --title "Proposal Pipeline Audit"
+tracemetis export /tmp/proposal-run --out /tmp/proposal-share.html --title "Proposal Pipeline Audit"
 tracemetis sessions list --json
 tracemetis trajectory claude-code session.jsonl   # deterministic action extraction (0 tokens)
 ```
@@ -306,7 +318,7 @@ See [`docs/incremental-analysis.md`](docs/incremental-analysis.md) for checkpoin
 Modular TypeScript monorepo with explicit composition and zero runtime service-locator magic. Package boundaries in [`tooling/boundaries.js`](tooling/boundaries.js) are enforced by both ESLint and `npm test`.
 
 ```text
-trace-goal-tree/
+tracemetis/
 ├── packages/
 │   ├── contracts/          # Zero-dependency data & wire-format types (TraceEvent, Action, GoalSnapshot)
 │   ├── core/               # Stage graph, 15-op incremental edit algebra, invariant checks & ports
