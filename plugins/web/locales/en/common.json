@@ -1,0 +1,19 @@
+{
+  "common.close": "Close",
+  "common.closeEsc": "Close (Esc)",
+  "common.daysAgo": "{n} d ago",
+  "common.hoursAgo": "{n} h ago",
+  "common.justNow": "just now",
+  "common.language.title": "Interface language: English; click for Chinese",
+  "common.minAgo": "{n} min ago",
+  "common.theme.auto": "Auto (follows the system)",
+  "common.theme.dark": "Dark",
+  "common.theme.light": "Light",
+  "common.theme.title": "Theme: {current}; click for {next}",
+  "common.tour.back": "Back",
+  "common.tour.count": "{n} of {total}",
+  "common.tour.done": "Done",
+  "common.tour.next": "Next",
+  "common.tour.skip": "Skip",
+  "common.tour.skipTitle": "Close the guide (Esc)"
+}

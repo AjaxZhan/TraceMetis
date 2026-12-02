@@ -9,8 +9,9 @@ import { decodeFrames } from '../shared/timeline.js';
 import { agentsPill } from './agents.js';
 import { h, stamp } from './dom.js';
 import { icon } from './icons.js';
-import { pageTheme, themeButton } from './theme.js';
+import { languageButton, pageTheme, themeButton } from './theme.js';
 import { Viewer, type ViewerViewState } from './viewer/viewer.js';
+import { t, tp } from './i18n.js';
 
 export interface EmbeddedPage {
   readonly title: string;
@@ -31,7 +32,7 @@ export function mountStatic(root: HTMLElement, page: EmbeddedPage) {
   const picker = multi
     ? h(
         'select',
-        { class: 'picker', 'aria-label': 'Session' },
+        { class: 'picker', 'aria-label': t('shell.static.session') },
         choices.map(({ a, index }) =>
           h('option', { value: String(index) }, a.summary.title ?? a.summary.id),
         ),
@@ -57,9 +58,9 @@ export function mountStatic(root: HTMLElement, page: EmbeddedPage) {
       h(
         'span',
         { class: 'note', title: stamp(page.generatedAt) },
-        `Exported ${stamp(page.generatedAt)}`,
+        t('shell.static.exported', { when: stamp(page.generatedAt) }),
       ),
-      h('span', { class: 'top-actions' }, theme.element),
+      h('span', { class: 'top-actions' }, theme.element, languageButton()),
     ),
     main,
   );
@@ -107,7 +108,7 @@ export function mountStatic(root: HTMLElement, page: EmbeddedPage) {
     const top = stack.at(-1);
     if (top) {
       viewer.setParentTrail({
-        parentLabel: stack.length > 1 ? 'Parent tree' : 'Main tree',
+        parentLabel: t(stack.length > 1 ? 'shell.static.parentTree' : 'shell.static.mainTree'),
         ...(top.parentGoal ? { parentGoal: top.parentGoal } : {}),
         subagentLabel: top.subagentLabel,
         onBack: pop,
@@ -121,14 +122,18 @@ export function mountStatic(root: HTMLElement, page: EmbeddedPage) {
       h(
         'div',
         { class: 'analysis-head' },
-        top && h('span', { class: 'chip sub-role' }, icon('robot'), 'subagent'),
+        top && h('span', { class: 'chip sub-role' }, icon('robot'), t('shell.static.subagent')),
         h('h1', null, displayTitle),
         s.format && h('span', { class: `chip agent ${s.format}` }, AGENT_NAMES[s.format]),
         h('span', { class: 'grow' }),
         h(
           'span',
           { class: 'muted' },
-          `${s.batches} batches · ${s.goals} goals · ${s.analyzedActions} actions`,
+          [
+            tp('shell.count.batch', 'shell.count.batches', s.batches),
+            tp('shell.count.goal', 'shell.count.goals', s.goals),
+            tp('shell.count.action', 'shell.count.actions', s.analyzedActions),
+          ].join(' · '),
         ),
         agents.element,
       ),
@@ -149,5 +154,5 @@ export function mountStatic(root: HTMLElement, page: EmbeddedPage) {
     show(page.analyses[Number(picker.value)]!);
   });
   if (choices[0]) show(choices[0].a);
-  else main.append(h('p', { class: 'hint' }, 'This page contains no analyses.'));
+  else main.append(h('p', { class: 'hint' }, t('shell.static.empty')));
 }

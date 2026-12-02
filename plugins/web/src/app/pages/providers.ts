@@ -12,6 +12,7 @@ import { savedProviderInput } from '../agent-table.js';
 import { api } from '../api.js';
 import { h, modal, replace, toast, type Child } from '../dom.js';
 import { healthButton } from '../health.js';
+import { t, uiLocale } from '../i18n.js';
 import { icon } from '../icons.js';
 import { logo, providerLogo } from '../logos.js';
 import { helpTip } from '../tooltip.js';
@@ -83,14 +84,14 @@ function validURL(text: string) {
 function problems(form: Form, taken: readonly string[]): Map<string, string> {
   const errors = new Map<string, string>();
   const name = form.name.trim();
-  if (!NAME.test(name)) errors.set('name', 'Use a letter, then letters, digits, - or _ (up to 64)');
-  else if (taken.includes(name)) errors.set('name', 'Another provider has this name');
+  if (!NAME.test(name)) errors.set('name', t('settings.providers.error.name'));
+  else if (taken.includes(name)) errors.set('name', t('settings.providers.error.taken'));
   if (form.baseURL.trim() && !validURL(form.baseURL.trim()))
-    errors.set('baseURL', 'An http(s) address without credentials, query or fragment');
+    errors.set('baseURL', t('settings.providers.error.url'));
   if (form.key === 'env' && !ENV.test(form.env.trim()))
-    errors.set('env', 'A variable name such as TEAM_MODEL_KEY');
+    errors.set('env', t('settings.providers.error.env'));
   if (form.key === 'value' && (!form.value || /[\r\n\0]/.test(form.value)))
-    errors.set('value', 'Paste the key on one line');
+    errors.set('value', t('settings.providers.error.value'));
   return errors;
 }
 
@@ -152,7 +153,7 @@ function editProvider(view: ConfigView, existing: ProviderView | undefined, save
   const submit = h(
     'button',
     { type: 'submit', class: 'button primary' },
-    existing ? 'Save' : 'Add provider',
+    existing ? t('settings.providers.save') : t('settings.providers.add'),
   );
   const update = () => {
     const errors = problems(form, taken);
@@ -163,9 +164,7 @@ function editProvider(view: ConfigView, existing: ProviderView | undefined, save
       element.hidden = !message;
     }
     submit.disabled = saving || errors.size > 0;
-    submit.title =
-      [...errors.values()][0] ??
-      'Write this provider to the configuration file; other settings stay as saved';
+    submit.title = [...errors.values()][0] ?? t('settings.providers.save.title');
   };
   const error = (key: string) =>
     h('div', { class: 'field-error', 'data-error': key, hidden: true });
@@ -200,14 +199,14 @@ function editProvider(view: ConfigView, existing: ProviderView | undefined, save
     const protocol = h(
       'select',
       {
-        'aria-label': 'Protocol',
+        'aria-label': t('settings.providers.protocol'),
         onchange: (event: Event) => {
           form.protocol = (event.target as HTMLSelectElement).value;
           render();
         },
       },
-      h('option', { value: '' }, 'Choose a protocol'),
-      view.options.protocols.map((t) => h('option', { value: t.id }, t.label)),
+      h('option', { value: '' }, t('settings.providers.protocol.choose')),
+      view.options.protocols.map((o) => h('option', { value: o.id }, o.label)),
     );
     protocol.value = form.protocol;
     const modes = (['none', 'env', form.stored !== undefined ? 'stored' : 'value'] as const).map(
@@ -225,57 +224,59 @@ function editProvider(view: ConfigView, existing: ProviderView | undefined, save
               : '',
             title:
               mode === 'none'
-                ? 'The provider needs no API key'
+                ? t('settings.providers.key.none.title')
                 : mode === 'env'
-                  ? 'Read the API key from an environment variable of the service'
-                  : 'Keep the API key in the configuration file, readable only by you',
+                  ? t('settings.providers.key.env.title')
+                  : t('settings.providers.key.file.title'),
             onclick: () => {
               form.key = mode;
               render();
             },
           },
-          mode === 'none' ? 'None' : mode === 'env' ? 'Environment variable' : 'Store in file',
+          mode === 'none'
+            ? t('settings.providers.key.none')
+            : mode === 'env'
+              ? t('settings.providers.key.env')
+              : t('settings.providers.key.file'),
         ),
     );
-    let key: Child = h(
-      'span',
-      { class: 'muted small' },
-      'Requests carry no key; the endpoint must not need one.',
-    );
+    let key: Child = h('span', { class: 'muted small' }, t('settings.providers.key.none.help'));
     if (form.key === 'env')
       key = h(
         'div',
         { class: 'inline' },
         text('env', form.env, (v) => (form.env = v), {
           placeholder: 'TEAM_MODEL_KEY',
-          'aria-label': 'Variable name',
+          'aria-label': t('settings.providers.key.envName'),
         }),
         form.loadedEnv !== undefined &&
           form.env.trim() === form.loadedEnv &&
           h(
             'span',
             { class: `presence ${form.envPresent ? 'ok' : 'missing'}` },
-            form.envPresent ? 'set in this environment' : 'not set where this service runs',
+            form.envPresent
+              ? t('settings.providers.key.envSet')
+              : t('settings.providers.key.envMissing'),
           ),
       );
     else if (form.key === 'stored')
       key = h(
         'div',
         { class: 'inline' },
-        h('span', { class: 'stored' }, `A key is stored (${form.stored})`),
+        h('span', { class: 'stored' }, t('settings.providers.key.stored', { hint: form.stored })),
         h(
           'button',
           {
             type: 'button',
             class: 'button small quiet',
-            title: 'Type a new API key in place of the stored one',
+            title: t('settings.providers.key.replace.title'),
             onclick: () => {
               form.key = 'value';
               form.value = '';
               render();
             },
           },
-          'Replace',
+          t('settings.providers.key.replace'),
         ),
       );
     else if (form.key === 'value')
@@ -286,8 +287,8 @@ function editProvider(view: ConfigView, existing: ProviderView | undefined, save
           type: 'password',
           value: form.value,
           autocomplete: 'off',
-          placeholder: 'Paste the API key',
-          'aria-label': 'API key',
+          placeholder: t('settings.providers.key.paste'),
+          'aria-label': t('settings.providers.key'),
           oninput: (event: Event) => {
             form.value = (event.target as HTMLInputElement).value;
             edited.add('value');
@@ -300,42 +301,42 @@ function editProvider(view: ConfigView, existing: ProviderView | undefined, save
             {
               type: 'button',
               class: 'button small quiet',
-              title: 'Drop the typed key and keep using the stored one',
+              title: t('settings.providers.key.keep.title'),
               onclick: () => {
                 form.key = 'stored';
                 form.value = '';
                 render();
               },
             },
-            'Keep the stored key',
+            t('settings.providers.key.keep'),
           ),
       );
     replace(
       body,
       field(
-        'Name',
+        t('settings.providers.name'),
         text('name', form.name, (v) => (form.name = v), {
           class: 'mono',
           placeholder: 'name',
-          'aria-label': 'Provider name',
+          'aria-label': t('settings.providers.name.label'),
         }),
-        'How the agents table refers to this provider.',
+        t('settings.providers.name.help'),
         'name',
       ),
       field(
-        'Protocol',
+        t('settings.providers.protocol'),
         protocol,
-        view.options.protocols.find((t) => t.id === form.protocol)?.description ??
-          'The API the endpoint speaks.',
+        view.options.protocols.find((o) => o.id === form.protocol)?.description ??
+          t('settings.providers.protocol.help'),
       ),
       field(
-        'Address',
+        t('settings.providers.address'),
         text('baseURL', form.baseURL, (v) => (form.baseURL = v), {
           placeholder: 'https://…',
           inputmode: 'url',
-          'aria-label': 'Address',
+          'aria-label': t('settings.providers.address'),
         }),
-        'Base URL of the endpoint, such as https://gateway.example.org',
+        t('settings.providers.address.help'),
         'baseURL',
       ),
       h(
@@ -344,10 +345,8 @@ function editProvider(view: ConfigView, existing: ProviderView | undefined, save
         h(
           'span',
           { class: 'form-label' },
-          'API key',
-          helpTip(
-            'An environment variable is read where this service runs. A key stored in the file is saved with owner-only permissions; the browser never receives it back.',
-          ),
+          t('settings.providers.key'),
+          helpTip(t('settings.providers.key.help')),
         ),
         h('div', { class: 'seg small' }, modes),
         key,
@@ -368,11 +367,7 @@ function editProvider(view: ConfigView, existing: ProviderView | undefined, save
           void commit();
         },
       },
-      h(
-        'p',
-        { class: 'muted small' },
-        'A provider sends an agent’s requests through an API gateway or another compatible endpoint instead of its own login. Claude needs an Anthropic Messages endpoint, Codex a Responses endpoint and CodeBuddy a Chat Completions endpoint.',
-      ),
+      h('p', { class: 'muted small' }, t('settings.providers.intro')),
       body,
       h(
         'div',
@@ -382,16 +377,18 @@ function editProvider(view: ConfigView, existing: ProviderView | undefined, save
           {
             type: 'button',
             class: 'button quiet',
-            title: 'Close without saving',
+            title: t('settings.providers.cancel.title'),
             onclick: () => dialog.close(),
           },
-          'Cancel',
+          t('settings.providers.cancel'),
         ),
         submit,
       ),
     ),
     {
-      title: existing ? `Edit provider “${existing.name}”` : 'Add an LLM provider',
+      title: existing
+        ? t('settings.providers.edit.dialog', { name: existing.name })
+        : t('settings.providers.add.dialog'),
       className: 'provider-dialog',
     },
   );
@@ -403,7 +400,11 @@ function editProvider(view: ConfigView, existing: ProviderView | undefined, save
       const input = inputOf(form, existing?.name);
       const next = await save(existing?.name, input);
       dialog.close();
-      toast(existing ? `Saved provider “${input.name}”` : `Added provider “${input.name}”`);
+      toast(
+        existing
+          ? t('settings.providers.saved', { name: input.name })
+          : t('settings.providers.added', { name: input.name }),
+      );
       saved(next, existing?.name, input.name);
     } catch (e) {
       toast((e as Error).message, 'error');
@@ -419,50 +420,57 @@ function editProvider(view: ConfigView, existing: ProviderView | undefined, save
 /** Asks before removing a provider, naming the default and the stages that use it. */
 function removeProvider(view: ConfigView, p: ProviderView, saved: ProviderSaved) {
   const users = [
-    ...(view.agent.provider === p.name ? ['The default'] : []),
+    ...(view.agent.provider === p.name ? [t('settings.providers.remove.default')] : []),
     ...view.options.stages
       .filter((s) => view.stages[s.id as AnalysisStage]?.provider === p.name)
       .map((s) => s.label),
   ];
   const remove = h(
     'button',
-    { class: 'button danger', title: 'Remove it from the configuration file now' },
-    'Remove',
+    { class: 'button danger', title: t('settings.providers.remove.title') },
+    t('settings.providers.remove'),
   );
   const dialog = modal(
     h(
       'div',
       { class: 'confirm' },
-      h(
-        'p',
-        null,
-        `This removes “${p.name}” and how it finds its key from the configuration file.`,
-      ),
+      h('p', null, t('settings.providers.remove.message', { name: p.name })),
       users.length > 0 &&
         h(
           'p',
           { class: 'warn-note' },
-          `${new Intl.ListFormat('en').format(users)} ${users.length > 1 ? 'use' : 'uses'} it, and will go back to the agent’s own login and model.`,
+          t(
+            users.length > 1
+              ? 'settings.providers.remove.users.other'
+              : 'settings.providers.remove.users.one',
+            {
+              users: new Intl.ListFormat(uiLocale()).format(users),
+            },
+          ),
         ),
       h(
         'div',
         { class: 'modal-actions' },
         h(
           'button',
-          { class: 'button quiet', title: 'Keep it', onclick: () => dialog.close() },
-          'Cancel',
+          {
+            class: 'button quiet',
+            title: t('settings.providers.keepIt'),
+            onclick: () => dialog.close(),
+          },
+          t('settings.providers.cancel'),
         ),
         remove,
       ),
     ),
-    { title: `Remove provider “${p.name}”?` },
+    { title: t('settings.providers.remove.dialog', { name: p.name }) },
   );
   remove.addEventListener('click', () => {
     remove.disabled = true;
     void save(p.name, undefined).then(
       (next) => {
         dialog.close();
-        toast(`Removed provider “${p.name}”`);
+        toast(t('settings.providers.removed', { name: p.name }));
         saved(next, p.name);
       },
       (error: unknown) => {
@@ -489,7 +497,7 @@ function providerParts(
   saved: ProviderSaved,
 ) {
   const entry = health.find((e) => e.kind === 'provider' && e.id === p.name);
-  const protocol = view.options.protocols.find((t) => t.id === p.protocol)?.label;
+  const protocol = view.options.protocols.find((o) => o.id === p.protocol)?.label;
   const issues = view.issues.filter(
     (i) => i.field === `providers.${p.name}` || i.field.startsWith(`providers.${p.name}.`),
   );
@@ -499,8 +507,18 @@ function providerParts(
       {
         type: 'button',
         class: kind === 'edit' ? 'tile-action' : 'tile-action remove',
-        title: `${kind === 'edit' ? 'Edit' : 'Remove'} ${p.name}`,
-        'aria-label': `${kind === 'edit' ? 'Edit' : 'Remove'} provider ${p.name}`,
+        title: t(
+          kind === 'edit' ? 'settings.providers.tile.edit' : 'settings.providers.tile.remove',
+          {
+            name: p.name,
+          },
+        ),
+        'aria-label': t(
+          kind === 'edit'
+            ? 'settings.providers.tile.edit.label'
+            : 'settings.providers.tile.remove.label',
+          { name: p.name },
+        ),
         onclick: () =>
           kind === 'edit' ? editProvider(view, p, saved) : removeProvider(view, p, saved),
       },
@@ -512,11 +530,19 @@ function providerParts(
     sub: h(
       'span',
       { class: 'tile-sub', title: p.baseURL ?? '' },
-      [protocol ?? 'No protocol', p.baseURL ? hostOf(p.baseURL) : 'no address'].join(' · '),
+      [
+        protocol ?? t('settings.providers.noProtocol'),
+        p.baseURL ? hostOf(p.baseURL) : t('settings.providers.noAddress'),
+      ].join(' · '),
     ),
     state: entry
       ? healthButton(entry)
-      : h('span', { class: 'health-state' }, h('span', { class: 'light' }), 'Not checked yet'),
+      : h(
+          'span',
+          { class: 'health-state' },
+          h('span', { class: 'light' }),
+          t('settings.providers.notChecked'),
+        ),
     issue:
       issues.length > 0 &&
       h(
@@ -527,8 +553,6 @@ function providerParts(
     actions: h('span', { class: 'tile-actions' }, action('edit'), action('remove')),
   };
 }
-
-const ADD_TITLE = 'Add an API gateway or another compatible endpoint for the agents to use';
 
 /** A tile per provider, with its light and its edit and remove buttons, then one that adds one. */
 export function providerTiles(
@@ -560,11 +584,11 @@ export function providerTiles(
       {
         type: 'button',
         class: 'tile add',
-        title: ADD_TITLE,
+        title: t('settings.providers.addTile.title'),
         onclick: () => editProvider(view, undefined, saved),
       },
       h('span', { class: 'tile-plus' }, icon('plus')),
-      h('span', { class: 'tile-name' }, 'Add LLM provider'),
+      h('span', { class: 'tile-name' }, t('settings.providers.addTile')),
     ),
   ];
 }
@@ -599,11 +623,11 @@ export function providerRows(
       {
         type: 'button',
         class: 'engine-row add',
-        title: ADD_TITLE,
+        title: t('settings.providers.addTile.title'),
         onclick: () => editProvider(view, undefined, saved),
       },
       h('span', { class: 'engine-badge' }, icon('plus')),
-      h('span', { class: 'engine-name' }, 'Add LLM provider'),
+      h('span', { class: 'engine-name' }, t('settings.providers.addTile')),
     ),
   ];
 }

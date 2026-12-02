@@ -1,13 +1,14 @@
 import type { AnalysisState, AnalysisSummary, ServiceEvent } from '../shared/protocol.js';
 import { h } from './dom.js';
+import { t, type MessageKey } from './i18n.js';
 
 const KEY = 'tracemetis.notify';
 
-const ENDED: Partial<Record<AnalysisState, string>> = {
-  complete: 'Analysis complete',
-  stopped: 'Analysis stopped',
-  failed: 'Analysis failed',
-  cancelled: 'Analysis cancelled',
+const ENDED: Partial<Record<AnalysisState, MessageKey>> = {
+  complete: 'shell.notify.complete',
+  stopped: 'shell.notify.stopped',
+  failed: 'shell.notify.failed',
+  cancelled: 'shell.notify.cancelled',
 };
 
 const supported = () => typeof Notification === 'function';
@@ -31,10 +32,6 @@ function save(ids: ReadonlySet<string>) {
   }
 }
 
-const BLOCKED = 'The browser blocks notifications from this page; allow them in its site settings.';
-const ALLOWED =
-  'Shows a system notification when this analysis ends, while TraceMetis is open in a tab.';
-
 /** A switch that asks for a notification when analysis `id` ends, or null without browser support. */
 export function notifyToggle(id: string): HTMLElement | null {
   if (!supported()) return null;
@@ -48,9 +45,9 @@ export function notifyToggle(id: string): HTMLElement | null {
   });
   const label = h(
     'label',
-    { class: 'switch', title: denied ? BLOCKED : ALLOWED },
+    { class: 'switch', title: t(denied ? 'shell.notify.blocked' : 'shell.notify.allowed') },
     box,
-    'Notify me when it finishes',
+    t('shell.notify.toggle'),
   );
   const change = async () => {
     const ids = wanted();
@@ -62,7 +59,7 @@ export function notifyToggle(id: string): HTMLElement | null {
       if (permission !== 'granted') {
         box.checked = false;
         box.disabled = permission === 'denied';
-        label.title = box.disabled ? BLOCKED : ALLOWED;
+        label.title = t(box.disabled ? 'shell.notify.blocked' : 'shell.notify.allowed');
         return;
       }
       ids.add(id);
@@ -89,7 +86,7 @@ export function watchCompletions(
       ids.delete(id);
       if (!s || Notification.permission !== 'granted') continue;
       // The tag keeps several open tabs from showing the same notification twice.
-      const note = new Notification(ENDED[s.state]!, {
+      const note = new Notification(t(ENDED[s.state]!), {
         body: s.title ?? s.id,
         tag: `tracemetis-${s.id}`,
       });

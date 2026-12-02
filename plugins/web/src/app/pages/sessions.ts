@@ -11,7 +11,7 @@ import {
 } from '../../shared/protocol.js';
 import { api } from '../api.js';
 import type { Page } from '../app.js';
-import { bytes, compact, h, plural, relative, replace, stamp, toast } from '../dom.js';
+import { bytes, compact, h, relative, replace, stamp, toast } from '../dom.js';
 import { icon, iconic } from '../icons.js';
 import { FORMAT_LOGOS, logo } from '../logos.js';
 import { offerTour, stopTour, type TourStep } from '../tour.js';
@@ -38,6 +38,7 @@ import {
   watchButton,
   type StartOptions,
 } from './start.js';
+import { num, t, tp } from '../i18n.js';
 
 const PAGE = 200;
 
@@ -46,10 +47,8 @@ const groupKey = projectKey;
 /** The location filter: every session, this computer's, or one host's as `ssh:<host>`. */
 type Location = 'all' | 'local' | `ssh:${string}`;
 
-const LOCAL_SCAN =
-  'Look again for Claude Code, Codex, Cursor, WorkBuddy, Antigravity and Pi sessions on this computer and convert new or grown logs; no model is called';
-const remoteScan = (host: string) =>
-  `Look again for sessions on ${host}, copy new and grown logs to this computer and convert them here; no model is called`;
+const localScan = () => t('sessions.list.localScan');
+const remoteScan = (host: string) => t('sessions.list.remoteScan', { host });
 
 export const sessionsPage: Page = (container, ctx) => {
   let sessions: readonly SessionEntry[] = [];
@@ -81,16 +80,16 @@ export const sessionsPage: Page = (container, ctx) => {
   let scanTarget: string | undefined;
   const scanButton = h(
     'button',
-    { class: 'button', title: LOCAL_SCAN, onclick: () => void scan(scanTarget) },
-    'Rescan',
+    { class: 'button', title: localScan(), onclick: () => void scan(scanTarget) },
+    t('sessions.list.rescan'),
   );
   const scanWhere = targetSelect({
-    label: 'Where Rescan looks for sessions',
+    label: t('sessions.list.rescanWhere'),
     value: savedScanTarget(),
     onchange: (target) => {
       scanTarget = target;
       saveScanTarget(target);
-      scanButton.title = target ? remoteScan(target) : LOCAL_SCAN;
+      scanButton.title = target ? remoteScan(target) : localScan();
     },
   });
   const consentBox = h('div');
@@ -107,7 +106,7 @@ export const sessionsPage: Page = (container, ctx) => {
     'button',
     {
       class: 'button',
-      title: 'Add one session log by typing its path; no model is called',
+      title: t('sessions.list.addTitle'),
       onclick: () =>
         addSession((entry) => {
           selected.add(entry.id);
@@ -115,13 +114,13 @@ export const sessionsPage: Page = (container, ctx) => {
         }),
     },
     icon('plus'),
-    'Add session',
+    t('sessions.add.submit'),
   );
 
   const search = h('input', {
     type: 'search',
-    placeholder: 'Search title, project or file',
-    'aria-label': 'Search sessions',
+    placeholder: t('sessions.list.searchPlaceholder'),
+    'aria-label': t('sessions.list.search'),
     oninput: () => {
       filter.q = search.value.trim().toLowerCase();
       limit = PAGE;
@@ -131,19 +130,19 @@ export const sessionsPage: Page = (container, ctx) => {
   const agent = h(
     'select',
     {
-      'aria-label': 'Agent',
+      'aria-label': t('sessions.list.agent'),
       onchange: () => {
         filter.agent = agent.value as typeof filter.agent;
         renderList();
       },
     },
-    h('option', { value: 'all' }, 'All agents'),
+    h('option', { value: 'all' }, t('sessions.list.allAgents')),
     AGENT_FORMATS.map((f) => h('option', { value: f }, AGENT_NAMES[f])),
   );
   /** Shown once sessions come from SSH hosts; lists the hosts they come from. */
   const hostFilter = h('select', {
-    'aria-label': 'Location',
-    title: 'Sessions of this computer or of one SSH host',
+    'aria-label': t('sessions.list.location'),
+    title: t('sessions.list.locationTitle'),
     hidden: true,
     onchange: () => {
       filter.where = hostFilter.value as Location;
@@ -158,8 +157,8 @@ export const sessionsPage: Page = (container, ctx) => {
       filter.where = 'all';
     replace(
       hostFilter,
-      h('option', { value: 'all' }, 'All locations'),
-      h('option', { value: 'local' }, 'Local'),
+      h('option', { value: 'all' }, t('sessions.list.allLocations')),
+      h('option', { value: 'local' }, t('sessions.list.local')),
       hosts.map((host) => h('option', { value: `ssh:${host}` }, host)),
     );
     hostFilter.value = filter.where;
@@ -206,8 +205,8 @@ export const sessionsPage: Page = (container, ctx) => {
     search,
     agent,
     hostFilter,
-    toggle('Active now', 'active', 'Sessions written to in the last 10 minutes'),
-    toggle('Subagent sessions', 'subagents', 'Include sessions that another agent started'),
+    toggle(t('sessions.list.activeNow'), 'active', t('sessions.list.activeTitle')),
+    toggle(t('sessions.list.subagents'), 'subagents', t('sessions.list.subagentsTitle')),
     h('span', { class: 'grow' }),
     shown,
     h(
@@ -215,18 +214,18 @@ export const sessionsPage: Page = (container, ctx) => {
       {
         class: 'button small quiet iconic',
         onclick: () => foldAll(true),
-        title: 'Fold every directory',
+        title: t('sessions.list.collapseTitle'),
       },
-      iconic('collapse-all', 'Collapse all'),
+      iconic('collapse-all', t('sessions.list.collapse')),
     ),
     h(
       'button',
       {
         class: 'button small quiet iconic',
         onclick: () => foldAll(false),
-        title: 'Show the sessions of every directory',
+        title: t('sessions.list.expandTitle'),
       },
-      iconic('expand-all', 'Expand all'),
+      iconic('expand-all', t('sessions.list.expand')),
     ),
   );
 
@@ -234,7 +233,7 @@ export const sessionsPage: Page = (container, ctx) => {
     h(
       'div',
       { class: 'page-head' },
-      h('h1', null, icon('comment-discussion'), 'Sessions'),
+      h('h1', null, icon('comment-discussion'), t('sessions.list.heading')),
       h('span', { class: 'grow' }),
       scanStatus,
       addButton,
@@ -273,26 +272,25 @@ export const sessionsPage: Page = (container, ctx) => {
         h(
           'div',
           { class: 'banner' },
-          'Automatic scanning is off. Add session files one by one, or ',
+          t('sessions.list.consent1'),
           h(
             'button',
             {
               class: 'link',
-              title: 'Turn scanning on and look for sessions now',
+              title: t('sessions.list.consentScanTitle'),
               onclick: () => void scan(undefined),
             },
-            'scan this computer',
+            t('sessions.list.consentScan'),
           ),
-          ' for agent sessions (read locally, nothing is uploaded), or ',
+          t('sessions.list.consent2'),
           h(
             'button',
             {
               class: 'link',
-              title:
-                'Copy the session logs of a host in your SSH configuration and convert them here',
+              title: t('sessions.list.consentHostTitle'),
               onclick: () => scanHost(ctx, scanned),
             },
-            'an SSH host',
+            t('sessions.list.consentHost'),
           ),
           '.',
         ),
@@ -306,20 +304,26 @@ export const sessionsPage: Page = (container, ctx) => {
     const busy = scanBusy(s);
     scanButton.disabled = scanWhere.disabled = busy;
     scanStatus.classList.toggle('busy', busy);
-    const on = s.target ? ` on ${s.target}` : '';
     if (s.state === 'copying')
       replace(
         scanStatus,
         h('span', { class: 'spinner' }),
         s.copy
-          ? `Copying from ${s.target}: ${s.copy.files} of ${plural(s.copy.total, 'log')}`
-          : `Listing the sessions on ${s.target}…`,
+          ? t('sessions.home.copying', {
+              host: s.target,
+              done: num(s.copy.files),
+              total: num(s.copy.total),
+            })
+          : t('sessions.home.listing', { host: s.target }),
         s.copy &&
           h(
             'div',
             {
               class: 'progress',
-              title: `${bytes(s.copy.bytes)} of ${bytes(s.copy.totalBytes)}`,
+              title: t('sessions.list.bytesOf', {
+                done: bytes(s.copy.bytes),
+                total: bytes(s.copy.totalBytes),
+              }),
             },
             h('span', {
               style: `width:${s.copy.totalBytes ? Math.round((s.copy.bytes / s.copy.totalBytes) * 100) : 0}%`,
@@ -329,12 +333,14 @@ export const sessionsPage: Page = (container, ctx) => {
     else if (s.state === 'discovering')
       scanStatus.replaceChildren(
         h('span', { class: 'spinner' }),
-        `Looking for sessions${on}… ${s.found} found`,
+        s.target
+          ? t('sessions.home.lookingOn', { host: s.target, n: num(s.found) })
+          : t('sessions.home.looking', { n: num(s.found) }),
       );
     else if (s.state === 'converting')
       scanStatus.replaceChildren(
         h('span', { class: 'spinner' }),
-        `Converting ${s.converted + s.failed} of ${s.pending}`,
+        t('sessions.home.converting', { done: num(s.converted + s.failed), total: num(s.pending) }),
         h(
           'div',
           { class: 'progress' },
@@ -348,7 +354,13 @@ export const sessionsPage: Page = (container, ctx) => {
         h(
           'span',
           { title: stamp(s.finishedAt) },
-          `Scanned${s.target ? ' ' + s.target : ''} ${relative(s.finishedAt)} · ${plural(s.found, 'session')}${s.failed ? ` · ${s.failed} could not be read` : ''}`,
+          t(s.target ? 'sessions.list.scannedOn' : 'sessions.list.scanned', {
+            host: s.target,
+            when: relative(s.finishedAt),
+          }) +
+            ' · ' +
+            tp('sessions.start.sessionsOne', 'sessions.start.sessionsOther', s.found) +
+            (s.failed ? t('sessions.list.unreadable', { n: num(s.failed) }) : ''),
         ),
       );
     else if (s.state === 'failed')
@@ -356,7 +368,10 @@ export const sessionsPage: Page = (container, ctx) => {
         h(
           'span',
           { class: 'warn', title: s.error ?? '' },
-          `Scan${on} failed: ${s.error ?? 'unknown error'}`,
+          t(s.target ? 'sessions.home.scanFailedOn' : 'sessions.home.scanFailed', {
+            host: s.target,
+            error: s.error ?? t('sessions.home.unknownError'),
+          }),
         ),
       );
     else scanStatus.replaceChildren();
@@ -389,7 +404,7 @@ export const sessionsPage: Page = (container, ctx) => {
     const library = listBox.parentElement!;
     library.hidden = !sessions.length && !consent.granted;
     if (!loaded) {
-      listBox.replaceChildren(h('p', { class: 'muted' }, 'Loading…'));
+      listBox.replaceChildren(h('p', { class: 'muted' }, t('sessions.start.loading')));
       return;
     }
     if (!list.length) {
@@ -398,10 +413,10 @@ export const sessionsPage: Page = (container, ctx) => {
           'div',
           { class: 'empty' },
           sessions.length
-            ? 'No sessions match the filters.'
+            ? t('sessions.list.noMatch')
             : scanBusy(ctx.state.scan)
-              ? 'Looking for sessions…'
-              : 'No sessions yet. Scan this computer or an SSH host, or add a session file.',
+              ? t('sessions.list.looking')
+              : t('sessions.list.empty'),
         ),
       );
       renderBar();
@@ -411,8 +426,8 @@ export const sessionsPage: Page = (container, ctx) => {
     const selectable = page.filter(startable);
     const all = h('input', {
       type: 'checkbox',
-      'aria-label': 'Select all shown sessions',
-      title: 'Select all shown sessions',
+      'aria-label': t('sessions.list.selectAll'),
+      title: t('sessions.list.selectAll'),
       onchange: () => {
         for (const s of selectable) {
           if (all.checked) selected.add(s.id);
@@ -435,11 +450,11 @@ export const sessionsPage: Page = (container, ctx) => {
             'tr',
             null,
             h('th', { class: 'c-check' }, all),
-            h('th', null, 'Session'),
-            h('th', null, 'Agent'),
-            h('th', null, 'Updated'),
-            h('th', { class: 'num' }, 'Actions'),
-            h('th', { class: 'num' }, 'Size'),
+            h('th', null, t('sessions.list.col.session')),
+            h('th', null, t('sessions.list.agent')),
+            h('th', null, t('sessions.list.col.updated')),
+            h('th', { class: 'num' }, t('sessions.list.col.actions')),
+            h('th', { class: 'num' }, t('sessions.list.col.size')),
             h('th', null, ''),
           ),
         ),
@@ -459,13 +474,16 @@ export const sessionsPage: Page = (container, ctx) => {
           'button',
           {
             class: 'button quiet more',
-            title: 'List more sessions',
+            title: t('sessions.list.moreTitle'),
             onclick: () => {
               limit += PAGE;
               renderList();
             },
           },
-          `Show ${Math.min(PAGE, list.length - limit)} more of ${list.length - limit}`,
+          t('sessions.actions.more', {
+            n: num(Math.min(PAGE, list.length - limit)),
+            rest: num(list.length - limit),
+          }),
         ),
     );
     renderBar();
@@ -477,38 +495,38 @@ export const sessionsPage: Page = (container, ctx) => {
   const tourSteps = (): TourStep[] => [
     {
       target: () => listBox.querySelector('[data-tour="analyze"]'),
-      title: 'Analyze a session',
-      text: 'The play button starts an analysis: an agent reads the session and builds its goal tree. You choose the agents and models first, and nothing runs until you confirm. Once a session has an analysis, View opens it and this button turns into Re-analyze.',
+      title: t('sessions.tour.analyze'),
+      text: t('sessions.tour.analyzeText'),
     },
     {
       target: () => first('tr:not(.group-row) .c-check input:not(:disabled)')?.closest('td'),
-      title: 'Analyze several at once',
-      text: 'Tick sessions, or a whole directory, and a bar at the bottom analyzes them together and sets how many run at a time.',
+      title: t('sessions.tour.several'),
+      text: t('sessions.tour.severalText'),
     },
     {
       target: () => first('tr.openable .title'),
-      title: 'What a session contains',
-      text: 'Click a session to see the actions it converts to and everything you can do with it.',
+      title: t('sessions.tour.contents'),
+      text: t('sessions.tour.contentsText'),
     },
     {
       target: () => filters,
-      title: 'Find a session',
-      text: 'Search titles, projects and files, filter by agent, show only sessions written to in the last 10 minutes, or include the ones subagents started. Sessions are grouped by working directory; fold the ones you do not need.',
+      title: t('sessions.tour.find'),
+      text: t('sessions.tour.findText'),
     },
     {
       target: () => scanButton.parentElement,
-      title: 'Rescan',
-      text: 'Look again for new or grown sessions, on this computer or on an SSH host you pick. Scanning calls no model.',
+      title: t('sessions.tour.rescan'),
+      text: t('sessions.tour.rescanText'),
     },
     {
       target: () => addButton,
-      title: 'Add session',
-      text: 'Add one session log by typing its path.',
+      title: t('sessions.tour.add'),
+      text: t('sessions.tour.addText'),
     },
     {
       target: () => document.querySelector('nav.tabs [data-page="analyses"]'),
-      title: 'Follow your analyses',
-      text: 'Every analysis you start is listed under Analyses with its progress. Open one to watch its goal tree grow.',
+      title: t('sessions.tour.follow'),
+      text: t('sessions.tour.followText'),
     },
   ];
 
@@ -526,8 +544,8 @@ export const sessionsPage: Page = (container, ctx) => {
     const selectable = items.filter(startable);
     const check = h('input', {
       type: 'checkbox',
-      'aria-label': 'Select the sessions of this directory',
-      title: 'Select the sessions of this directory',
+      'aria-label': t('sessions.list.selectDir'),
+      title: t('sessions.list.selectDir'),
       disabled: !selectable.length,
       onchange: () => {
         for (const s of selectable) {
@@ -559,26 +577,30 @@ export const sessionsPage: Page = (container, ctx) => {
             type: 'button',
             class: 'group-toggle',
             'aria-expanded': String(!folded),
-            title: folded ? 'Show these sessions' : 'Fold these sessions',
+            title: folded ? t('sessions.list.unfold') : t('sessions.list.fold'),
             onclick: toggle,
           },
           icon(folded ? 'chevron-right' : 'chevron-down'),
           icon(folded ? 'folder' : 'folder-opened'),
-          h('b', null, directory ? basename(directory) : 'No working directory'),
-          host && hostChip(host, `Sessions copied from ${host} over SSH`),
+          h('b', null, directory ? basename(directory) : t('sessions.list.noDir')),
+          host && hostChip(host, t('sessions.list.hostChip', { host })),
           directory &&
             h(
               'span',
               { class: 'dir-path', title: host ? `${host}:${directory}` : directory },
               directory,
             ),
-          h('span', { class: 'muted small' }, plural(items.length, 'session')),
+          h(
+            'span',
+            { class: 'muted small' },
+            tp('sessions.start.sessionsOne', 'sessions.start.sessionsOther', items.length),
+          ),
           live > 0 &&
             h(
               'span',
-              { class: 'muted small', title: 'Written to in the last 10 minutes' },
+              { class: 'muted small', title: t('sessions.list.writtenRecently') },
               h('span', { class: 'live-dot' }),
-              `${live} active`,
+              t('sessions.list.activeCount', { n: num(live) }),
             ),
         ),
       ),
@@ -603,9 +625,9 @@ export const sessionsPage: Page = (container, ctx) => {
       );
     const check = h('input', {
       type: 'checkbox',
-      'aria-label': 'Select session',
+      'aria-label': t('sessions.list.select'),
       disabled: !!reason || !!running,
-      title: reason ?? (running ? 'Already being analyzed' : 'Select for analysis'),
+      title: reason ?? (running ? t('sessions.list.analyzing') : t('sessions.list.selectTitle')),
       onchange: () => {
         if (check.checked) selected.add(s.id);
         else selected.delete(s.id);
@@ -630,15 +652,18 @@ export const sessionsPage: Page = (container, ctx) => {
     const view: ViewOption | undefined = running
       ? {
           href: `#/analysis/${encodeURIComponent(running.id)}`,
-          title: 'Open the analysis in progress',
+          title: t('sessions.list.openRunning'),
           running: STATE_LABEL[running.state],
         }
       : latestId
         ? {
             href: `#/analysis/${encodeURIComponent(latestId)}`,
             title: latest
-              ? `Latest analysis · ${STATE_LABEL[latest.state]} · ${stamp(latest.createdAt)}`
-              : 'Latest analysis',
+              ? t('sessions.list.latestTitle', {
+                  state: STATE_LABEL[latest.state],
+                  when: stamp(latest.createdAt),
+                })
+              : t('sessions.list.latest'),
           }
         : undefined;
     const openActions = s.conversion && (() => showSessionActions(s, { analyze, view }));
@@ -665,12 +690,16 @@ export const sessionsPage: Page = (container, ctx) => {
           'div',
           {
             class: 'title',
-            title: s.request ? `${s.title}\n\nFirst request: ${s.request}` : (s.title ?? ''),
+            title: s.request
+              ? t('sessions.list.firstRequest', { title: s.title, request: s.request })
+              : (s.title ?? ''),
             ...(openActions
               ? {
                   role: 'button',
                   tabindex: '0',
-                  'aria-label': `Read the actions of ${s.title ?? 'this session'}`,
+                  'aria-label': s.title
+                    ? t('sessions.list.readActions', { title: s.title })
+                    : t('sessions.list.readThis'),
                   onkeydown: (event: Event) => {
                     const key = (event as KeyboardEvent).key;
                     if (key !== 'Enter' && key !== ' ') return;
@@ -681,7 +710,7 @@ export const sessionsPage: Page = (container, ctx) => {
               : {}),
           },
           icon(s.parentSession ? 'robot' : 'comment-discussion'),
-          s.title ?? h('span', { class: 'muted' }, 'Untitled session'),
+          s.title ?? h('span', { class: 'muted' }, t('sessions.actions.untitled')),
         ),
         h(
           'div',
@@ -691,13 +720,16 @@ export const sessionsPage: Page = (container, ctx) => {
                 'span',
                 {
                   class: 'path',
-                  title: `${s.remote.target}:${s.remote.path}\nCopied to ${s.path}`,
+                  title: t('sessions.list.copiedTo', {
+                    source: `${s.remote.target}:${s.remote.path}`,
+                    path: s.path,
+                  }),
                 },
                 basename(s.remote.path),
               )
             : h('span', { class: 'path', title: s.path }, basename(s.path)),
-          s.parentSession && h('span', { class: 'chip' }, 'subagent'),
-          s.origin === 'import' && h('span', { class: 'chip' }, 'added'),
+          s.parentSession && h('span', { class: 'chip' }, t('sessions.actions.subagent')),
+          s.origin === 'import' && h('span', { class: 'chip' }, t('sessions.list.added')),
         ),
         reason && s.error && errorBlock(s.error),
       ),
@@ -718,7 +750,7 @@ export const sessionsPage: Page = (container, ctx) => {
       h(
         'td',
         { class: 'c-time', title: stamp(s.updatedAt) },
-        live && h('span', { class: 'live-dot', title: 'Written to in the last 10 minutes' }),
+        live && h('span', { class: 'live-dot', title: t('sessions.list.writtenRecently') }),
         relative(s.updatedAt),
       ),
       h(
@@ -726,10 +758,16 @@ export const sessionsPage: Page = (container, ctx) => {
         {
           class: 'num',
           title: s.conversion
-            ? `${plural(s.conversion.userMessages, 'user message')}, ${plural(s.conversion.events, 'event')}`
+            ? tp(
+                'sessions.actions.userMessagesOne',
+                'sessions.actions.userMessagesOther',
+                s.conversion.userMessages,
+              ) +
+              t('sessions.sources.listSep') +
+              tp('sessions.actions.eventsOne', 'sessions.actions.eventsOther', s.conversion.events)
             : '',
         },
-        s.conversion ? s.conversion.actions.toLocaleString() : '–',
+        s.conversion ? num(s.conversion.actions) : '–',
       ),
       h('td', { class: 'num muted' }, bytes(s.sizeBytes)),
       h(
@@ -746,7 +784,7 @@ export const sessionsPage: Page = (container, ctx) => {
             : h(
                 'a',
                 { class: 'button small soft iconic', href: view.href, title: view.title },
-                iconic('search', 'View'),
+                iconic('search', t('sessions.actions.view')),
               )),
         next,
         latestId && followButton(s, () => void load()),
@@ -756,11 +794,11 @@ export const sessionsPage: Page = (container, ctx) => {
             {
               class: 'button small iconic',
               href: sessionRunsHref(s.id),
-              title: 'All analyses of this session',
+              title: t('sessions.list.allRunsTitle'),
             },
             icon('history'),
             h('span', { class: 'n', 'aria-hidden': 'true' }, count),
-            h('span', { class: 'label' }, `${count} runs`),
+            h('span', { class: 'label' }, t('sessions.list.runs', { n: num(count) })),
           ),
         !reason &&
           !running &&
@@ -770,11 +808,11 @@ export const sessionsPage: Page = (container, ctx) => {
               class: count ? 'button small iconic' : 'button small soft iconic',
               'data-tour': 'analyze',
               onclick: () => confirmStart([s], false),
-              title: count
-                ? 'Start another analysis from the beginning; earlier ones are kept'
-                : 'Build the goal tree of this session',
+              title: count ? t('sessions.actions.againTitle') : t('sessions.actions.analyzeTitle'),
             },
-            count ? iconic('debug-restart', 'Re-analyze') : iconic('play', 'Analyze'),
+            count
+              ? iconic('debug-restart', t('sessions.actions.reanalyze'))
+              : iconic('play', t('sessions.actions.analyze')),
           ),
         !reason && !running && live && watchButton(ctx, s, latest, startOptions),
       ),
@@ -788,7 +826,7 @@ export const sessionsPage: Page = (container, ctx) => {
       parallel = undefined;
       return;
     }
-    const t = tokens(chosen);
+    const estimate = tokens(chosen);
     const atOnce = parallel ?? concurrency.saved;
     const several =
       chosen.length > 1 &&
@@ -796,13 +834,13 @@ export const sessionsPage: Page = (container, ctx) => {
         'label',
         {
           class: 'bar-field',
-          title: `How many of these analyses run at the same time; the others wait their turn. Settings › General sets the default, ${concurrency.saved}.`,
+          title: t('sessions.list.concurrencyTitle', { n: concurrency.saved }),
         },
-        'Run',
+        t('sessions.list.runPrefix'),
         h(
           'select',
           {
-            'aria-label': 'Analyses run at once',
+            'aria-label': t('sessions.list.atOnceLabel'),
             onchange: (event: Event) => {
               parallel = Number((event.target as HTMLSelectElement).value);
             },
@@ -811,15 +849,29 @@ export const sessionsPage: Page = (container, ctx) => {
             h('option', { value: String(i + 1), selected: i + 1 === atOnce }, String(i + 1)),
           ),
         ),
-        'at a time',
+        t('sessions.list.atATime'),
       );
     replace(
       bar,
-      h('span', null, h('b', null, plural(chosen.length, 'session')), ' selected'),
       h(
         'span',
-        { class: 'muted', title: 'Rough estimate for reference only' },
-        `≈ ${compact(t.input)} input · ${compact(t.output)} output tokens`,
+        null,
+        t('sessions.list.selectedPrefix'),
+        h(
+          'b',
+          null,
+          tp('sessions.start.sessionsOne', 'sessions.start.sessionsOther', chosen.length),
+        ),
+        t('sessions.list.selectedSuffix'),
+      ),
+      h(
+        'span',
+        { class: 'muted', title: t('sessions.list.estimateTitle') },
+        '≈ ' +
+          t('sessions.list.tokens', {
+            input: compact(estimate.input),
+            output: compact(estimate.output),
+          }),
       ),
       h('span', { class: 'grow' }),
       several,
@@ -827,22 +879,24 @@ export const sessionsPage: Page = (container, ctx) => {
         'button',
         {
           class: 'button quiet',
-          title: 'Unselect every session',
+          title: t('sessions.list.clearTitle'),
           onclick: () => {
             selected.clear();
             renderList();
           },
         },
-        'Clear',
+        t('sessions.list.clear'),
       ),
       h(
         'button',
         {
           class: 'button primary',
-          title: 'Choose the agents and models, then build the goal tree of each selected session',
+          title: t('sessions.list.analyzeSelected'),
           onclick: () => confirmStart(chosen, false),
         },
-        chosen.length === 1 ? 'Analyze' : `Analyze ${chosen.length} sessions`,
+        chosen.length === 1
+          ? t('sessions.actions.analyze')
+          : t('sessions.start.titleMany', { n: chosen.length }),
       ),
     );
   }

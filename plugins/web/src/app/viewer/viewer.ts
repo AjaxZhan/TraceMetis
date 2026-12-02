@@ -10,7 +10,8 @@ import {
   parseViewerLayout,
   type ViewerLayout,
 } from '../../shared/layout.js';
-import { h, plural, reducedMotion, replace, toast, type Child } from '../dom.js';
+import { h, reducedMotion, replace, toast, type Child } from '../dom.js';
+import { t, tp } from '../i18n.js';
 import { explainError } from '../errors.js';
 import { icon, iconic, type IconName } from '../icons.js';
 import { renderDetail, showAction } from './detail.js';
@@ -85,17 +86,22 @@ const isRunning = (s: AnalysisSummary | undefined) =>
 
 const LEVELS: readonly Level[] = ['auto', 0, 1, 2, 3, 'all'];
 
-const LEVEL_TEXT: Record<string, { label: string; title: string; icon?: IconName }> = {
-  auto: {
-    label: 'Auto',
-    title: 'Unfold what fits, favouring large, troubled and changing blocks (A)',
+const levelText = (): Record<string, { label: string; title: string; icon?: IconName }> => ({
+  auto: { label: t('viewer.level.auto'), title: t('viewer.level.autoTitle') },
+  0: {
+    label: t('viewer.level.collapse'),
+    title: t('viewer.level.collapseTitle'),
+    icon: 'collapse-all',
   },
-  0: { label: 'Collapse all', title: 'Show only the top blocks (0)', icon: 'collapse-all' },
-  1: { label: '1', title: 'Unfold the first level below the top (1)' },
-  2: { label: '2', title: 'Unfold two levels below the top (2)' },
-  3: { label: '3', title: 'Unfold three levels below the top (3)' },
-  all: { label: 'Expand all', title: 'Unfold everything (E)', icon: 'expand-all' },
-};
+  1: { label: '1', title: t('viewer.level.oneTitle') },
+  2: { label: '2', title: t('viewer.level.twoTitle') },
+  3: { label: '3', title: t('viewer.level.threeTitle') },
+  all: {
+    label: t('viewer.level.expand'),
+    title: t('viewer.level.expandTitle'),
+    icon: 'expand-all',
+  },
+});
 
 const LAYOUT_KEY = 'tracemetis.viewer.layout';
 
@@ -216,24 +222,24 @@ export class Viewer {
       },
       toggle: (hidden) => this.setTimelineHidden(hidden),
     });
-    this.detail = h('aside', { class: 'viewer-detail', 'aria-label': 'Details' });
+    this.detail = h('aside', { class: 'viewer-detail', 'aria-label': t('viewer.details') });
     this.resizer = h('div', {
       class: 'detail-resizer',
       role: 'separator',
       tabindex: '0',
       'aria-orientation': 'vertical',
-      'aria-label': 'Resize details panel',
+      'aria-label': t('viewer.resize'),
       'aria-valuemin': String(MIN_DETAIL_WIDTH),
       'aria-valuemax': String(MAX_DETAIL_WIDTH),
       'aria-valuenow': String(this.detailWidth ?? DEFAULT_DETAIL_WIDTH),
-      title: 'Drag to resize details; double-click to reset width',
+      title: t('viewer.resizeTitle'),
     });
-    this.crumbs = h('nav', { class: 'crumbs', 'aria-label': 'Focus' });
+    this.crumbs = h('nav', { class: 'crumbs', 'aria-label': t('viewer.focus') });
     this.levels = h(
       'div',
-      { class: 'seg', role: 'group', 'aria-label': 'Expand levels' },
+      { class: 'seg', role: 'group', 'aria-label': t('viewer.level.group') },
       LEVELS.map((level) => {
-        const text = LEVEL_TEXT[level]!;
+        const text = levelText()[level]!;
         return h(
           'button',
           {
@@ -250,8 +256,8 @@ export class Viewer {
     this.search = h('input', {
       class: 'search',
       type: 'search',
-      placeholder: 'Find a block  /',
-      'aria-label': 'Find a block',
+      placeholder: t('viewer.findPlaceholder'),
+      'aria-label': t('viewer.find'),
       oninput: () => {
         this.query = this.search.value.trim().toLowerCase();
         this.render(false);
@@ -271,8 +277,8 @@ export class Viewer {
       {
         type: 'button',
         class: 'icon-button panel-toggle',
-        title: 'Show or hide details (D)',
-        'aria-label': 'Show or hide details',
+        title: t('viewer.toggleDetailsTitle'),
+        'aria-label': t('viewer.toggleDetails'),
         'aria-pressed': String(!this.detailHidden),
         onclick: () => this.setDetailHidden(!this.detailHidden),
       },
@@ -448,8 +454,8 @@ export class Viewer {
         model?.goals.get(goalKey(id))?.title ?? model?.constraints.get(constraintKey(id))?.title;
       const what =
         missed.length === 1
-          ? `The detail card of “${title(missed[0]!) ?? missed[0]}” was not written.`
-          : `${missed.length} detail cards were not written.`;
+          ? t('viewer.cardMissedOne', { title: title(missed[0]!) ?? missed[0] })
+          : t('viewer.cardMissedMany', { n: missed.length });
       toast(`${what} ${summary.error ? explainError(summary.error).text : ''}`.trim(), 'error');
     }
     return missed.length > 0;
@@ -579,11 +585,7 @@ export class Viewer {
         hot: new Set(),
       });
       this.detail.replaceChildren(
-        h(
-          'div',
-          { class: 'detail-body' },
-          h('p', { class: 'hint' }, 'The tree appears when the first batch is committed.'),
-        ),
+        h('div', { class: 'detail-body' }, h('p', { class: 'hint' }, t('viewer.treeAppears'))),
       );
       this.updateCrumbs(undefined);
       this.updateTimeline();
@@ -994,7 +996,7 @@ export class Viewer {
             {
               type: 'button',
               class: 'button small crumb-back',
-              title: 'Return to the parent goal tree (Esc)',
+              title: t('viewer.backToParentTree'),
               onclick: () => trail.onBack(),
             },
             icon('arrow-left'),
@@ -1016,9 +1018,11 @@ export class Viewer {
     if (!this.focus) {
       const goals = model.goals.size;
       const summaryParts = [
-        plural(goals, 'goal'),
-        plural(model.actions, 'action'),
-        model.subagents.length > 0 ? plural(model.subagents.length, 'subagent') : '',
+        tp('viewer.goalsOne', 'viewer.goalsOther', goals),
+        tp('viewer.actionsOne', 'viewer.actionsOther', model.actions),
+        model.subagents.length > 0
+          ? tp('viewer.subagentsOne', 'viewer.subagentsOther', model.subagents.length)
+          : '',
       ]
         .filter(Boolean)
         .join(' · ');
@@ -1039,19 +1043,19 @@ export class Viewer {
         'button',
         {
           class: 'button small iconic zoom-out',
-          title: 'Show the block that contains this one (Esc)',
+          title: t('viewer.zoomOutTitle'),
           onclick: () => this.zoomOut(),
         },
-        iconic('minimize-2', 'Back to the parent block'),
+        iconic('minimize-2', t('viewer.zoomOut')),
       ),
       h(
         'button',
         {
           class: 'link',
-          title: 'Show the whole tree again',
+          title: t('viewer.wholeTreeTitle'),
           onclick: () => this.setFocus(undefined),
         },
-        trail ? 'Subagent tree' : 'Whole tree',
+        trail ? t('viewer.subagentTree') : t('viewer.wholeTree'),
       ),
       path.map((key) => [
         h('span', { class: 'sep' }, '›'),
@@ -1059,7 +1063,7 @@ export class Viewer {
           ? h('b', null, model.goals.get(key)!.title)
           : h(
               'button',
-              { class: 'link', title: 'Focus on this block', onclick: () => this.setFocus(key) },
+              { class: 'link', title: t('viewer.focusBlock'), onclick: () => this.setFocus(key) },
               model.goals.get(key)!.title,
             ),
       ]),
@@ -1073,13 +1077,13 @@ export class Viewer {
       : s.analyzing
         ? analyzingText(s)!
         : s.state === 'watching'
-          ? 'Watching the session for new actions'
+          ? t('viewer.watching')
           : s.state === 'running' || s.state === 'queued'
             ? s.phase === 'presentation'
               ? detailsText(s)
               : s.state === 'queued'
-                ? 'Waiting to start…'
-                : 'Working…'
+                ? t('viewer.waitingStart')
+                : t('viewer.working')
             : '';
     const waiting =
       !this.frames.length &&

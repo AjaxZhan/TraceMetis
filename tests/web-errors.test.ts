@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { explainError } from '../plugins/web/src/app/errors.ts';
+
+const { explainError } = await import('../plugins/web/src/app/errors.ts');
 
 test('the web app explains the errors analyses stop with', () => {
   const stale = explainError(

@@ -1,31 +1,22 @@
 import type { CleanUpRequest, CleanUpResult } from '../../shared/protocol.js';
 import { api } from '../api.js';
-import { bytes, h, modal, plural, replace, toast } from '../dom.js';
+import { bytes, h, modal, replace, toast } from '../dom.js';
+import { num, t, tp, type MessageKey } from '../i18n.js';
 
 type Choice = 'cache' | 'mirrors' | 'analyses';
 
 const CHOICES: readonly {
   readonly id: Choice;
-  readonly label: string;
-  readonly help: string;
+  readonly label: MessageKey;
+  readonly help: MessageKey;
   readonly checked: boolean;
 }[] = [
-  {
-    id: 'cache',
-    label: 'Session cache',
-    help: 'The converted actions of these sessions. They stay listed; opening one converts its log again.',
-    checked: true,
-  },
-  {
-    id: 'mirrors',
-    label: 'Copies of SSH hosts’ logs',
-    help: 'The logs copied here from SSH hosts. Their sessions leave the list until a scan of the host reaches back that far again.',
-    checked: true,
-  },
+  { id: 'cache', label: 'shell.clean.cache', help: 'shell.clean.cacheHelp', checked: true },
+  { id: 'mirrors', label: 'shell.clean.mirrors', help: 'shell.clean.mirrorsHelp', checked: true },
   {
     id: 'analyses',
-    label: 'Analyses',
-    help: 'Every analysis of these sessions, finished, stopped or failed. Running analyses are kept.',
+    label: 'shell.clean.analyses',
+    help: 'shell.clean.analysesHelp',
     checked: false,
   },
 ];
@@ -48,7 +39,7 @@ export function openCleanUp(days: number) {
     value: String(days),
     spellcheck: 'false',
     autocomplete: 'off',
-    'aria-label': 'Days since a session’s log was last written',
+    'aria-label': t('shell.clean.daysLabel'),
     oninput: () => changed(),
   });
   const boxes = Object.fromEntries(
@@ -61,7 +52,11 @@ export function openCleanUp(days: number) {
     CHOICES.map((c) => [c.id, h('span', { class: 'clean-size muted' })]),
   ) as Record<Choice, HTMLElement>;
   const summary = h('p', { class: 'clean-summary muted', 'aria-live': 'polite' });
-  const run = h('button', { class: 'button danger', onclick: () => void submit() }, 'Clean up');
+  const run = h(
+    'button',
+    { class: 'button danger', onclick: () => void submit() },
+    t('shell.clean.run'),
+  );
 
   const request = (): CleanUpRequest | undefined => {
     const text = daysInput.value.trim();
@@ -81,10 +76,10 @@ export function openCleanUp(days: number) {
     run.disabled = true;
     for (const c of CHOICES) sizes[c.id].textContent = '';
     if (!r) {
-      summary.textContent = 'Enter a whole number of days.';
+      summary.textContent = t('shell.clean.wholeDays');
       return;
     }
-    summary.textContent = 'Measuring…';
+    summary.textContent = t('shell.clean.measuring');
     timer = setTimeout(() => void measure(r), 250);
   }
 
@@ -102,20 +97,26 @@ export function openCleanUp(days: number) {
   function show(r: CleanUpRequest, result: CleanUpResult) {
     sizes.cache.textContent = r.cache ? bytes(result.cacheBytes) : '';
     sizes.mirrors.textContent = r.mirrors
-      ? `${plural(result.mirrors, 'session')}, ${bytes(result.mirrorBytes)}`
+      ? t('shell.clean.mirrorsSize', {
+          n: num(result.mirrors),
+          size: bytes(result.mirrorBytes),
+        })
       : '';
     sizes.analyses.textContent = r.analyses
-      ? `${plural(result.analyses, 'analysis', 'analyses')}, ${bytes(result.analysisBytes)}` +
-        (result.running ? ` · ${result.running} running kept` : '')
+      ? tp('shell.clean.analysesSizeOne', 'shell.clean.analysesSize', result.analyses, {
+          size: bytes(result.analysisBytes),
+        }) + (result.running ? t('shell.clean.runningKept', { n: num(result.running) }) : '')
       : '';
-    const older = `${plural(result.sessions, 'session')} ${result.sessions === 1 ? 'was' : 'were'} last written more than ${plural(r.days, 'day')} ago.`;
+    const older = tp('shell.clean.olderOne', 'shell.clean.older', result.sessions, {
+      days: r.days,
+    });
     replace(
       summary,
       older,
       ' ',
       chosen(r)
-        ? h('b', null, `About ${bytes(total(result))} can be freed.`)
-        : 'Choose what to remove.',
+        ? h('b', null, t('shell.clean.about', { size: bytes(total(result)) }))
+        : t('shell.clean.choose'),
     );
     run.disabled = !chosen(r) || (!total(result) && !result.mirrors && !result.analyses);
   }
@@ -125,25 +126,30 @@ export function openCleanUp(days: number) {
     if (!r || !chosen(r) || busy) return;
     busy = true;
     run.disabled = true;
-    run.textContent = 'Cleaning up…';
+    run.textContent = t('shell.clean.busy');
     try {
       const result = await api.post<CleanUpResult>('/api/sessions/clean', r);
       dialog.close();
       const parts = [
-        r.cache && result.cacheBytes && `cache ${bytes(result.cacheBytes)}`,
-        r.mirrors && result.mirrors && `${plural(result.mirrors, 'host log')} copy removed`,
-        r.analyses && result.analyses && plural(result.analyses, 'analysis', 'analyses'),
+        r.cache &&
+          result.cacheBytes &&
+          t('shell.clean.partCache', { size: bytes(result.cacheBytes) }),
+        r.mirrors && result.mirrors && t('shell.clean.partMirrors', { n: num(result.mirrors) }),
+        r.analyses &&
+          result.analyses &&
+          tp('shell.clean.partAnalysesOne', 'shell.clean.partAnalyses', result.analyses),
       ].filter(Boolean);
       toast(
-        `Freed ${bytes(total(result))}${parts.length ? ` (${parts.join(', ')})` : ''}` +
-          (result.running
-            ? `; ${plural(result.running, 'running analysis', 'running analyses')} kept`
-            : ''),
+        t('shell.clean.freed', { size: bytes(total(result)) }) +
+          (parts.length
+            ? t('shell.clean.freedParts', { parts: parts.join(t('shell.listSeparator')) })
+            : '') +
+          (result.running ? t('shell.clean.freedRunning', { n: num(result.running) }) : ''),
       );
     } catch (error) {
       toast((error as Error).message, 'error');
       busy = false;
-      run.textContent = 'Clean up';
+      run.textContent = t('shell.clean.run');
       changed();
     }
   }
@@ -152,7 +158,13 @@ export function openCleanUp(days: number) {
     h(
       'div',
       { class: 'clean-up' },
-      h('label', { class: 'clean-days' }, 'Sessions last written more than', daysInput, 'days ago'),
+      h(
+        'label',
+        { class: 'clean-days' },
+        t('shell.clean.daysBefore'),
+        daysInput,
+        t('shell.clean.daysAfter'),
+      ),
       h(
         'div',
         { class: 'clean-choices' },
@@ -161,7 +173,7 @@ export function openCleanUp(days: number) {
             'label',
             { class: 'check clean-choice' },
             boxes[c.id],
-            h('span', null, h('b', null, c.label), h('span', { class: 'muted' }, c.help)),
+            h('span', null, h('b', null, t(c.label)), h('span', { class: 'muted' }, t(c.help))),
             sizes[c.id],
           ),
         ),
@@ -170,13 +182,13 @@ export function openCleanUp(days: number) {
       h(
         'div',
         { class: 'modal-actions' },
-        h('button', { class: 'button quiet', onclick: () => dialog.close() }, 'Cancel'),
+        h('button', { class: 'button quiet', onclick: () => dialog.close() }, t('shell.cancel')),
         run,
       ),
     ),
     {
-      title: 'Clean up',
-      subtitle: 'Free disk space taken by old sessions',
+      title: t('shell.clean.run'),
+      subtitle: t('shell.clean.subtitle'),
       canClose: () => !busy,
     },
   );

@@ -1,32 +1,33 @@
 import { totalActions } from '../agents.js';
 import type { AnalysisSummary } from '../../shared/protocol.js';
 import { h, replace } from '../dom.js';
+import { localized, t } from '../i18n.js';
 import { icon } from '../icons.js';
 
 type Stage = 'label' | 'organize' | 'name';
 type StepState = 'done' | 'active' | 'pending';
 
-const BUSY: Readonly<Record<Stage, string>> = {
-  label: 'Grouping…',
-  organize: 'Organizing…',
-  name: 'Naming…',
-};
+const BUSY: Readonly<Record<Stage, string>> = localized(() => ({
+  label: t('viewer.first.busy.label'),
+  organize: t('viewer.first.busy.organize'),
+  name: t('viewer.first.busy.name'),
+}));
 
-const DOING: Readonly<Record<Stage, string>> = {
-  label: 'Grouping actions',
-  organize: 'Organizing the goals of actions',
-  name: 'Naming the goals of actions',
-};
+const DOING: Readonly<Record<Stage, string>> = localized(() => ({
+  label: t('viewer.first.doing.label'),
+  organize: t('viewer.first.doing.organize'),
+  name: t('viewer.first.doing.name'),
+}));
 
 type Step = 'read' | Stage | 'details';
 
-const STEPS: readonly (readonly [Step, string])[] = [
-  ['read', 'Read session'],
-  ['label', 'Group actions'],
-  ['organize', 'Organize goals'],
-  ['name', 'Name goals'],
-  ['details', 'Write details'],
-];
+const STEPS: readonly (readonly [Step, string])[] = localized(() => [
+  ['read', t('viewer.first.step.read')],
+  ['label', t('viewer.first.step.label')],
+  ['organize', t('viewer.first.step.organize')],
+  ['name', t('viewer.first.step.name')],
+  ['details', t('viewer.first.step.details')],
+]);
 
 const ORDER: readonly Stage[] = ['label', 'organize', 'name'];
 
@@ -113,23 +114,27 @@ export class FirstBatch {
     const [title, text, card] =
       s.state === 'queued'
         ? [
-            'Waiting to start',
-            'Other analyses are running; this one starts when one of them ends.',
-            'Waiting…',
+            t('viewer.first.queuedTitle'),
+            t('viewer.first.queuedText'),
+            t('viewer.first.queuedCard'),
           ]
         : a
           ? [
-              'Building the first goal tree',
-              `${DOING[stage]} ${a.from}–${a.to}; the tree grows here once they are done.`,
+              t('viewer.first.buildingTitle'),
+              t('viewer.first.buildingText', { doing: DOING[stage], from: a.from, to: a.to }),
               BUSY[stage],
             ]
           : s.state === 'watching'
             ? [
-                'Waiting for the first batch',
-                'The tree starts once the session has new actions to analyze.',
-                'Watching…',
+                t('viewer.first.watchingTitle'),
+                t('viewer.first.watchingText'),
+                t('viewer.first.watchingCard'),
               ]
-            : ['Getting ready', 'Reading the session log and starting the agent.', 'Reading…'];
+            : [
+                t('viewer.first.readyTitle'),
+                t('viewer.first.readyText'),
+                t('viewer.first.readyCard'),
+              ];
     const share = (n: number) => `width:${total ? (100 * n) / total : 0}%`;
     return h(
       'div',
@@ -151,21 +156,26 @@ export class FirstBatch {
       h(
         'div',
         { class: 'fb-line' },
-        h('span', null, `Batch ${batch}`, a ? ` · actions ${a.from}–${a.to}` : ''),
-        h('span', null, 'Elapsed ', this.elapsed),
+        h(
+          'span',
+          null,
+          t('viewer.first.batch', { n: batch }),
+          a ? t('viewer.first.batchActions', { from: a.from, to: a.to }) : '',
+        ),
+        h('span', null, t('viewer.first.elapsed'), this.elapsed),
       ),
       h(
         'div',
-        { class: 'fb-bar', role: 'img', 'aria-label': `${done} of ${total} actions analyzed` },
+        { class: 'fb-bar', role: 'img', 'aria-label': t('viewer.first.bar', { done, total }) },
         h('span', { class: 'done', style: share(done) }),
         h('span', { class: 'busy', style: share(busy) }),
       ),
       h(
         'div',
         { class: 'fb-legend' },
-        h('span', null, h('i', { class: 'done' }), 'Done ', h('b', null, done)),
-        h('span', null, h('i', { class: 'busy' }), 'Analyzing ', h('b', null, busy)),
-        h('span', null, h('i'), 'Waiting ', h('b', null, waiting)),
+        h('span', null, h('i', { class: 'done' }), t('viewer.first.done'), h('b', null, done)),
+        h('span', null, h('i', { class: 'busy' }), t('viewer.first.analyzing'), h('b', null, busy)),
+        h('span', null, h('i'), t('viewer.first.waiting'), h('b', null, waiting)),
       ),
       h(
         'ol',
@@ -179,7 +189,7 @@ export class FirstBatch {
                 : '—'
               : step === 'details' || state === 'pending'
                 ? '—'
-                : `Batch ${batch}`;
+                : t('viewer.first.batch', { n: batch });
           return h(
             'li',
             { class: state },
@@ -200,7 +210,7 @@ export class FirstBatch {
       h(
         'div',
         { class: 'fb-foot' },
-        h('span', null, 'You can leave this page; the analysis keeps running.'),
+        h('span', null, t('viewer.first.leave')),
         this.toggle?.element ?? null,
       ),
     );

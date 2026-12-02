@@ -4,6 +4,7 @@ import type { AppContext } from '../app.js';
 import { combo } from '../combo.js';
 import { h, modal, toast } from '../dom.js';
 import { icon } from '../icons.js';
+import { t } from '../i18n.js';
 
 /** The SSH host a scan reads, kept across visits so a rescan reads it again. */
 const SCAN_TARGET_KEY = 'tracemetis.scan.target';
@@ -28,7 +29,7 @@ export function saveScanTarget(target: string | undefined) {
 const address = (t: SshTarget) =>
   `${t.user ? t.user + '@' : ''}${t.hostname ?? t.name}${t.port ? ':' + t.port : ''}`;
 
-const LOCAL = 'Local';
+const localName = () => t('sessions.list.local');
 
 /** Where session logs are read, as a field that searches the hosts. */
 export interface TargetPicker {
@@ -55,7 +56,7 @@ export function targetSelect(options: {
   const local = !options.hostsOnly;
   let chosen = '';
   let hosts: readonly SshTarget[] = [];
-  let empty = 'Reading ~/.ssh/config…';
+  let empty = t('shell.ssh.reading');
   const input = h('input', {
     type: 'text',
     class: 'target-select',
@@ -63,21 +64,26 @@ export function targetSelect(options: {
     autocomplete: 'off',
     'aria-label': options.label,
     title: options.label,
-    value: local ? LOCAL : '',
-    placeholder: local ? LOCAL : 'Reading ~/.ssh/config…',
+    value: local ? localName() : '',
+    placeholder: local ? localName() : t('shell.ssh.reading'),
   });
   /** The host the text names; empty for this computer; undefined when it names none. */
   const targetOf = (text: string): string | undefined =>
-    local && text === LOCAL ? '' : hosts.some((t) => t.name === text) ? text : undefined;
+    local && text === localName() ? '' : hosts.some((t) => t.name === text) ? text : undefined;
   const commit = (target: string) => {
-    input.value = target || (local ? LOCAL : '');
+    input.value = target || (local ? localName() : '');
     if (target === chosen) return;
     chosen = target;
     options.onchange?.(target || undefined);
   };
   const choices = () => [
     ...(local
-      ? [{ value: LOCAL, note: hosts.length ? 'this computer' : 'this computer; no SSH hosts' }]
+      ? [
+          {
+            value: localName(),
+            note: t(hosts.length ? 'shell.ssh.thisComputer' : 'shell.ssh.thisComputerNoHosts'),
+          },
+        ]
       : []),
     ...hosts.map((t) => {
       const note = address(t);
@@ -106,18 +112,23 @@ export function targetSelect(options: {
   void api.get<SshTarget[]>('/api/ssh/targets').then(
     (targets) => {
       hosts = targets;
-      empty = 'No hosts in ~/.ssh/config';
+      empty = t('shell.ssh.noHosts');
       if (!local)
         input.placeholder = targets.length
-          ? `Search ${targets.length === 1 ? 'the host' : `${targets.length} hosts`} by name or user@hostname`
-          : 'No hosts in ~/.ssh/config';
+          ? t(targets.length === 1 ? 'shell.ssh.searchOne' : 'shell.ssh.search', {
+              n: targets.length,
+            })
+          : t('shell.ssh.noHosts');
       box.update(choices());
       if (options.value && targets.some((t) => t.name === options.value)) commit(options.value);
     },
     (error: Error) => {
-      empty = `The SSH configuration could not be read: ${error.message}`;
-      if (!local) input.placeholder = 'SSH hosts unavailable';
-      input.title = `${options.label}; the SSH configuration could not be read: ${error.message}`;
+      empty = t('shell.ssh.unreadable', { reason: error.message });
+      if (!local) input.placeholder = t('shell.ssh.unavailable');
+      input.title = t('shell.ssh.unreadableTitle', {
+        label: options.label,
+        reason: error.message,
+      });
       box.update(choices());
     },
   );
@@ -137,7 +148,7 @@ export function targetSelect(options: {
 }
 
 /** A host chip: the session was copied from there. */
-export function hostChip(target: string, title = `Copied from ${target} over SSH`) {
+export function hostChip(target: string, title = t('shell.ssh.copiedFrom', { target })) {
   return h('span', { class: 'chip remote', title }, icon('server'), target);
 }
 
@@ -150,10 +161,10 @@ export function scanHost(ctx: AppContext, started: (progress: ScanProgress) => v
     'button',
     { type: 'submit', class: 'button primary', disabled: true },
     icon('scan-line'),
-    'Scan',
+    t('shell.ssh.scan'),
   );
   const select = targetSelect({
-    label: 'SSH host to scan',
+    label: t('shell.ssh.label'),
     value: savedScanTarget(),
     hostsOnly: true,
     onchange: (target) => (scan.disabled = !target),
@@ -168,19 +179,11 @@ export function scanHost(ctx: AppContext, started: (progress: ScanProgress) => v
           void start();
         },
       },
-      h(
-        'p',
-        null,
-        'TraceMetis lists the Claude Code, Codex, Cursor, WorkBuddy, Antigravity and Pi session folders on the host, copies new and grown logs to this computer and converts them here.',
-      ),
+      h('p', null, t('shell.ssh.intro')),
       h('div', { class: 'scan-host-row' }, select.element, scan),
-      h(
-        'p',
-        { class: 'muted small' },
-        `It connects with your SSH configuration and without prompts, so the host must accept your key or SSH agent. Nothing on the host changes and no model is called. Copies are kept in ${ctx.state.workDirectory}/remote; a rescan of the host copies only what was added.`,
-      ),
+      h('p', { class: 'muted small' }, t('shell.ssh.hint', { dir: ctx.state.workDirectory })),
     ),
-    { title: 'Scan an SSH host', className: 'scan-host-dialog' },
+    { title: t('shell.ssh.title'), className: 'scan-host-dialog' },
   );
   select.focus();
 

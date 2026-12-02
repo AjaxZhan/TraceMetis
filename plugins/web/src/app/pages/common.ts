@@ -5,20 +5,32 @@ import type {
   SessionEntry,
 } from '../../shared/protocol.js';
 import { api } from '../api.js';
-import { analyzingText, detailsText, newActions, pendingActions, totalActions } from '../agents.js';
-import { h, modal, plural, relative, toast } from '../dom.js';
+import { analyzingText, newActions, pendingActions, totalActions } from '../agents.js';
+import { h, modal, relative, toast } from '../dom.js';
 import { explainError, originalError } from '../errors.js';
 import { iconic, type IconName } from '../icons.js';
+import { num, t, tp, type MessageKey } from '../i18n.js';
 
-export const STATE_LABEL: Readonly<Record<AnalysisState, string>> = {
-  queued: 'Queued',
-  running: 'Analyzing',
-  watching: 'Watching',
-  stopped: 'Stopped',
-  complete: 'Complete',
-  failed: 'Failed',
-  cancelled: 'Cancelled',
+const STATE_KEYS: Readonly<Record<AnalysisState, MessageKey>> = {
+  queued: 'shell.state.queued',
+  running: 'shell.state.running',
+  watching: 'shell.state.watching',
+  stopped: 'shell.state.stopped',
+  complete: 'shell.state.complete',
+  failed: 'shell.state.failed',
+  cancelled: 'shell.state.cancelled',
 };
+
+/** The state of an analysis as a badge names it, in the interface language. */
+export const STATE_LABEL: Readonly<Record<AnalysisState, string>> = Object.defineProperties(
+  {},
+  Object.fromEntries(
+    Object.entries(STATE_KEYS).map(([state, key]) => [
+      state,
+      { get: () => t(key), enumerable: true },
+    ]),
+  ),
+) as Record<AnalysisState, string>;
 
 export const active = (s: AnalysisSummary) =>
   s.state === 'running' || s.state === 'queued' || s.state === 'watching';
@@ -48,23 +60,24 @@ export function runChip(s: AnalysisSummary, runs: Map<string, AnalysisSummary[]>
     {
       class: 'chip run',
       href: sessionRunsHref(s.session!),
-      title: 'All analyses of this session',
+      title: t('shell.run.title'),
     },
-    `Run ${list.indexOf(s) + 1} of ${list.length}`,
+    t('shell.run.chip', { n: list.indexOf(s) + 1, total: list.length }),
   );
 }
 
-const FAILURE_PHASES: Readonly<Record<string, string>> = {
-  inputs: 'setup',
-  goals: 'goal analysis',
-  presentation: 'presentation',
+const FAILURE_PHASES: Readonly<Record<string, MessageKey>> = {
+  inputs: 'shell.phase.inputs',
+  goals: 'shell.phase.goals',
+  presentation: 'shell.phase.presentation',
 };
 
 /** A word or two on why a failed analysis stopped: a known cause, else the phase it stopped in. */
 export function failureReason(s: AnalysisSummary): string | undefined {
   if (s.state !== 'failed') return undefined;
   const cause = s.error && explainError(s.error).cause;
-  return cause || (s.phase ? FAILURE_PHASES[s.phase] : undefined);
+  const phase = s.phase ? FAILURE_PHASES[s.phase] : undefined;
+  return cause || (phase && t(phase));
 }
 
 /** An error as text and a hint, with the original message folded away below them. */
@@ -79,7 +92,7 @@ export function errorBlock(raw: string): HTMLElement {
       h(
         'details',
         { class: 'error-details' },
-        h('summary', null, 'Details'),
+        h('summary', null, t('shell.error.details')),
         h('code', null, originalError(raw)),
       ),
   );
@@ -95,7 +108,7 @@ export function stateBadge(s: AnalysisSummary): HTMLElement {
       title: s.error ? explainError(s.error).text : STATE_LABEL[s.state],
     },
     active(s) && h('span', { class: 'pulse' }),
-    s.mode === 'live' && s.state !== 'complete' ? `Live · ${label}` : label,
+    s.mode === 'live' && s.state !== 'complete' ? t('shell.state.live', { state: label }) : label,
   );
 }
 
@@ -103,17 +116,30 @@ export function describe(s: AnalysisSummary): string {
   const parts = [];
   const analyzing = analyzingText(s);
   if (analyzing) parts.push(analyzing.replace(/…$/, ''));
-  if (s.batches) parts.push(plural(s.batches, 'batch', 'batches'));
+  if (s.batches) parts.push(tp('shell.count.batch', 'shell.count.batches', s.batches));
   const total = totalActions(s),
     fresh = newActions(s);
-  if (fresh) parts.push(plural(s.analyzedActions, 'action'), `${fresh} new in the log`);
+  const actions = (n: number) => tp('shell.count.action', 'shell.count.actions', n);
+  if (fresh) parts.push(actions(s.analyzedActions), t('shell.describe.new', { n: num(fresh) }));
   else if (total > s.analyzedActions) {
-    parts.push(`${s.analyzedActions} of ${plural(total, 'action')} done`);
-    if (active(s) && s.observedActions < total) parts.push(`${s.observedActions} read`);
-  } else parts.push(plural(s.analyzedActions, 'action'));
-  if (s.goals) parts.push(plural(s.goals, 'goal'));
+    parts.push(
+      tp('shell.describe.doneOne', 'shell.describe.done', total, { done: num(s.analyzedActions) }),
+    );
+    if (active(s) && s.observedActions < total)
+      parts.push(t('shell.describe.read', { n: num(s.observedActions) }));
+  } else parts.push(actions(s.analyzedActions));
+  if (s.goals) parts.push(tp('shell.count.goal', 'shell.count.goals', s.goals));
+  const d = s.details;
   if (s.phase === 'presentation' && s.state === 'running')
-    parts.push(detailsText(s).replace(/…$/, '').replace('Writing node details', 'details'));
+    parts.push(
+      d?.total
+        ? t('shell.describe.detailsCount', {
+            done: num(d.done),
+            total: num(d.total),
+            failed: d.failed ? t('shell.details.failed', { n: num(d.failed) }) : '',
+          })
+        : t('shell.describe.details'),
+    );
   return parts.join(' · ');
 }
 
@@ -138,10 +164,10 @@ export function continueButton(s: AnalysisSummary, onclick: () => void): HTMLEle
   const watch = s.mode === 'live' && s.state !== 'complete';
   const title = [
     pending
-      ? `Found ${plural(pending, 'new action')} in the log. Continue adds ${pending === 1 ? 'it' : 'them'} to the existing goal tree instead of starting over; finished batches are kept.`
-      : 'Continue from the last committed batch; finished batches are kept.',
+      ? tp('shell.continue.foundOne', 'shell.continue.found', pending)
+      : t('shell.continue.title'),
     s.state === 'failed' && s.error
-      ? `It stopped because: ${explainError(s.error).text}`
+      ? t('shell.continue.stoppedBecause', { reason: explainError(s.error).text })
       : undefined,
   ]
     .filter(Boolean)
@@ -149,8 +175,8 @@ export function continueButton(s: AnalysisSummary, onclick: () => void): HTMLEle
   return h(
     'button',
     { class: 'button small primary iconic', title, onclick },
-    iconic('debug-continue', watch ? 'Resume watching' : 'Continue'),
-    pending > 0 && h('span', { class: 'new-count' }, `+${pending.toLocaleString()}`),
+    iconic('debug-continue', t(watch ? 'shell.button.resumeWatching' : 'shell.button.continue')),
+    pending > 0 && h('span', { class: 'new-count' }, `+${num(pending)}`),
   );
 }
 
@@ -163,8 +189,8 @@ export function analysisButtons(s: AnalysisSummary, options: ButtonOptions): HTM
     result.push(
       button(
         'debug-stop',
-        s.mode === 'live' ? 'Stop watching' : 'Stop',
-        'Stop after saving the committed batches; you can resume later',
+        t(s.mode === 'live' ? 'shell.button.stopWatching' : 'shell.button.stop'),
+        t('shell.button.stopTitle'),
         () => options.control('cancel'),
         'danger',
       ),
@@ -179,8 +205,8 @@ export function analysisButtons(s: AnalysisSummary, options: ButtonOptions): HTM
     result.push(
       button(
         'check',
-        'Finish',
-        'The session has ended: analyze the remaining actions, write the details and export the page',
+        t('shell.button.finish'),
+        t('shell.button.finishTitle'),
         () => options.control('finish'),
         'primary',
       ),
@@ -194,9 +220,9 @@ export function analysisButtons(s: AnalysisSummary, options: ButtonOptions): HTM
           class: 'button small iconic',
           href: options.exportHref,
           download: '',
-          title: 'Download a self-contained HTML page with timeline replay',
+          title: t('shell.button.exportTitle'),
         },
-        iconic('export', 'Export HTML'),
+        iconic('export', t('shell.button.export')),
       ),
     );
   result.push(...(options.extra ?? []));
@@ -204,13 +230,15 @@ export function analysisButtons(s: AnalysisSummary, options: ButtonOptions): HTM
     result.push(
       button(
         'trash',
-        'Delete',
-        'Delete this analysis after a confirmation',
+        t('shell.button.delete'),
+        t('shell.button.deleteTitle'),
         options.remove,
         'quiet danger',
       ),
     );
-  result.push(button('output', 'Log', 'Show the analysis log', options.log, 'quiet'));
+  result.push(
+    button('output', t('shell.button.log'), t('shell.button.logTitle'), options.log, 'quiet'),
+  );
   return result;
 }
 
@@ -218,40 +246,34 @@ export function analysisButtons(s: AnalysisSummary, options: ButtonOptions): HTM
 export function confirmDeleteAnalysis(s: AnalysisSummary, deleted: () => void) {
   const remove = h(
     'button',
-    { class: 'button danger', title: 'Delete the analysis now' },
-    'Delete',
+    { class: 'button danger', title: t('shell.delete.nowTitle') },
+    t('shell.button.delete'),
   );
   const dialog = modal(
     h(
       'div',
       { class: 'confirm' },
-      h(
-        'p',
-        null,
-        s.stored
-          ? 'This removes the goal tree, the detail cards, the exported page and the log of this analysis. The session log it read is not touched.'
-          : 'This takes the analysis off the list. Its files were written outside the work directory and stay where they are:',
-      ),
+      h('p', null, s.stored ? t('shell.delete.stored') : t('shell.delete.outside')),
       !s.stored && h('p', { class: 'path' }, s.directory),
       h(
         'div',
         { class: 'modal-actions' },
         h(
           'button',
-          { class: 'button quiet', title: 'Keep it', onclick: () => dialog.close() },
-          'Cancel',
+          { class: 'button quiet', title: t('shell.delete.keepIt'), onclick: () => dialog.close() },
+          t('shell.cancel'),
         ),
         remove,
       ),
     ),
-    { title: `Delete “${s.title ?? s.id}”?` },
+    { title: t('shell.delete.title', { name: s.title ?? s.id }) },
   );
   remove.addEventListener('click', () => {
     remove.disabled = true;
     void api.delete(`/api/analyses/${encodeURIComponent(s.id)}`).then(
       () => {
         dialog.close();
-        toast(s.stored ? 'Analysis deleted' : 'Analysis removed from the list');
+        toast(t(s.stored ? 'shell.delete.deleted' : 'shell.delete.removed'));
         deleted();
       },
       (error: unknown) => {
@@ -271,18 +293,14 @@ export function confirmDeleteAnalyses(
   const outside = list.filter((s) => !s.stored);
   const remove = h(
     'button',
-    { class: 'button danger', title: 'Delete the selected analyses now' },
-    `Delete ${plural(list.length, 'analysis', 'analyses')}`,
+    { class: 'button danger', title: t('shell.delete.manyNowTitle') },
+    tp('shell.delete.manyOne', 'shell.delete.many', list.length),
   );
   const dialog = modal(
     h(
       'div',
       { class: 'confirm' },
-      h(
-        'p',
-        null,
-        'This removes the goal trees, the detail cards, the exported pages and the logs of these analyses. The session logs they read are not touched.',
-      ),
+      h('p', null, t('shell.delete.manyText')),
       h(
         'ul',
         { class: 'confirm-list delete-list' },
@@ -295,7 +313,7 @@ export function confirmDeleteAnalyses(
             h(
               'span',
               { class: 'muted' },
-              `${name ? name + ' · ' : ''}started ${relative(s.createdAt)}`,
+              `${name ? name + ' · ' : ''}${t('shell.delete.started', { when: relative(s.createdAt) })}`,
             ),
           );
         }),
@@ -304,20 +322,24 @@ export function confirmDeleteAnalyses(
         h(
           'p',
           { class: 'muted' },
-          `${plural(outside.length, 'analysis was', 'analyses were')} written outside the work directory; ${outside.length === 1 ? 'it only leaves' : 'they only leave'} the list and ${outside.length === 1 ? 'its files stay' : 'their files stay'} where they are.`,
+          tp('shell.delete.outsideOne', 'shell.delete.outsideMany', outside.length),
         ),
       h(
         'div',
         { class: 'modal-actions' },
         h(
           'button',
-          { class: 'button quiet', title: 'Keep them', onclick: () => dialog.close() },
-          'Cancel',
+          {
+            class: 'button quiet',
+            title: t('shell.delete.keepThem'),
+            onclick: () => dialog.close(),
+          },
+          t('shell.cancel'),
         ),
         remove,
       ),
     ),
-    { title: `Delete ${plural(list.length, 'analysis', 'analyses')}?` },
+    { title: tp('shell.delete.manyTitleOne', 'shell.delete.manyTitle', list.length) },
   );
   remove.addEventListener('click', () => {
     remove.disabled = true;
@@ -333,19 +355,23 @@ export function confirmDeleteAnalyses(
         }
       }
       dialog.close();
-      if (failure) toast(`Deleted ${gone.size} of ${list.length}. ${failure}`, 'error');
-      else toast(`${plural(gone.size, 'analysis', 'analyses')} deleted`);
+      if (failure)
+        toast(
+          t('shell.delete.partly', { done: num(gone.size), total: num(list.length), failure }),
+          'error',
+        );
+      else toast(tp('shell.delete.manyDoneOne', 'shell.delete.manyDone', gone.size));
       if (gone.size) deleted(gone);
     })();
   });
 }
 
 export function showLog(path: string, title: string) {
-  const pre = h('pre', { class: 'log' }, 'Loading…');
+  const pre = h('pre', { class: 'log' }, t('shell.loading'));
   const load = () =>
     api.get<{ lines: string[] }>(`${path}/log`).then(
       ({ lines }) => {
-        pre.textContent = lines.length ? lines.join('\n') : 'No log output yet.';
+        pre.textContent = lines.length ? lines.join('\n') : t('shell.log.empty');
         pre.scrollTop = pre.scrollHeight;
       },
       (error: unknown) => (pre.textContent = (error as Error).message),
@@ -362,14 +388,14 @@ export function showLog(path: string, title: string) {
           'button',
           {
             class: 'button small',
-            title: 'Load the latest log lines',
+            title: t('shell.log.refreshTitle'),
             onclick: () => void load(),
           },
-          'Refresh',
+          t('shell.log.refresh'),
         ),
       ),
     ),
-    { title: `Log · ${title}`, wide: true },
+    { title: t('shell.log.title', { name: title }), wide: true },
   );
   void load();
 }

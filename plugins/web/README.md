@@ -62,6 +62,15 @@ follows the system, to Light and to Dark. The choice is `theme` in the configura
 every open page and the next visit use it; Settings keeps it when saving. Exported pages open
 in that theme and have the same button, whose choice the browser keeps for offline pages.
 
+The round button after it, between the theme and Settings, switches the interface between
+English and Chinese. It shows the language a click switches to, 中 or EN, so a reader who cannot
+read the current one still finds it. The web app changes language in place; an exported page
+reloads. The choice is kept in the browser (`localStorage['tracemetis.uiLanguage']`), not in the
+configuration file, and the first visit follows the browser's language. It changes the words the interface shows only; the language of
+an analysis's names, conclusions and cards is still chosen per analysis. The text lives in
+`locales/en` and `locales/zh`, compiled by `node tooling/locales.mjs` into `src/locales.gen.ts`;
+`locales/README.md` lists the terms.
+
 Select one or more sessions and choose **Analyze** (a completed log) or **Watch live**
 (a log that is still being written). The start dialog shows the agent, provider, model and
 thinking effort of the default and of each stage for confirmation, in the same table as

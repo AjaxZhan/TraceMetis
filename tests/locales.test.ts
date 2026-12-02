@@ -29,6 +29,8 @@ import { goalStandards, readStandards, standardFiles } from '../packages/cli/dis
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const HAN = /\p{Script=Han}/u;
+/** Keys whose English text names a language in its own script, as 中文 does. */
+const LANGUAGE_NAME = /\.lang\.(en|zh)$/u;
 
 test('every src/locales.gen.ts matches its locales/ directory', () => {
   execFileSync(process.execPath, [join(root, 'tooling', 'locales.mjs'), '--check'], {
@@ -49,6 +51,7 @@ test('every workspace catalog covers all en keys in zh with matching placeholder
     'packages/cli',
     'plugins/presentation',
     'plugins/trajectory',
+    'plugins/web',
   ]) {
     const src = readFileSync(join(root, pkg, 'src/locales.gen.ts'), 'utf8');
     const enBlock = src.split('const en = {')[1]!.split('\n};')[0]!;
@@ -64,7 +67,7 @@ test('every workspace catalog covers all en keys in zh with matching placeholder
       zh = parse(zhBlock);
     for (const [k, v] of Object.entries(en)) {
       assert.ok(Object.hasOwn(zh, k), `${pkg}: missing zh key ${k}`);
-      if (k !== 'language-rule') {
+      if (k !== 'language-rule' && !LANGUAGE_NAME.test(k)) {
         assert.ok(!HAN.test(v), `${pkg}: unexpected Han characters in en[${k}]`);
       }
       if (k !== 'names.limits' && k !== 'stages.displayLimits' && k !== 'language-rule') {

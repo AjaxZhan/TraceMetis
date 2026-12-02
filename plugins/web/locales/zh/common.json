@@ -1,0 +1,19 @@
+{
+  "common.close": "关闭",
+  "common.closeEsc": "关闭（Esc）",
+  "common.daysAgo": "{n} 天前",
+  "common.hoursAgo": "{n} 小时前",
+  "common.justNow": "刚刚",
+  "common.language.title": "界面语言：中文；点击切换为英文",
+  "common.minAgo": "{n} 分钟前",
+  "common.theme.auto": "自动（跟随系统）",
+  "common.theme.dark": "深色",
+  "common.theme.light": "浅色",
+  "common.theme.title": "主题：{current}；点击切换为{next}",
+  "common.tour.back": "上一步",
+  "common.tour.count": "{n} / {total}",
+  "common.tour.done": "完成",
+  "common.tour.next": "下一步",
+  "common.tour.skip": "跳过",
+  "common.tour.skipTitle": "关闭引导（Esc）"
+}

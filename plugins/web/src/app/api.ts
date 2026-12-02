@@ -31,7 +31,29 @@ const denied = () => {
   for (const listener of deniedListeners) listener();
 };
 
+/** Requests sent and not yet answered, so a page rebuilt out of sight can tell it has loaded. */
+let pending = 0;
+const idleWaiters = new Set<() => void>();
+
+/** Resolves once no request is waiting for its answer. */
+export function requestsIdle(): Promise<void> {
+  if (!pending) return Promise.resolve();
+  return new Promise((resolve) => idleWaiters.add(resolve));
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  pending++;
+  try {
+    return await send<T>(method, path, body);
+  } finally {
+    if (!--pending) {
+      for (const resolve of idleWaiters) resolve();
+      idleWaiters.clear();
+    }
+  }
+}
+
+async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, {

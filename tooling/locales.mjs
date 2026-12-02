@@ -1,8 +1,8 @@
 // @ts-check
 // Compiles each workspace's `locales/<language>/` into `src/locales.gen.ts`, so packages that
 // cannot read files at run time, such as core and the browser app, still keep their text out of
-// the code. A catalog is `messages.json` (flat keys) plus every `*.md` file, keyed by its path
-// without the extension. One final newline of a Markdown file is not part of the text.
+// the code. A catalog is any number of `*.json` files of flat keys (`messages.json`, or one file
+// per area of a large app) plus every `*.md` file, keyed by its path without the extension. One final newline of a Markdown file is not part of the text.
 // Usage: node tooling/locales.mjs [--check]
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -35,7 +35,7 @@ function readCatalog(dir) {
   if (!existsSync(dir)) return catalog;
   for (const file of walk(dir).sort()) {
     const name = relative(dir, file).split('\\').join('/');
-    if (name === 'messages.json') {
+    if (name.endsWith('.json')) {
       const messages = JSON.parse(readFileSync(file, 'utf8'));
       for (const [key, text] of Object.entries(messages)) {
         if (typeof text !== 'string') throw new Error(`${file}: ${key} is not a string`);
@@ -43,7 +43,7 @@ function readCatalog(dir) {
       }
     } else if (name.endsWith('.md')) {
       add(name.slice(0, -3), readFileSync(file, 'utf8').replace(/\n$/u, ''), file);
-    } else throw new Error(`${file}: a catalog holds messages.json and *.md files only`);
+    } else throw new Error(`${file}: a catalog holds *.json and *.md files only`);
   }
   return catalog;
 }

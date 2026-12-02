@@ -11,7 +11,8 @@ import {
 import { decodeFrames } from '../../shared/timeline.js';
 import { api, listen } from '../api.js';
 import type { Page } from '../app.js';
-import { h, plural, relative, stamp, toast } from '../dom.js';
+import { h, relative, stamp, toast } from '../dom.js';
+import { t, tp } from '../i18n.js';
 import { icon, iconic } from '../icons.js';
 import { FORMAT_LOGOS, logo } from '../logos.js';
 import { notifyToggle } from '../notify.js';
@@ -71,7 +72,7 @@ export const analysisPage: Page = (container, ctx, id) => {
       return;
     }
     viewer.setParentTrail({
-      parentLabel: stack.length > 1 ? 'Parent tree' : 'Main tree',
+      parentLabel: stack.length > 1 ? t('analysis.parentTree') : t('analysis.mainTree'),
       ...(top.parentGoal ? { parentGoal: top.parentGoal } : {}),
       subagentLabel: top.subagentLabel,
       onBack: () => popSubagent(),
@@ -118,7 +119,7 @@ export const analysisPage: Page = (container, ctx, id) => {
               await api.post<AnalysisSummary>(
                 `${activePath()}/subagents/${encodeURIComponent(sa.id)}/analyze`,
               );
-              toast('Building subagent goal tree…');
+              toast(t('analysis.buildingSubagent'));
             } catch (error) {
               toast((error as Error).message, 'error');
               throw error;
@@ -132,7 +133,7 @@ export const analysisPage: Page = (container, ctx, id) => {
   let skipped: readonly string[] = [];
   /** Blocks whose card is asked for and not written yet. */
   let pending: readonly string[] = [];
-  const title = h('h1', null, 'Loading…');
+  const title = h('h1', null, t('analysis.loading'));
   /** The logo of the agent that wrote the analyzed session. */
   const mark = h('span', { class: 'agent-mark', hidden: true });
   const meta = h('span', { class: 'muted' });
@@ -150,7 +151,7 @@ export const analysisPage: Page = (container, ctx, id) => {
       h(
         'a',
         { class: 'label', href: sessionRunsHref(current!.session!) },
-        `${list.length} analyses of this session`,
+        t('analysis.runsOfSession', { n: list.length }),
       ),
       ...list.map((s, i) =>
         h(
@@ -160,7 +161,7 @@ export const analysisPage: Page = (container, ctx, id) => {
             ...(s.id === activeId ? {} : { href: `#/analysis/${encodeURIComponent(s.id)}` }),
             title: `${stamp(s.createdAt)} · ${STATE_LABEL[s.state]}`,
           },
-          `Run ${i + 1}`,
+          t('analyses.run', { n: i + 1 }),
           h('span', { class: 'muted' }, ` · ${relative(s.createdAt)} · ${STATE_LABEL[s.state]}`),
         ),
       ),
@@ -203,11 +204,11 @@ export const analysisPage: Page = (container, ctx, id) => {
     if (event.type === 'analyses') {
       if (current && !event.analyses.some((a) => a.id === activeId)) {
         if (stack.length) {
-          toast('Subagent analysis was removed');
+          toast(t('analysis.subagentRemoved'));
           popSubagent();
           return;
         }
-        return leave('This analysis was deleted');
+        return leave(t('analysis.deleted'));
       }
       all = event.analyses;
       showRuns();
@@ -228,8 +229,8 @@ export const analysisPage: Page = (container, ctx, id) => {
           {
             class: 'back',
             href: '#/analyses',
-            title: 'All analyses',
-            'aria-label': 'All analyses',
+            title: t('analysis.allAnalyses'),
+            'aria-label': t('analysis.allAnalyses'),
           },
           icon('arrow-left'),
         ),
@@ -271,9 +272,9 @@ export const analysisPage: Page = (container, ctx, id) => {
           {
             class: 'button small iconic',
             onclick: () => startAnalyses(ctx, [s], false, options),
-            title: 'Start another analysis of this session from the beginning; this one is kept',
+            title: t('analysis.reanalyze.title'),
           },
-          iconic('debug-restart', 'Re-analyze'),
+          iconic('debug-restart', t('analysis.reanalyze')),
         ),
       startable && isActive(s) && watchButton(ctx, s, current, options),
     ];
@@ -286,13 +287,13 @@ export const analysisPage: Page = (container, ctx, id) => {
       'button',
       {
         class: 'button small iconic',
-        title: `${plural(missing, 'block')} ${missing === 1 ? 'has' : 'have'} no detail card. Write the reader questions and facts of every block with the “Write details” agent; later batches of this analysis get theirs too.`,
+        title: tp('analysis.writeDetails.title.one', 'analysis.writeDetails.title.other', missing),
         onclick: () => {
           button.disabled = true;
           void requestDetails('all').catch(() => (button.disabled = false));
         },
       },
-      iconic('note', 'Write detail cards'),
+      iconic('note', t('analysis.writeDetails')),
     );
     return button;
   };
@@ -328,7 +329,7 @@ export const analysisPage: Page = (container, ctx, id) => {
     const top = stack.at(-1);
     parentLink.replaceChildren(
       ...(top
-        ? [h('span', { class: 'chip sub-role' }, icon('robot'), 'subagent')]
+        ? [h('span', { class: 'chip sub-role' }, icon('robot'), t('analysis.subagent'))]
         : summary.parentAnalysis
           ? [
               h(
@@ -336,12 +337,12 @@ export const analysisPage: Page = (container, ctx, id) => {
                 {
                   class: 'button small quiet',
                   href: `#/analysis/${encodeURIComponent(summary.parentAnalysis)}`,
-                  title: 'Open parent goal tree',
+                  title: t('analysis.openParent'),
                 },
                 icon('arrow-left'),
-                'Main tree',
+                t('analysis.mainTree'),
               ),
-              h('span', { class: 'chip sub-role' }, icon('robot'), 'subagent'),
+              h('span', { class: 'chip sub-role' }, icon('robot'), t('analysis.subagent')),
             ]
           : []),
     );

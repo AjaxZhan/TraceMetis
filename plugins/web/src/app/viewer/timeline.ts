@@ -1,5 +1,6 @@
 import type { TimelineFrame } from '@tracemetis/core';
-import { clock, h, plural, replace } from '../dom.js';
+import { clock, h, replace } from '../dom.js';
+import { t, tp } from '../i18n.js';
 import { icon, iconic, type IconName } from '../icons.js';
 
 export interface TimelineState {
@@ -51,29 +52,29 @@ export class Timeline {
         icon(name),
       );
     this.buttons = {
-      first: button('skip-back', 'First batch (Home)', () => handlers.seek(0)),
-      prev: button('step-back', 'Previous batch (←)', () =>
+      first: button('skip-back', t('viewer.tl.first'), () => handlers.seek(0)),
+      prev: button('step-back', t('viewer.tl.prev'), () =>
         handlers.seek((this.state?.index ?? 0) - 1),
       ),
-      next: button('step-forward', 'Next batch (→)', () =>
+      next: button('step-forward', t('viewer.tl.next'), () =>
         handlers.seek((this.state?.index ?? 0) + 1),
       ),
-      last: button('skip-forward', 'Last batch (End)', () =>
+      last: button('skip-forward', t('viewer.tl.last'), () =>
         handlers.seek((this.state?.frames.length ?? 1) - 1),
       ),
     };
     this.playButton = h('button', {
       type: 'button',
       class: 'tl-button play',
-      title: 'Replay (Space)',
+      title: t('viewer.tl.replay'),
       onclick: () => (this.state?.playing ? handlers.pause() : handlers.play()),
     });
     this.speedSelect = h(
       'select',
       {
         class: 'tl-speed',
-        title: 'Replay speed',
-        'aria-label': 'Replay speed',
+        title: t('viewer.tl.speed'),
+        'aria-label': t('viewer.tl.speed'),
         onchange: () => handlers.speed(Number(this.speedSelect.value)),
       },
       SPEEDS.map((s) => h('option', { value: String(s) }, `${s}×`)),
@@ -89,7 +90,7 @@ export class Timeline {
       class: 'tl-track',
       role: 'slider',
       tabindex: '0',
-      'aria-label': 'Timeline',
+      'aria-label': t('viewer.tl.timeline'),
     });
     this.axis = h('div', { class: 'tl-axis' });
 
@@ -99,7 +100,7 @@ export class Timeline {
         'div',
         {
           class: 'tl-seam',
-          title: 'Drag down or click to hide timeline (T)',
+          title: t('viewer.tl.hideDrag'),
           'aria-hidden': 'true',
         },
         h('span', { class: 'tl-grip' }),
@@ -111,7 +112,7 @@ export class Timeline {
         'div',
         {
           class: 'tl-bar',
-          title: 'Pull up or click to show timeline (T)',
+          title: t('viewer.tl.showPull'),
         },
         this.barSummary,
         h(
@@ -119,11 +120,11 @@ export class Timeline {
           {
             type: 'button',
             class: 'tl-button iconic tl-open',
-            title: 'Show the timeline (T)',
+            title: t('viewer.tl.showTitle'),
             onpointerdown: (e: Event) => e.stopPropagation(),
             onclick: () => handlers.toggle!(false),
           },
-          iconic('chevron-up', 'Show timeline'),
+          iconic('chevron-up', t('viewer.tl.show')),
         ),
       );
 
@@ -152,10 +153,10 @@ export class Timeline {
               {
                 type: 'button',
                 class: 'tl-button iconic tl-hide',
-                title: 'Hide the timeline (T)',
+                title: t('viewer.tl.hideTitle'),
                 onclick: () => handlers.toggle!(true),
               },
-              iconic('chevron-down', 'Hide timeline'),
+              iconic('chevron-down', t('viewer.tl.hide')),
             ),
         ),
         this.track,
@@ -252,42 +253,44 @@ export class Timeline {
     this.speedSelect.value = String(state.speed);
 
     if (!frame) {
-      const empty = state.analyzing ? 'Building the first batch…' : 'No batches yet';
+      const empty = state.analyzing ? t('viewer.tl.building') : t('viewer.tl.noBatches');
       this.label.textContent = empty;
       this.barSummary.textContent = empty;
     } else {
       const range =
         frame.actions.to >= frame.actions.from
-          ? `actions ${frame.actions.from}–${frame.actions.to}`
-          : 'no new actions';
+          ? t('viewer.tl.range', { from: frame.actions.from, to: frame.actions.to })
+          : t('viewer.tl.noNew');
       replace(
         this.label,
-        h('b', null, `Batch ${index + 1} of ${frames.length}`),
+        h('b', null, t('viewer.tl.batchOf', { n: index + 1, total: frames.length })),
         ` · ${range}`,
         frame.committedAt ? ` · ${clock(frame.committedAt)}` : '',
         !frame.accepted &&
-          h(
-            'span',
-            { class: 'tl-warn', title: 'Issues remained after repair' },
-            ' · unresolved issues',
-          ),
+          h('span', { class: 'tl-warn', title: t('viewer.tl.issuesTitle') }, t('viewer.tl.issues')),
       );
       const past = index < frames.length - 1;
       replace(
         this.barSummary,
-        h('span', { class: past ? 'tl-past' : 'tl-cur' }, `Batch ${index + 1} of ${frames.length}`),
-        ` · ${plural(total, 'action')}`,
+        h(
+          'span',
+          { class: past ? 'tl-past' : 'tl-cur' },
+          t('viewer.tl.batchOf', { n: index + 1, total: frames.length }),
+        ),
+        ` · ${tp('viewer.tl.actionsOne', 'viewer.tl.actionsOther', total)}`,
         state.live &&
-          h('span', { class: 'tl-bar-live' }, state.following ? ' · ● Live' : ' · Live'),
+          h(
+            'span',
+            { class: 'tl-bar-live' },
+            state.following ? t('viewer.tl.barLiveOn') : t('viewer.tl.barLive'),
+          ),
       );
     }
 
     this.liveButton.hidden = !state.live;
     this.liveButton.classList.toggle('following', state.following);
-    this.liveButton.textContent = state.following ? '● Live' : 'Jump to live';
-    this.liveButton.title = state.following
-      ? 'Showing each batch as it is committed'
-      : 'Return to the latest batch and follow new ones';
+    this.liveButton.textContent = state.following ? t('viewer.tl.live') : t('viewer.tl.jump');
+    this.liveButton.title = state.following ? t('viewer.tl.liveTitle') : t('viewer.tl.jumpTitle');
 
     const parts: HTMLElement[] = [];
     frames.forEach((f, i) => {
@@ -299,7 +302,10 @@ export class Timeline {
             f.accepted ? '' : ' warn'
           }`,
           style: `left:${pct(from)};width:${pct(width)}`,
-          title: `Batch ${i + 1}: ${plural(width, 'action')}`,
+          title: t('viewer.tl.batchTitle', {
+            n: i + 1,
+            actions: tp('viewer.tl.actionsOne', 'viewer.tl.actionsOther', width),
+          }),
         }),
       );
     });
@@ -311,7 +317,10 @@ export class Timeline {
           style: `left:${pct(state.analyzing.from - 1)};width:${pct(
             state.analyzing.to - state.analyzing.from + 1,
           )}`,
-          title: `Analyzing actions ${state.analyzing.from}–${state.analyzing.to}`,
+          title: t('viewer.tl.analyzingTitle', {
+            from: state.analyzing.from,
+            to: state.analyzing.to,
+          }),
         }),
       );
     }
@@ -321,7 +330,13 @@ export class Timeline {
         h('div', {
           class: 'tl-buffer',
           style: `left:${pct(buffered)};width:${pct(state.observed - buffered)}`,
-          title: `${plural(state.observed - buffered, 'action')} waiting for the next batch`,
+          title: t('viewer.tl.waitingTitle', {
+            actions: tp(
+              'viewer.tl.actionsOne',
+              'viewer.tl.actionsOther',
+              state.observed - buffered,
+            ),
+          }),
         }),
       );
     for (const at of state.users)
@@ -329,7 +344,7 @@ export class Timeline {
         h('div', {
           class: 'tl-user',
           style: `left:${pct(at - 0.5)}`,
-          title: `User message · action ${at}`,
+          title: t('viewer.tl.userTitle', { n: at }),
         }),
       );
     for (const at of state.marks)
@@ -339,6 +354,9 @@ export class Timeline {
     this.track.setAttribute('aria-valuemin', '1');
     this.track.setAttribute('aria-valuemax', String(Math.max(1, frames.length)));
     this.track.setAttribute('aria-valuenow', String(index + 1));
-    this.axis.replaceChildren(h('span', null, '1'), h('span', null, plural(total, 'action')));
+    this.axis.replaceChildren(
+      h('span', null, '1'),
+      h('span', null, tp('viewer.tl.actionsOne', 'viewer.tl.actionsOther', total)),
+    );
   }
 }

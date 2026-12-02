@@ -6,7 +6,8 @@ import {
 } from '../../shared/protocol.js';
 import { api } from '../api.js';
 import type { Page } from '../app.js';
-import { h, plural, relative, replace, stamp, toast } from '../dom.js';
+import { h, relative, replace, stamp, toast } from '../dom.js';
+import { t, tp, type MessageKey } from '../i18n.js';
 import { agentStrip, totalActions } from '../agents.js';
 import { icon } from '../icons.js';
 import { FORMAT_LOGOS, logo } from '../logos.js';
@@ -29,15 +30,15 @@ import { basename } from './start.js';
 const COLLAPSED_KEY = 'tracemetis.analyses.collapsed';
 
 const STATE_FILTERS = [
-  { id: 'all', label: 'All states', test: () => true },
-  { id: 'active', label: 'In progress', test: active },
-  { id: 'complete', label: 'Complete', test: (s) => s.state === 'complete' },
-  { id: 'stopped', label: 'Stopped', test: (s) => s.state === 'stopped' },
-  { id: 'failed', label: 'Failed', test: (s) => s.state === 'failed' },
-  { id: 'cancelled', label: 'Cancelled', test: (s) => s.state === 'cancelled' },
+  { id: 'all', label: 'analyses.filter.all', test: () => true },
+  { id: 'active', label: 'analyses.filter.active', test: active },
+  { id: 'complete', label: 'analyses.filter.complete', test: (s) => s.state === 'complete' },
+  { id: 'stopped', label: 'analyses.filter.stopped', test: (s) => s.state === 'stopped' },
+  { id: 'failed', label: 'analyses.filter.failed', test: (s) => s.state === 'failed' },
+  { id: 'cancelled', label: 'analyses.filter.cancelled', test: (s) => s.state === 'cancelled' },
 ] as const satisfies readonly {
   id: string;
-  label: string;
+  label: MessageKey;
   test: (s: AnalysisSummary) => boolean;
 }[];
 type StateFilter = (typeof STATE_FILTERS)[number]['id'];
@@ -48,16 +49,16 @@ export const analysesPage: Page = (container, ctx, session) => {
   const filter: { text: string; state: StateFilter } = { text: '', state: 'all' };
   const search = h('input', {
     type: 'search',
-    placeholder: 'Search title, project, agent or model',
-    'aria-label': 'Search analyses',
+    placeholder: t('analyses.search.placeholder'),
+    'aria-label': t('analyses.search.label'),
     oninput: () => {
       filter.text = search.value.trim().toLowerCase();
       render();
     },
   });
   const stateFilter = h('select', {
-    'aria-label': 'State',
-    title: 'Show only the analyses in this state',
+    'aria-label': t('analyses.stateFilter.label'),
+    title: t('analyses.stateFilter.title'),
     onchange: () => {
       filter.state = stateFilter.value as StateFilter;
       render();
@@ -73,7 +74,7 @@ export const analysesPage: Page = (container, ctx, session) => {
     shown,
   );
   const filtering = () => !!filter.text || filter.state !== 'all';
-  const heading = h('h1', null, icon('type-hierarchy'), 'Analyses');
+  const heading = h('h1', null, icon('type-hierarchy'), t('analyses.heading'));
   let includeSubagents = false;
   const subagentToggle = h(
     'button',
@@ -81,14 +82,14 @@ export const analysesPage: Page = (container, ctx, session) => {
       type: 'button',
       class: 'button small quiet',
       hidden: true,
-      title: 'Show or hide on-demand subagent goal-tree analyses',
+      title: t('analyses.subagents.title'),
       onclick: () => {
         includeSubagents = !includeSubagents;
         update(all);
       },
     },
     icon('robot'),
-    'Subagents',
+    t('analyses.subagents.label'),
   );
   const analyzeLink =
     ctx.state.mode === 'service' &&
@@ -97,9 +98,9 @@ export const analysesPage: Page = (container, ctx, session) => {
       {
         class: 'button',
         href: '#/sessions',
-        title: 'Go to Sessions to choose sessions and start an analysis',
+        title: t('analyses.analyzeSessions.title'),
       },
-      'Analyze sessions',
+      t('analyses.analyzeSessions'),
     );
   container.append(
     h(
@@ -112,9 +113,9 @@ export const analysesPage: Page = (container, ctx, session) => {
           {
             class: 'button small quiet',
             href: '#/analyses',
-            title: 'Show the analyses of every session',
+            title: t('analyses.showAll.title'),
           },
-          'Show all',
+          t('analyses.showAll'),
         ),
       h('span', { class: 'grow' }),
       subagentToggle,
@@ -161,7 +162,9 @@ export const analysesPage: Page = (container, ctx, session) => {
     subagentToggle.classList.toggle('on', includeSubagents);
     subagentToggle.replaceChildren(
       icon('robot'),
-      includeSubagents ? `Hide subagents (${subCount})` : `Subagents (${subCount})`,
+      includeSubagents
+        ? t('analyses.subagents.hide', { n: subCount })
+        : t('analyses.subagents.show', { n: subCount }),
     );
     analyses = session
       ? all.filter((s) => s.session === session)
@@ -171,7 +174,9 @@ export const analysesPage: Page = (container, ctx, session) => {
     const title = analyses.find((s) => s.title)?.title;
     heading.replaceChildren(
       icon('type-hierarchy'),
-      session ? `Analyses of “${title ?? 'this session'}”` : 'Analyses',
+      session
+        ? t('analyses.headingOf', { title: title ?? t('analyses.thisSession') })
+        : t('analyses.heading'),
     );
     replace(
       stateFilter,
@@ -179,7 +184,7 @@ export const analysesPage: Page = (container, ctx, session) => {
         h(
           'option',
           { value: f.id },
-          `${f.label} (${f.id === 'all' ? analyses.length : analyses.filter(f.test).length})`,
+          `${t(f.label)} (${f.id === 'all' ? analyses.length : analyses.filter(f.test).length})`,
         ),
       ),
     );
@@ -230,7 +235,7 @@ export const analysesPage: Page = (container, ctx, session) => {
     box.indeterminate = !box.checked && ids.some((id) => selected.has(id));
     return h(
       'label',
-      { class: 'pick-cell', title: ids.length ? label : 'Stop the analysis before deleting it' },
+      { class: 'pick-cell', title: ids.length ? label : t('analyses.pick.stopFirst') },
       box,
     );
   };
@@ -239,25 +244,31 @@ export const analysesPage: Page = (container, ctx, session) => {
     bar.hidden = !chosen.length;
     if (!chosen.length) return;
     bar.replaceChildren(
-      h('span', null, h('b', null, plural(chosen.length, 'analysis', 'analyses')), ' selected'),
+      h(
+        'span',
+        null,
+        t('analyses.selected', {
+          count: tp('analyses.count.one', 'analyses.count.other', chosen.length),
+        }),
+      ),
       h('span', { class: 'grow' }),
       h(
         'button',
         {
           class: 'button quiet',
-          title: 'Unselect every analysis',
+          title: t('analyses.clear.title'),
           onclick: () => {
             selected.clear();
             render();
           },
         },
-        'Clear',
+        t('analyses.clear'),
       ),
       h(
         'button',
         {
           class: 'button danger',
-          title: 'Delete the selected analyses after a confirmation',
+          title: t('analyses.delete.title'),
           onclick: () =>
             confirmDeleteAnalyses(
               chosen,
@@ -267,12 +278,14 @@ export const analysesPage: Page = (container, ctx, session) => {
               },
               (s) => {
                 const list = s.session ? runs.get(s.session) : undefined;
-                return list && list.length > 1 ? `Run ${list.indexOf(s) + 1}` : undefined;
+                return list && list.length > 1
+                  ? t('analyses.run', { n: list.indexOf(s) + 1 })
+                  : undefined;
               },
             ),
         },
         icon('trash'),
-        chosen.length === 1 ? 'Delete' : `Delete ${chosen.length}`,
+        chosen.length === 1 ? t('analyses.delete') : t('analyses.deleteN', { n: chosen.length }),
       ),
     );
   };
@@ -301,21 +314,22 @@ export const analysesPage: Page = (container, ctx, session) => {
       const s = visible.find((a) => a.id === id);
       if (!s || active(s)) selected.delete(id);
     }
+    const totalText = tp('analyses.count.one', 'analyses.count.other', analyses.length);
     shown.textContent = filtering()
-      ? `${visible.length} of ${plural(analyses.length, 'analysis', 'analyses')}`
-      : plural(analyses.length, 'analysis', 'analyses');
+      ? t('analyses.shownOf', { shown: visible.length, total: totalText })
+      : totalText;
     renderBar();
     if (!analyses.length) {
       list.replaceChildren(
         h(
           'div',
           { class: 'empty' },
-          h('h2', null, session && all.length ? 'This session has no analyses' : 'No analyses yet'),
           h(
-            'p',
+            'h2',
             null,
-            'Choose sessions on the Sessions page, or run "tracemetis analyze" in a terminal; analyses started there appear here too.',
+            session && all.length ? t('analyses.empty.session') : t('analyses.empty.all'),
           ),
+          h('p', null, t('analyses.empty.help')),
         ),
       );
       return;
@@ -325,19 +339,19 @@ export const analysesPage: Page = (container, ctx, session) => {
         h(
           'div',
           { class: 'empty' },
-          h('h2', null, 'No analyses match'),
+          h('h2', null, t('analyses.noMatch')),
           h(
             'button',
             {
               class: 'button',
-              title: 'Clear the search and show every state',
+              title: t('analyses.clearFilters.title'),
               onclick: () => {
                 search.value = filter.text = '';
                 stateFilter.value = filter.state = 'all';
                 render();
               },
             },
-            'Clear the filters',
+            t('analyses.clearFilters'),
           ),
         ),
       );
@@ -365,38 +379,38 @@ export const analysesPage: Page = (container, ctx, session) => {
   const tourSteps = (): TourStep[] => [
     {
       target: () => list.querySelector('.session-block'),
-      title: 'An analysis',
-      text: 'Each row is one analysis of a session, grouped by project like on Sessions. Click it to open the goal tree: the goals the session pursued and how each step served them.',
+      title: t('analyses.tour.row'),
+      text: t('analyses.tour.rowText'),
     },
     {
       target: () => first('.row-progress'),
-      title: 'Progress',
-      text: 'How many of the session’s actions are analyzed, and how many goals were found so far. The row updates by itself while the analysis runs.',
+      title: t('analyses.tour.progress'),
+      text: t('analyses.tour.progressText'),
     },
     {
       target: () => first('.row-state'),
-      title: 'State',
-      text: 'Queued, running, complete, stopped or failed. Hover a failed state to read why it stopped.',
+      title: t('analyses.tour.state'),
+      text: t('analyses.tour.stateText'),
     },
     {
       target: () => first('.buttons'),
-      title: 'Actions',
-      text: 'Stop a running analysis and continue it later, export a complete one as a self-contained HTML page, read its log, or delete it.',
+      title: t('analyses.tour.actions'),
+      text: t('analyses.tour.actionsText'),
     },
     {
       target: () => list.querySelector('.pick-cell'),
-      title: 'Select to delete',
-      text: 'Tick analyses to delete several at once. A running analysis has to be stopped first.',
+      title: t('analyses.tour.select'),
+      text: t('analyses.tour.selectText'),
     },
     {
       target: () => filters,
-      title: 'Search and filter',
-      text: 'Find analyses by title, project, agent or model, or show the ones in one state only.',
+      title: t('analyses.tour.filter'),
+      text: t('analyses.tour.filterText'),
     },
     {
       target: () => analyzeLink || undefined,
-      title: 'Analyze more sessions',
-      text: 'Go back to Sessions to choose sessions and start new analyses.',
+      title: t('analyses.tour.more'),
+      text: t('analyses.tour.moreText'),
     },
   ];
   /** The project of the session analyzed; a subagent's analysis is in its parent's. */
@@ -421,7 +435,7 @@ export const analysesPage: Page = (container, ctx, session) => {
           type: 'button',
           class: 'group-toggle project-head',
           'aria-expanded': String(!folded),
-          title: folded ? 'Show these analyses' : 'Fold these analyses',
+          title: folded ? t('analyses.unfold') : t('analyses.fold'),
           onclick: () => {
             if (collapsed.has(key)) collapsed.delete(key);
             else collapsed.add(key);
@@ -431,15 +445,19 @@ export const analysesPage: Page = (container, ctx, session) => {
         },
         icon(folded ? 'chevron-right' : 'chevron-down'),
         icon(folded ? 'folder' : 'folder-opened'),
-        h('b', null, directory ? basename(directory) : 'No working directory'),
-        host && hostChip(host, `Sessions copied from ${host} over SSH`),
+        h('b', null, directory ? basename(directory) : t('analyses.noDirectory')),
+        host && hostChip(host, t('analyses.sshHost', { host })),
         directory &&
           h(
             'span',
             { class: 'dir-path', title: host ? `${host}:${directory}` : directory },
             directory,
           ),
-        h('span', { class: 'muted small' }, plural(count, 'analysis', 'analyses')),
+        h(
+          'span',
+          { class: 'muted small' },
+          tp('analyses.count.one', 'analyses.count.other', count),
+        ),
       ),
       !folded && blocks.map(block),
     );
@@ -486,9 +504,13 @@ export const analysesPage: Page = (container, ctx, session) => {
       h(
         'div',
         { class: 'block-title' },
-        service && picker(items, 'Select every analysis of this session'),
-        titleLink(first, 'Open the latest analysis'),
-        h('span', { class: 'chip' }, `${items.length} analyses`),
+        service && picker(items, t('analyses.pick.session')),
+        titleLink(first, t('analyses.openLatest')),
+        h(
+          'span',
+          { class: 'chip' },
+          tp('analyses.count.one', 'analyses.count.other', items.length),
+        ),
       ),
     );
     return h(
@@ -514,19 +536,19 @@ export const analysesPage: Page = (container, ctx, session) => {
         h(
           'div',
           { class: several ? 'row-sub run-line' : 'block-title run-line' },
-          service && picker([s], several ? 'Select this analysis' : 'Select the analysis'),
+          service && picker([s], several ? t('analyses.pick.this') : t('analyses.pick.the')),
           several
             ? h(
                 'a',
                 { class: 'run-name', href: `#/analysis/${encodeURIComponent(s.id)}` },
-                run ? `Run ${run}` : 'Analysis',
+                run ? t('analyses.run', { n: run }) : t('analyses.analysis'),
               )
-            : titleLink(s, 'Open the analysis'),
-          s.mode === 'live' && h('span', { class: 'chip live' }, 'live session'),
+            : titleLink(s, t('analyses.open')),
+          s.mode === 'live' && h('span', { class: 'chip live' }, t('analyses.live')),
           h(
             'span',
             { class: 'started', title: stamp(s.createdAt) },
-            `started ${relative(s.createdAt)}`,
+            t('analyses.started', { when: relative(s.createdAt) }),
           ),
         ),
         agentStrip(s),

@@ -11,8 +11,9 @@ import {
 import { api } from '../api.js';
 import type { AppContext, Page } from '../app.js';
 import { availabilityTest } from '../connectivity.js';
-import { h, modal, plural, relative, replace, stamp, toast } from '../dom.js';
+import { h, modal, relative, replace, stamp, toast } from '../dom.js';
 import { agentAction, healthButton, recheck, recheckAll } from '../health.js';
+import { localized, num, t, tp } from '../i18n.js';
 import { icon } from '../icons.js';
 import { FORMAT_LOGOS, logo, type LogoName } from '../logos.js';
 import { offerTour, resetTours, startTour, stopTour, type TourStep } from '../tour.js';
@@ -33,30 +34,30 @@ const ENGINES: Readonly<
       readonly login?: Steps;
     }
   >
-> = {
+> = localized(() => ({
   claude: {
     name: 'Claude Code',
     logo: 'claude-code',
-    login: [['Run', 'claude auth login']],
+    login: [[t('sessions.home.run'), 'claude auth login']],
   },
   codex: {
     name: 'Codex',
     logo: 'codex',
-    login: [['Run', 'codex login']],
+    login: [[t('sessions.home.run'), 'codex login']],
   },
   pi: { name: 'Pi', logo: 'pi' },
   cursor: {
     name: 'Cursor',
     logo: 'cursor',
-    login: [['Run', 'npx agent-sdk login']],
+    login: [[t('sessions.home.run'), 'npx agent-sdk login']],
   },
   codebuddy: { name: 'CodeBuddy', logo: 'codebuddy' },
   antigravity: {
     name: 'Antigravity',
     logo: 'antigravity',
-    login: [['Run', 'agy']],
+    login: [[t('sessions.home.run'), 'agy']],
   },
-};
+}));
 
 /** The folders a scan reads for every agent, and where it keeps what it converts. */
 function showScope(ctx: AppContext) {
@@ -65,11 +66,7 @@ function showScope(ctx: AppContext) {
     h(
       'div',
       { class: 'scope' },
-      h(
-        'p',
-        { class: 'scope-intro' },
-        'A scan reads the session logs in the folders below, and the names Codex, each Cursor app and Antigravity keep for those sessions. Nothing is uploaded.',
-      ),
+      h('p', { class: 'scope-intro' }, t('sessions.home.scopeIntro')),
       h(
         'dl',
         { class: 'scope-list' },
@@ -83,13 +80,13 @@ function showScope(ctx: AppContext) {
               {
                 type: 'button',
                 class: 'link scope-edit',
-                title: `Change the folders a scan reads for ${AGENT_NAMES[f]}`,
+                title: t('sessions.home.editTitle', { name: AGENT_NAMES[f] }),
                 onclick: () => {
                   dialog.close();
                   openSources(ctx, f);
                 },
               },
-              'Edit',
+              t('sessions.home.edit'),
             ),
           ),
           h(
@@ -98,23 +95,23 @@ function showScope(ctx: AppContext) {
             (roots[f] ?? []).map((root) => h('code', null, root)),
           ),
         ]),
-        h('dt', null, 'Converted sessions are kept in'),
+        h('dt', null, t('sessions.sources.keptIn')),
         h('dd', null, h('code', null, `${ctx.state.workDirectory}/sessions`)),
-        h('dt', null, 'Logs copied from SSH hosts are kept in'),
+        h('dt', null, t('sessions.home.remoteKeptIn')),
         h('dd', null, h('code', null, `${ctx.state.workDirectory}/remote/<host>`)),
       ),
-      h(
-        'p',
-        { class: 'scope-note' },
-        'Scanning happens on this computer and calls no model. Once you start an analysis, the sessions you choose are processed by the models you set up.',
-      ),
+      h('p', { class: 'scope-note' }, t('sessions.home.scopeNote')),
       h(
         'div',
         { class: 'modal-actions' },
-        h('button', { class: 'button primary', onclick: () => dialog.close() }, 'Got it'),
+        h(
+          'button',
+          { class: 'button primary', onclick: () => dialog.close() },
+          t('sessions.home.gotIt'),
+        ),
       ),
     ),
-    { title: 'Scan scope' },
+    { title: t('sessions.home.scope') },
   );
 }
 
@@ -184,9 +181,7 @@ function showSteps(
       h(
         'p',
         { class: 'muted' },
-        failure
-          ? 'Run it yourself in a terminal on this computer:'
-          : 'In a terminal on this computer:',
+        failure ? t('sessions.home.runYourself') : t('sessions.home.inTerminal'),
       ),
       h(
         'ol',
@@ -197,13 +192,13 @@ function showSteps(
         'p',
         { class: 'muted small' },
         action === 'install'
-          ? `Once ${name} is installed, check again, then log in if it asks you to. The check spends no tokens.`
-          : 'Once you are logged in, check again. The check reads the login on this computer and spends no tokens.',
+          ? t('sessions.home.afterInstall', { name })
+          : t('sessions.home.afterLogin'),
       ),
       h(
         'div',
         { class: 'modal-actions' },
-        h('button', { class: 'button', onclick: () => dialog.close() }, 'Close'),
+        h('button', { class: 'button', onclick: () => dialog.close() }, t('common.close')),
         h(
           'button',
           {
@@ -214,11 +209,16 @@ function showSteps(
             },
           },
           icon('refresh-cw'),
-          'Check again',
+          t('sessions.home.checkAgain'),
         ),
       ),
     ),
-    { title: action === 'install' ? `Install ${name}` : `Log in to ${name}` },
+    {
+      title:
+        action === 'install'
+          ? t('sessions.home.installTitle', { name })
+          : t('sessions.home.loginTitle', { name }),
+    },
   );
 }
 
@@ -233,24 +233,30 @@ function engineAction(ctx: AppContext, entry: HealthEntry, name: string, login: 
     );
   if (entry.state === 'missing' && entry.install) {
     const command = entry.install;
-    return button('Install', `Install ${name} on this computer: ${command}`, () =>
-      agentAction(ctx, entry, 'install', (failure) =>
-        showSteps(entry, name, 'install', [['Run', command]], failure),
-      ),
+    return button(
+      t('sessions.home.install'),
+      t('sessions.home.installHint', { name, command }),
+      () =>
+        agentAction(ctx, entry, 'install', (failure) =>
+          showSteps(entry, name, 'install', [[t('sessions.home.run'), command]], failure),
+        ),
     );
   }
   if (entry.state === 'down' && entry.login) {
-    const steps = login ?? [['Run', entry.login]];
-    return button('Log in', `Sign in to ${name} in your browser: ${entry.login}`, () =>
-      agentAction(ctx, entry, 'login', (failure) =>
-        showSteps(entry, name, 'login', steps, failure),
-      ),
+    const steps = login ?? [[t('sessions.home.run'), entry.login]];
+    return button(
+      t('sessions.home.login'),
+      t('sessions.home.loginHint', { name, command: entry.login }),
+      () =>
+        agentAction(ctx, entry, 'login', (failure) =>
+          showSteps(entry, name, 'login', steps, failure),
+        ),
     );
   }
   if (entry.state === 'down' && login)
     return button(
-      'How to log in',
-      `How to log in to ${name}`,
+      t('sessions.home.howLogin'),
+      t('sessions.home.howLoginTitle', { name }),
       () => showSteps(entry, name, 'login', login),
       true,
     );
@@ -266,12 +272,12 @@ function engineAction(ctx: AppContext, entry: HealthEntry, name: string, login: 
             href: entry.signInUrl,
             target: '_blank',
             rel: 'noopener noreferrer',
-            title: 'Open the sign-in page again if the browser did not show it',
+            title: t('sessions.home.signInTitle'),
           },
-          'Sign-in page',
+          t('sessions.home.signIn'),
           icon('chevron-right'),
         ),
-      button('Cancel', `Stop waiting for the ${name} sign-in`, () =>
+      button(t('sessions.start.cancel'), t('sessions.home.cancelSignIn', { name }), () =>
         agentAction(ctx, entry, 'cancel', (failure) => toast(failure, 'error')),
       ),
     );
@@ -308,10 +314,9 @@ function engineRow(
             'span',
             {
               class: 'health-state',
-              title:
-                'TraceMetis cannot check this agent’s login; an analysis that uses it will tell.',
+              title: t('sessions.home.noCheckTitle'),
             },
-            'No login check',
+            t('sessions.home.noCheck'),
           ),
     ),
   );
@@ -329,20 +334,18 @@ export const homePage: Page = (container, ctx) => {
     'button',
     {
       class: 'button hero-primary',
-      title:
-        'Find the agent sessions on this computer and convert them locally; nothing is uploaded and no model is called',
+      title: t('sessions.home.scanTitle'),
       onclick: () => void scan(),
     },
     icon('scan-line'),
-    'Scan this computer',
+    t('sessions.home.scan'),
   );
   const hostButton = h(
     'button',
     {
       type: 'button',
       class: 'hero-link',
-      title:
-        'Copy the session logs of a host in your SSH configuration to this computer and convert them here; no model is called',
+      title: t('sessions.home.hostTitle'),
       onclick: () =>
         scanHost(ctx, (progress) => {
           scanning = true;
@@ -351,17 +354,17 @@ export const homePage: Page = (container, ctx) => {
         }),
     },
     icon('server'),
-    'Scan an SSH host',
+    t('sessions.home.scanHost'),
   );
   const importButton = h(
     'button',
     {
       class: 'button hero-ghost',
-      title: 'Add one session log without scanning anything else',
+      title: t('sessions.home.importTitle'),
       onclick: () => addSession(added),
     },
     icon('file-text'),
-    'Import a single file',
+    t('sessions.home.import'),
   );
   const status = h('div', { class: 'hero-status', 'aria-live': 'polite' });
   const sourceGrid = h('div', { class: 'tiles' });
@@ -372,50 +375,47 @@ export const homePage: Page = (container, ctx) => {
     {
       type: 'button',
       class: 'button small home-test',
-      title:
-        'Send the agents and models your settings choose a short message, to check that they answer; uses a very small number of tokens, after you confirm',
+      title: t('sessions.home.availabilityTitle'),
       onclick: () => availabilityTest(),
     },
     icon('plug'),
-    'Availability test',
+    t('sessions.home.availability'),
   );
   const guideButton = h(
     'button',
     {
       type: 'button',
       class: 'home-link home-manual',
-      title:
-        'Walk through the important controls of Home again; Sessions and Analyses show theirs again on your next visit',
+      title: t('sessions.home.guideTitle'),
       onclick: () => {
         resetTours(ctx);
         startTour(ctx, 'home', tourSteps());
       },
     },
     icon('circle-help'),
-    'Show the guide again',
+    t('sessions.home.guide'),
   );
   const setup = h(
     'aside',
     {
       class: 'home-side',
-      title: 'Analyses call an agent you are logged in to, or a model provider you add.',
+      title: t('sessions.home.setupTitle'),
     },
     h(
       'div',
       { class: 'home-head' },
-      h('h3', null, 'Analysis setup'),
+      h('h3', null, t('sessions.home.setup')),
       h('span', { class: 'grow' }),
       h(
         'button',
         {
           type: 'button',
           class: 'home-link',
-          title:
-            'Check every agent login and provider again; a check reads local logins and asks providers for their models, and spends no tokens',
+          title: t('sessions.home.recheckTitle'),
           onclick: () => recheckAll(),
         },
         icon('refresh-cw'),
-        'Check again',
+        t('sessions.home.checkAgain'),
       ),
     ),
     engineReady,
@@ -425,43 +425,43 @@ export const homePage: Page = (container, ctx) => {
 
   const tourSteps = (): TourStep[] => [
     {
-      title: 'Welcome to TraceMetis',
-      text: 'TraceMetis turns your agents’ session logs into goal trees: what each task set out to do, and how every step served it. This short guide shows where to start.',
+      title: t('sessions.home.tour.welcome'),
+      text: t('sessions.home.tour.welcomeText'),
     },
     {
       target: () => scanButton,
-      title: 'Scan this computer',
-      text: 'Finds the Claude Code, Codex, Cursor, WorkBuddy, Antigravity and Pi sessions on this computer and converts them here. Nothing is uploaded and no model is called. Sessions opens by itself once some are found.',
+      title: t('sessions.home.tour.scan'),
+      text: t('sessions.home.tour.scanText'),
     },
     {
       target: () => importButton,
-      title: 'Import a single file',
-      text: 'Add one session log by its path, without scanning anything else.',
+      title: t('sessions.home.tour.import'),
+      text: t('sessions.home.tour.importText'),
     },
     {
       target: () => hostButton,
-      title: 'Scan an SSH host',
-      text: 'Sessions on a server? Copy their logs from a host in your SSH configuration and convert them on this computer.',
+      title: t('sessions.home.tour.host'),
+      text: t('sessions.home.tour.hostText'),
     },
     {
       target: () => sourceGrid,
-      title: 'Session sources',
-      text: 'Each tile counts the sessions found for one agent. Click a tile to change the folders a scan reads; View scan scope lists them all.',
+      title: t('sessions.home.tour.sources'),
+      text: t('sessions.home.tour.sourcesText'),
     },
     {
       target: () => setup,
-      title: 'Analysis setup',
-      text: 'Analyses call an agent you are logged in to, or a model provider you add. A green light means ready; Install or Log in fixes the others. Availability test checks that they answer, with a few tokens.',
+      title: t('sessions.home.tour.setup'),
+      text: t('sessions.home.tour.setupText'),
     },
     {
-      target: () => document.querySelector('.top-actions [aria-label="Settings"]'),
-      title: 'Settings',
-      text: 'Choose the agents, models, providers and budgets that new analyses use.',
+      target: () => document.querySelector('.top-actions [data-tour="settings"]'),
+      title: t('sessions.home.tour.settings'),
+      text: t('sessions.home.tour.settingsText'),
     },
     {
       target: () => guideButton,
-      title: 'Show the guide again',
-      text: 'Sessions and Analyses explain their controls the first time you open them. Click here to see every guide again.',
+      title: t('sessions.home.tour.guide'),
+      text: t('sessions.home.tour.guideText'),
     },
   ];
 
@@ -472,17 +472,11 @@ export const homePage: Page = (container, ctx) => {
       h(
         'div',
         { class: 'hero-copy' },
-        h('div', { class: 'hero-eyebrow' }, 'Local scan'),
-        h('h1', null, 'Find your local sessions'),
-        h(
-          'p',
-          { class: 'hero-lead' },
-          'Trace every step of a task from your agents’ session logs.',
-          h('br'),
-          'Scanning stays on this computer; a model is called only for the sessions you choose.',
-        ),
+        h('div', { class: 'hero-eyebrow' }, t('sessions.home.eyebrow')),
+        h('h1', null, t('sessions.home.heading')),
+        h('p', { class: 'hero-lead' }, t('sessions.home.lead1'), h('br'), t('sessions.home.lead2')),
         h('div', { class: 'buttons' }, scanButton, importButton),
-        h('div', { class: 'hero-alt' }, 'Sessions on a server? ', hostButton),
+        h('div', { class: 'hero-alt' }, t('sessions.home.onServer'), hostButton),
         status,
       ),
       illustration(),
@@ -496,7 +490,7 @@ export const homePage: Page = (container, ctx) => {
         h(
           'div',
           { class: 'home-head' },
-          h('h2', null, 'Session sources'),
+          h('h2', null, t('sessions.home.sources')),
           h('span', { class: 'count-chip' }, AGENT_FORMATS.length),
           h('span', { class: 'grow' }),
           h(
@@ -504,18 +498,14 @@ export const homePage: Page = (container, ctx) => {
             {
               type: 'button',
               class: 'home-link',
-              title: 'The folders a scan reads and where it keeps what it converts',
+              title: t('sessions.home.scopeTitle'),
               onclick: () => showScope(ctx),
             },
             icon('shield-check'),
-            'View scan scope',
+            t('sessions.home.viewScope'),
           ),
         ),
-        h(
-          'p',
-          { class: 'home-lead' },
-          'TraceMetis reads the session logs on this computer and converts them; then you can pick any session to analyze.',
-        ),
+        h('p', { class: 'home-lead' }, t('sessions.home.sourcesLead')),
         sourceGrid,
         guideButton,
       ),
@@ -535,7 +525,7 @@ export const homePage: Page = (container, ctx) => {
           {
             type: 'button',
             class: 'tile source',
-            title: `Where a scan looks for ${AGENT_NAMES[f]} sessions; click to change the folders`,
+            title: t('sessions.home.tileTitle', { name: AGENT_NAMES[f] }),
             onclick: () => openSources(ctx, f),
           },
           h(
@@ -546,14 +536,25 @@ export const homePage: Page = (container, ctx) => {
               'span',
               { class: 'tile-text' },
               h('span', { class: 'tile-name' }, AGENT_NAMES[f]),
-              h('span', { class: 'tile-sub' }, custom ? 'Custom folders' : SOURCES[f].what),
+              h(
+                'span',
+                { class: 'tile-sub' },
+                custom ? t('sessions.home.customFolders') : SOURCES[f].what,
+              ),
             ),
           ),
           h(
             'span',
-            { class: 'tile-count', title: `${plural(count ?? 0, 'session')} in the list` },
-            (count ?? 0).toLocaleString(),
-            h('small', null, count === 1 ? 'session' : 'sessions'),
+            {
+              class: 'tile-count',
+              title: tp('sessions.home.inListOne', 'sessions.home.inListOther', count ?? 0),
+            },
+            num(count ?? 0),
+            h(
+              'small',
+              null,
+              count === 1 ? t('sessions.home.unitOne') : t('sessions.home.unitOther'),
+            ),
           ),
         );
       }),
@@ -565,28 +566,34 @@ export const homePage: Page = (container, ctx) => {
     scanButton.disabled = hostButton.disabled = scanBusy(s);
     const open = h(
       'a',
-      { href: '#/sessions', title: 'Go to the list of sessions' },
-      'Open Sessions',
+      { href: '#/sessions', title: t('sessions.home.openTitle') },
+      t('sessions.home.open'),
     );
     if (s.state === 'copying')
       replace(
         status,
         h('span', { class: 'spinner' }),
         s.copy
-          ? `Copying from ${s.target}: ${s.copy.files} of ${plural(s.copy.total, 'log')}`
-          : `Listing the sessions on ${s.target}…`,
+          ? t('sessions.home.copying', {
+              host: s.target,
+              done: num(s.copy.files),
+              total: num(s.copy.total),
+            })
+          : t('sessions.home.listing', { host: s.target }),
       );
     else if (s.state === 'discovering')
       replace(
         status,
         h('span', { class: 'spinner' }),
-        `Looking for sessions${s.target ? ' on ' + s.target : ''}… ${s.found} found`,
+        s.target
+          ? t('sessions.home.lookingOn', { host: s.target, n: num(s.found) })
+          : t('sessions.home.looking', { n: num(s.found) }),
       );
     else if (s.state === 'converting')
       replace(
         status,
         h('span', { class: 'spinner' }),
-        `Converting ${s.converted + s.failed} of ${s.pending}`,
+        t('sessions.home.converting', { done: num(s.converted + s.failed), total: num(s.pending) }),
         h(
           'div',
           { class: 'progress' },
@@ -601,21 +608,26 @@ export const homePage: Page = (container, ctx) => {
         h(
           'span',
           { class: 'warn' },
-          `Scan${s.target ? ' of ' + s.target : ''} failed: ${s.error ?? 'unknown error'}`,
+          t(s.target ? 'sessions.home.scanFailedOn' : 'sessions.home.scanFailed', {
+            host: s.target,
+            error: s.error ?? t('sessions.home.unknownError'),
+          }),
         ),
       );
     else if (total())
       replace(
         status,
-        plural(total(), 'session'),
-        ' in your list',
+        tp('sessions.home.listOne', 'sessions.home.listOther', total()),
         s.finishedAt &&
-          h('span', { title: stamp(s.finishedAt) }, ` · scanned ${relative(s.finishedAt)}`),
+          h(
+            'span',
+            { title: stamp(s.finishedAt) },
+            t('sessions.home.scanned', { when: relative(s.finishedAt) }),
+          ),
         ' · ',
         open,
       );
-    else if (s.state === 'done')
-      replace(status, 'No sessions were found in the scanned folders. Add a session file instead.');
+    else if (s.state === 'done') replace(status, t('sessions.home.noneFound'));
     else status.replaceChildren();
   }
 
@@ -645,8 +657,8 @@ export const homePage: Page = (container, ctx) => {
     const ready = engineList.querySelectorAll('.light.ok').length;
     const unchecked = engineList.querySelectorAll('.engine-row.unchecked').length;
     engineReady.textContent =
-      `${ready} of ${plural(engines - unchecked, 'engine')} ready` +
-      (unchecked ? ` · ${unchecked} not checked` : '');
+      t('sessions.home.ready', { ready: num(ready), total: num(engines - unchecked) }) +
+      (unchecked ? t('sessions.home.unchecked', { n: num(unchecked) }) : '');
   }
 
   async function scan() {

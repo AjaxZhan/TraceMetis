@@ -1,12 +1,13 @@
 import type { Theme } from '../shared/protocol.js';
 import { h } from './dom.js';
+import { setUiLanguage, t, uiLanguage } from './i18n.js';
 import { icon, type IconName } from './icons.js';
 
 const THEMES = ['auto', 'light', 'dark'] as const satisfies readonly Theme[];
-const LABELS: Record<Theme, string> = {
-  auto: 'Auto (follows the system)',
-  light: 'Light',
-  dark: 'Dark',
+const LABELS: Record<Theme, () => string> = {
+  auto: () => t('common.theme.auto'),
+  light: () => t('common.theme.light'),
+  dark: () => t('common.theme.dark'),
 };
 const ICONS: Record<Theme, IconName> = { auto: 'sun-moon', light: 'sun', dark: 'moon' };
 const nextTheme = (theme: Theme): Theme => THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]!;
@@ -39,10 +40,34 @@ export function themeButton(choose: (theme: Theme) => void | Promise<void>) {
     shown = theme;
     if (theme === 'auto') delete document.documentElement.dataset.theme;
     else document.documentElement.dataset.theme = theme;
-    const label = `Theme: ${LABELS[theme]}; click for ${LABELS[nextTheme(theme)]}`;
+    const label = t('common.theme.title', {
+      current: LABELS[theme](),
+      next: LABELS[nextTheme(theme)](),
+    });
     element.replaceChildren(icon(ICONS[theme]));
     element.title = label;
     element.setAttribute('aria-label', label);
   };
   return { element, show };
+}
+
+/**
+ * The round header button that switches the interface between English and Chinese. It names the
+ * language a click switches to, in that language, so a reader who cannot read the current one
+ * still finds it.
+ */
+export function languageButton() {
+  const next = uiLanguage() === 'zh' ? 'en' : 'zh';
+  return h(
+    'button',
+    {
+      type: 'button',
+      class: 'icon-button round lang-button',
+      title: t('common.language.title'),
+      'aria-label': t('common.language.title'),
+      lang: next === 'zh' ? 'zh-CN' : 'en',
+      onclick: () => setUiLanguage(next),
+    },
+    next === 'zh' ? '中' : 'EN',
+  );
 }

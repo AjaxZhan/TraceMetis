@@ -6,43 +6,41 @@ import {
 } from '../../shared/protocol.js';
 import { api } from '../api.js';
 import type { AppContext } from '../app.js';
-import { h, modal, plural, replace, toast } from '../dom.js';
+import { h, modal, replace, toast } from '../dom.js';
 import { icon } from '../icons.js';
+import { localized, t, tp } from '../i18n.js';
 import { FORMAT_LOGOS, logo } from '../logos.js';
 import { pathField } from './add-session.js';
 
 /** What each agent's folders hold, and what a scan reads in them. */
 export const SOURCES: Readonly<
   Record<AgentFormat, { readonly what: string; readonly reads: string }>
-> = {
+> = localized(() => ({
   'claude-code': {
-    what: 'Project sessions',
-    reads: 'the Claude Code session logs in these folders, with the names kept in them',
+    what: t('sessions.sources.projectSessions'),
+    reads: t('sessions.sources.reads.claude'),
   },
   codex: {
-    what: 'Current and archived sessions',
-    reads:
-      'the Codex session logs in these folders, and the thread names Codex keeps in the session_index.jsonl beside them',
+    what: t('sessions.sources.codexWhat'),
+    reads: t('sessions.sources.reads.codex'),
   },
   cursor: {
-    what: 'Project chat transcripts',
-    reads:
-      'the Cursor agent transcripts in these folders, and, without changing anything, the chat names each Cursor app keeps',
+    what: t('sessions.sources.cursorWhat'),
+    reads: t('sessions.sources.reads.cursor'),
   },
   workbuddy: {
-    what: 'Project sessions',
-    reads: 'the WorkBuddy session logs in these folders, with the names kept in them',
+    what: t('sessions.sources.projectSessions'),
+    reads: t('sessions.sources.reads.workbuddy'),
   },
   antigravity: {
-    what: 'App, CLI and IDE conversations',
-    reads:
-      'the Antigravity conversation transcripts in these folders, and, without changing anything, the conversation titles and workspaces Antigravity keeps',
+    what: t('sessions.sources.antigravityWhat'),
+    reads: t('sessions.sources.reads.antigravity'),
   },
   pi: {
-    what: 'Project sessions',
-    reads: 'the Pi session logs in these folders, with the names kept in them',
+    what: t('sessions.sources.projectSessions'),
+    reads: t('sessions.sources.reads.pi'),
   },
-};
+}));
 
 /** A folder as typed, without the slashes that end it; the root keeps its own. */
 const tidy = (folder: string) => folder.trim().replace(/(.)[\\/]+$/, '$1');
@@ -78,7 +76,7 @@ export function openSources(ctx: AppContext, format: AgentFormat) {
     {
       type: 'button',
       class: 'link source-add',
-      title: `Add a folder that ${name} session logs are in`,
+      title: t('sessions.sources.addTitle', { name }),
       onclick: () => {
         addRow('');
         rows.at(-1)!.input.focus();
@@ -86,22 +84,22 @@ export function openSources(ctx: AppContext, format: AgentFormat) {
       },
     },
     icon('plus'),
-    'Add a folder',
+    t('sessions.sources.add'),
   );
   const restore = h(
     'button',
     {
       type: 'button',
       class: 'button quiet',
-      title: `Put back the folders ${name} keeps its sessions in; Save keeps them`,
+      title: t('sessions.sources.restoreTitle', { name }),
       onclick: () => {
         fill(defaults());
         update();
       },
     },
-    'Restore default',
+    t('sessions.sources.restore'),
   );
-  const save = h('button', { type: 'button', class: 'button primary' }, 'Save');
+  const save = h('button', { type: 'button', class: 'button primary' }, t('sessions.sources.save'));
 
   const folders = () => rows.map((r) => tidy(r.input.value));
 
@@ -112,14 +110,13 @@ export function openSources(ctx: AppContext, format: AgentFormat) {
       !folder
         ? ''
         : !ROOTED.test(folder)
-          ? 'Start with / or ~, as in ~/sessions'
+          ? t('sessions.sources.rooted')
           : typed.indexOf(folder) < i
-            ? 'Listed twice'
+            ? t('sessions.sources.twice')
             : '',
     );
     const first =
-      byRow.find(Boolean) ??
-      (typed.some((f) => !f) ? 'Fill in or remove the empty folder' : undefined);
+      byRow.find(Boolean) ?? (typed.some((f) => !f) ? t('sessions.sources.empty') : undefined);
     return { byRow, first };
   }
 
@@ -130,7 +127,7 @@ export function openSources(ctx: AppContext, format: AgentFormat) {
       {
         id: `source-${made++}`,
         placeholder: '~/path/to/sessions',
-        label: `${name} sessions folder`,
+        label: t('sessions.sources.folderLabel', { name }),
         folders: true,
       },
     );
@@ -154,7 +151,7 @@ export function openSources(ctx: AppContext, format: AgentFormat) {
             {
               type: 'button',
               class: 'icon-button source-remove',
-              'aria-label': 'Remove this folder',
+              'aria-label': t('sessions.sources.remove'),
               onclick: () => {
                 field.close();
                 rows = rows.filter((r) => r !== row);
@@ -190,26 +187,31 @@ export function openSources(ctx: AppContext, format: AgentFormat) {
       remove.disabled = rows.length === 1;
       remove.title =
         rows.length === 1
-          ? `A scan reads at least one folder; to stop scanning ${name}, turn it off under Agents to scan in Settings`
-          : 'Remove this folder';
+          ? t('sessions.sources.lastFolder', { name })
+          : t('sessions.sources.remove');
     });
     const own = defaults();
     const isDefault = same(now, own);
     restore.disabled = isDefault || saving;
     save.disabled = saving || !!first || same(now, saved);
     save.title =
-      first ?? (same(now, saved) ? 'Nothing changed' : `Scan these folders for ${name} sessions`);
+      first ??
+      (same(now, saved)
+        ? t('sessions.sources.nothingChanged')
+        : t('sessions.sources.saveTitle', { name }));
     replace(
       status,
       isDefault
-        ? h('span', { class: 'chip' }, 'Default')
+        ? h('span', { class: 'chip' }, t('sessions.sources.default'))
         : [
-            h('span', { class: 'chip custom' }, 'Custom'),
+            h('span', { class: 'chip custom' }, t('sessions.sources.custom')),
             h(
               'span',
               { class: 'muted small' },
-              own.length === 1 ? 'The default is ' : 'The defaults are ',
-              own.map((f, i) => [i ? ', ' : '', h('code', null, f)]),
+              own.length === 1
+                ? t('sessions.sources.defaultIs')
+                : t('sessions.sources.defaultsAre'),
+              own.map((f, i) => [i ? t('sessions.sources.listSep') : '', h('code', null, f)]),
             ),
           ],
     );
@@ -219,27 +221,23 @@ export function openSources(ctx: AppContext, format: AgentFormat) {
   const body = h(
     'div',
     { class: 'scope sources' },
-    h('p', { class: 'scope-intro' }, `A scan reads ${SOURCES[format].reads}. Nothing is uploaded.`),
+    h('p', { class: 'scope-intro' }, t('sessions.sources.intro', { reads: SOURCES[format].reads })),
     status,
     list,
     add,
     h(
       'dl',
       { class: 'scope-list' },
-      h('dt', null, 'Converted sessions are kept in'),
+      h('dt', null, t('sessions.sources.keptIn')),
       h('dd', null, h('code', null, `${ctx.state.workDirectory}/sessions`)),
     ),
     count > 0 &&
       h(
         'p',
         { class: 'muted small' },
-        `${plural(count, 'session')} from ${name} ${count === 1 ? 'is' : 'are'} in your list; changing the folders keeps them there.`,
+        tp('sessions.sources.inListOne', 'sessions.sources.inListOther', count, { name }),
       ),
-    h(
-      'p',
-      { class: 'scope-note' },
-      'Scanning happens on this computer and calls no model. The next scan reads these folders.',
-    ),
+    h('p', { class: 'scope-note' }, t('sessions.sources.note')),
     h(
       'div',
       { class: 'modal-actions' },
@@ -248,7 +246,7 @@ export function openSources(ctx: AppContext, format: AgentFormat) {
       h(
         'button',
         { type: 'button', class: 'button quiet', onclick: () => dialog.close() },
-        'Cancel',
+        t('sessions.start.cancel'),
       ),
       save,
     ),
@@ -264,7 +262,7 @@ export function openSources(ctx: AppContext, format: AgentFormat) {
         ...(same(now, defaults()) ? {} : { folders: now }),
       });
       dialog.close();
-      toast(`Saved; the next scan reads ${plural(now.length, 'folder')} for ${name}`);
+      toast(tp('sessions.sources.savedOne', 'sessions.sources.savedOther', now.length, { name }));
     } catch (error) {
       toast((error as Error).message, 'error');
     } finally {
@@ -274,7 +272,7 @@ export function openSources(ctx: AppContext, format: AgentFormat) {
   });
 
   const dialog = modal(body, {
-    title: `${name} session source`,
+    title: t('sessions.sources.title', { name }),
     subtitle: h(
       'span',
       { class: 'source-brand' },

@@ -2,6 +2,7 @@ import type { GuideId, ServiceState } from '../shared/protocol.js';
 import { api } from './api.js';
 import type { AppContext } from './app.js';
 import { h, reducedMotion, toast } from './dom.js';
+import { t } from './i18n.js';
 
 export interface TourStep {
   /** The element to circle; the step is left out while it is missing, and centered without one. */
@@ -76,7 +77,7 @@ export function startTour(ctx: AppContext, id: GuideId, all: readonly TourStep[]
   const back = h(
     'button',
     { type: 'button', class: 'button small quiet', onclick: () => go(-1) },
-    'Back',
+    t('common.tour.back'),
   );
   const next = h('button', { type: 'button', class: 'button small primary', onclick: () => go(1) });
   const card = h(
@@ -93,10 +94,10 @@ export function startTour(ctx: AppContext, id: GuideId, all: readonly TourStep[]
         {
           type: 'button',
           class: 'link tour-skip',
-          title: 'Close the guide (Esc)',
+          title: t('common.tour.skipTitle'),
           onclick: () => end(true),
         },
-        'Skip',
+        t('common.tour.skip'),
       ),
       h('span', { class: 'grow' }),
       back,
@@ -130,11 +131,11 @@ export function startTour(ctx: AppContext, id: GuideId, all: readonly TourStep[]
 
   function show() {
     const step = steps[index]!;
-    count.textContent = `${index + 1} of ${steps.length}`;
+    count.textContent = t('common.tour.count', { n: index + 1, total: steps.length });
     title.textContent = step.title;
     text.textContent = step.text;
     back.hidden = index === 0;
-    next.textContent = index === steps.length - 1 ? 'Done' : 'Next';
+    next.textContent = index === steps.length - 1 ? t('common.tour.done') : t('common.tour.next');
     pinned = undefined;
     const element = target();
     if (element) {

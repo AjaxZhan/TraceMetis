@@ -4,7 +4,7 @@ import {
   type ServiceEvent,
   type ServiceState,
 } from '../shared/protocol.js';
-import { api, ApiError, listen, onUnauthorized, type Connection } from './api.js';
+import { api, ApiError, listen, onUnauthorized, requestsIdle, type Connection } from './api.js';
 import { h, toast } from './dom.js';
 import { overallStatus, recheckAll, statusTooltip } from './health.js';
 import { icon, type IconName } from './icons.js';
@@ -16,7 +16,8 @@ import { homePage } from './pages/home.js';
 import { sessionsPage } from './pages/sessions.js';
 import { openSettings } from './pages/settings.js';
 import { mountStatic, type EmbeddedPage } from './static.js';
-import { themeButton } from './theme.js';
+import { languageButton, themeButton } from './theme.js';
+import { onUiLanguageSwitch, t } from './i18n.js';
 
 export interface AppContext {
   state: ServiceState;
@@ -57,18 +58,16 @@ function screen(root: HTMLElement, title: string, ...text: string[]) {
       { class: 'screen' },
       h('div', { class: 'brand big' }, h('span', { class: 'logo' }), 'TraceMetis'),
       h('h1', null, title),
-      text.map((t) => h('p', null, t)),
+      text.map((line) => h('p', null, line)),
     ),
   );
 }
 
 /** Why Sessions and Analyses have nothing to open yet. */
 function nothingScanned(scan: ScanProgress): string {
-  if (scanBusy(scan))
-    return 'The scan is still looking for sessions; try again once it finds some.';
-  if (scan.state === 'done' && !scan.found)
-    return 'The last scan found no sessions. Scan an SSH host, or import a session file.';
-  return 'No sessions have been scanned yet. Scan this computer first, or import a session file.';
+  if (scanBusy(scan)) return t('shell.nothing.scanning');
+  if (scan.state === 'done' && !scan.found) return t('shell.nothing.foundNone');
+  return t('shell.nothing.notScanned');
 }
 
 async function mountService(root: HTMLElement) {
@@ -77,14 +76,8 @@ async function mountService(root: HTMLElement) {
     state = await api.get<ServiceState>('/api/state');
   } catch (error) {
     if (error instanceof ApiError && error.status === 401)
-      screen(
-        root,
-        'Open the link from your terminal',
-        'This local service needs the access link that tracemetis printed when it started. ' +
-          'The link carries an access token that keeps other websites out.',
-        'Run "tracemetis web" again if you no longer have it; while the service runs, it prints the link again.',
-      );
-    else screen(root, 'The service is not reachable', (error as Error).message);
+      screen(root, t('shell.locked.title'), t('shell.locked.text'), t('shell.locked.hint'));
+    else screen(root, t('shell.unreachable.title'), (error as Error).message);
     return;
   }
 
@@ -126,41 +119,38 @@ async function mountService(root: HTMLElement) {
       icon(name),
       label,
     );
-  const nav = h(
-    'nav',
-    { class: 'tabs' },
-    !viewer && [
-      link(
-        'home',
-        'home',
-        'Home',
-        'Scan for sessions, see their sources and set up analysis engines',
-      ),
-      link(
-        'sessions',
-        'comment-discussion',
-        'Sessions',
-        'Agent sessions found on this computer; start analyses here',
-      ),
-      link(
-        'analyses',
-        'type-hierarchy',
-        'Analyses',
-        'Every analysis with its progress, grouped by session',
-      ),
-    ],
-  );
+  const buildNav = () =>
+    h(
+      'nav',
+      { class: 'tabs' },
+      !viewer && [
+        link('home', 'home', t('shell.nav.home'), t('shell.nav.homeTitle')),
+        link(
+          'sessions',
+          'comment-discussion',
+          t('shell.nav.sessions'),
+          t('shell.nav.sessionsTitle'),
+        ),
+        link('analyses', 'type-hierarchy', t('shell.nav.analyses'), t('shell.nav.analysesTitle')),
+      ],
+    );
+  let nav = buildNav();
   let reach: Connection = 'open';
   // The temporary viewer checks no logins, so only the service counts there.
   const health = () => (viewer ? undefined : ctx.state.health);
-  const connection = h('button', {
-    type: 'button',
-    class: 'health-item conn',
-    'aria-live': 'polite',
-    onclick: () => viewer || reach !== 'open' || recheckAll(),
-  });
-  tooltipContent(connection, () => statusTooltip(reach, health()));
-  const notice = h('div', { class: 'conn-notice', role: 'alert', hidden: true });
+  const buildConnection = () => {
+    const element = h('button', {
+      type: 'button',
+      class: 'health-item conn',
+      'aria-live': 'polite',
+      onclick: () => viewer || reach !== 'open' || recheckAll(),
+    });
+    tooltipContent(element, () => statusTooltip(reach, health()));
+    return element;
+  };
+  let connection = buildConnection();
+  const buildNotice = () => h('div', { class: 'conn-notice', role: 'alert', hidden: true });
+  let notice = buildNotice();
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   const renderNotice = () => {
     clearTimeout(noticeTimer);
@@ -171,22 +161,10 @@ async function mountService(root: HTMLElement) {
     notice.dataset.kind = reach;
     notice.replaceChildren(
       ...(reach === 'unauthorized'
-        ? [
-            h('b', null, 'Access expired'),
-            h(
-              'span',
-              null,
-              'The service no longer accepts this page’s access token, as after "tracemetis web --rotate-token". ' +
-                'Open the address it printed in your terminal; this page reconnects once that address is open.',
-            ),
-          ]
+        ? [h('b', null, t('shell.notice.expired')), h('span', null, t('shell.notice.expiredText'))]
         : [
-            h('b', null, 'Service not reachable'),
-            h(
-              'span',
-              null,
-              'Reconnecting… If TraceMetis stopped, run "tracemetis web" again; nothing you started is lost.',
-            ),
+            h('b', null, t('shell.notice.offline')),
+            h('span', null, t('shell.notice.offlineText')),
           ]),
     );
     // A dropped connection that comes back at once, as during a restart, is not worth a notice.
@@ -205,58 +183,61 @@ async function mountService(root: HTMLElement) {
   };
   renderHealth();
   onUnauthorized(() => setReach('unauthorized'));
-  const theme = themeButton(async (next) => {
-    try {
-      ctx.state = await api.put<ServiceState>('/api/theme', { theme: next });
-      renderHealth();
-      theme.show(ctx.state.theme);
-    } catch (error) {
-      toast((error as Error).message, 'error');
-    }
-  });
+  const buildTheme = () =>
+    themeButton(async (next) => {
+      try {
+        ctx.state = await api.put<ServiceState>('/api/theme', { theme: next });
+        renderHealth();
+        theme.show(ctx.state.theme);
+      } catch (error) {
+        toast((error as Error).message, 'error');
+      }
+    });
+  let theme = buildTheme();
   theme.show(ctx.state.theme);
-  const header = h(
-    'header',
-    { class: 'top' },
+  const buildHeader = () =>
     h(
-      'a',
-      {
-        class: 'brand',
-        href: viewer ? '#' : '#/',
-        title: viewer ? 'TraceMetis' : 'TraceMetis: scan sessions and set up analysis engines',
-      },
-      h('span', { class: 'logo' }),
-      'TraceMetis',
-    ),
-    nav,
-    h('span', { class: 'grow' }),
-    viewer &&
+      'header',
+      { class: 'top' },
+      h(
+        'a',
+        {
+          class: 'brand',
+          href: viewer ? '#' : '#/',
+          title: viewer ? 'TraceMetis' : t('shell.brandTitle'),
+        },
+        h('span', { class: 'logo' }),
+        'TraceMetis',
+      ),
+      nav,
+      h('span', { class: 'grow' }),
+      viewer &&
+        h('span', { class: 'note', title: t('shell.viewer.title') }, t('shell.viewer.label')),
+      connection,
       h(
         'span',
-        { class: 'note', title: 'Started by an analyze command; it stops when the analysis ends' },
-        'Temporary viewer',
+        { class: 'top-actions' },
+        theme.element,
+        languageButton(),
+        !viewer &&
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'icon-button round',
+              'data-tour': 'settings',
+              title: t('shell.settings.title'),
+              'aria-label': t('shell.settings.label'),
+              onclick: () => openSettings(ctx),
+            },
+            icon('settings'),
+          ),
       ),
-    connection,
-    h(
-      'span',
-      { class: 'top-actions' },
-      theme.element,
-      !viewer &&
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'icon-button round',
-            title: 'Settings: agents, models, providers and budgets for new analyses',
-            'aria-label': 'Settings',
-            onclick: () => openSettings(ctx),
-          },
-          icon('settings'),
-        ),
-    ),
-  );
-  const main = h('main', { class: 'page' });
-  root.replaceChildren(header, notice, main);
+    );
+  let header = buildHeader();
+  let main = h('main', { class: 'page' });
+  const place = () => root.replaceChildren(header, notice, main);
+  place();
 
   listen<ServiceEvent>(
     '/api/events',
@@ -307,4 +288,71 @@ async function mountService(root: HTMLElement) {
   };
   window.addEventListener('hashchange', route);
   route();
+
+  /**
+   * Shows a new interface language without reloading, which would blank the window first: the
+   * header and the page are built again out of sight and take the old ones' place once the page
+   * has loaded, so the window changes in one step.
+   */
+  onUiLanguageSwitch(async (apply) => {
+    const before = cleanup;
+    const { offsetLeft, offsetTop, offsetWidth } = main;
+    const y = scrollY;
+    apply();
+    cleanup = undefined;
+    nav = buildNav();
+    connection = buildConnection();
+    notice = buildNotice();
+    theme = buildTheme();
+    theme.show(ctx.state.theme);
+    header = buildHeader();
+    main = h('main', { class: 'page' });
+    renderHealth();
+    renderNotice();
+    // Laid out like the shown page, so that what measures itself measures right.
+    Object.assign(main.style, {
+      position: 'absolute',
+      left: `${offsetLeft}px`,
+      top: `${offsetTop}px`,
+      width: `${offsetWidth}px`,
+      visibility: 'hidden',
+    });
+    main.inert = true;
+    root.append(main);
+    route();
+    await loaded(main);
+    before?.();
+    main.removeAttribute('style');
+    main.inert = false;
+    place();
+    window.scrollTo(scrollX, y);
+  });
+}
+
+/**
+ * Resolves once a page built out of sight shows its data: no request waits and nothing in it
+ * changed for a moment. A page that keeps changing is taken as it is after a second and a half.
+ */
+async function loaded(element: HTMLElement): Promise<void> {
+  let done = false;
+  const quiet = async () => {
+    while (!done) {
+      await requestsIdle();
+      const changed = await new Promise<boolean>((resolve) => {
+        const observer = new MutationObserver(() => {
+          observer.disconnect();
+          clearTimeout(timer);
+          resolve(true);
+        });
+        observer.observe(element, { childList: true, subtree: true, characterData: true });
+        const timer = setTimeout(() => {
+          observer.disconnect();
+          resolve(false);
+        }, 80);
+      });
+      if (!changed) return;
+    }
+  };
+  await Promise.race([quiet(), new Promise((resolve) => setTimeout(resolve, 1500))]);
+  done = true;
 }

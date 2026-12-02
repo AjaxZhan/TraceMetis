@@ -16,6 +16,7 @@ import {
 } from '../agent-table.js';
 import { h, replace } from '../dom.js';
 import { icon } from '../icons.js';
+import { num, t, tp } from '../i18n.js';
 
 /** The start dialog's choices, prefilled as the settings ask: the last start, or the settings. */
 export function prefilled(view: ConfigView): AgentChoices {
@@ -41,7 +42,7 @@ export function agentPicker(initial: AgentChoices, changed: () => void = () => {
       'summary',
       null,
       icon('chevron-right'),
-      h('b', null, 'Customize by stage'),
+      h('b', null, t('shell.picker.customize')),
       h('span', { class: 'grow' }),
       summary,
     ),
@@ -56,24 +57,22 @@ export function agentPicker(initial: AgentChoices, changed: () => void = () => {
 
   const savedDefault = () => resolveRow(rowOf(view!.agent), BUILT_IN);
   const fallback = (stage: AnalysisStage | undefined): Fallback => {
-    if (!stage) return { base: savedDefault(), from: () => 'As in Settings' };
+    if (!stage) return { base: savedDefault(), from: () => t('shell.picker.asInSettings') };
     const saved = resolveRow(rowOf(view!.stages[stage]), savedDefault());
     const d = state.agent;
     const own = (field: Field) =>
       field === 'provider' || field === 'model' ? !!(d.provider || d.model.trim()) : !!d[field];
     return {
       base: resolveRow(d, saved),
-      from: (field) => (own(field) ? 'Same as above' : 'As in Settings'),
+      from: (field) => t(own(field) ? 'shell.picker.sameAsAbove' : 'shell.picker.asInSettings'),
     };
   };
 
   const update = () => {
     const own = STAGES.filter((s) => !isEmpty(state.stages[s])).length;
     summary.textContent = !own
-      ? `All ${STAGES.length} stages use the choices above`
-      : own === 1
-        ? '1 stage has its own choices'
-        : `${own} stages have their own choices`;
+      ? t('shell.picker.allStages', { n: num(STAGES.length) })
+      : tp('shell.picker.ownOne', 'shell.picker.own', own);
     // A stage's problem would otherwise hide in the collapsed part.
     if ([...tableProblems(state, providers()).keys()].some((k) => k.startsWith('stage.')))
       custom.open = true;

@@ -1,3 +1,5 @@
+import { t, uiLocale } from './i18n.js';
+
 export type Child = Node | string | number | null | undefined | false | readonly Child[];
 type AttrValue = string | number | boolean | null | undefined;
 type Handler = (event: Event) => void;
@@ -38,8 +40,12 @@ export function replace(parent: Element, ...children: Child[]) {
   append(parent, children);
 }
 
+/**
+ * An English count with its noun, as "1 session" or "3 sessions". Interface text goes through
+ * `tp` from i18n.ts instead, which reads both forms from the catalog.
+ */
 export const plural = (n: number, one: string, many = one + 's') =>
-  `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+  `${n.toLocaleString(uiLocale())} ${n === 1 ? one : many}`;
 
 export function compact(n: number): string {
   if (n < 1000) return String(n);
@@ -60,17 +66,17 @@ export function relative(iso: string | undefined, now = Date.now()): string {
   const time = Date.parse(iso);
   if (Number.isNaN(time)) return '';
   const s = Math.round((now - time) / 1000);
-  if (s < 45) return 'just now';
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-  if (s < 86400 * 30) return `${Math.round(s / 86400)} d ago`;
-  return new Date(time).toLocaleDateString();
+  if (s < 45) return t('common.justNow');
+  if (s < 3600) return t('common.minAgo', { n: Math.round(s / 60) });
+  if (s < 86400) return t('common.hoursAgo', { n: Math.round(s / 3600) });
+  if (s < 86400 * 30) return t('common.daysAgo', { n: Math.round(s / 86400) });
+  return new Date(time).toLocaleDateString(uiLocale());
 }
 
 export function stamp(iso: string | undefined): string {
   if (!iso) return '';
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString(uiLocale());
 }
 
 export function clock(iso: string | undefined): string {
@@ -78,7 +84,11 @@ export function clock(iso: string | undefined): string {
   const date = new Date(iso);
   return Number.isNaN(date.getTime())
     ? ''
-    : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    : date.toLocaleTimeString(uiLocale(), {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
 }
 
 export const reducedMotion = () =>
@@ -122,8 +132,8 @@ export function modal(
         'button',
         {
           class: 'icon-button',
-          'aria-label': 'Close',
-          title: 'Close (Esc)',
+          'aria-label': t('common.close'),
+          title: t('common.closeEsc'),
           onclick: request,
         },
         '×',

@@ -1,11 +1,7 @@
-import {
-  STAGE_NAMES,
-  type AgentUsage,
-  type AnalysisStage,
-  type AnalysisSummary,
-} from '../shared/protocol.js';
+import { type AgentUsage, type AnalysisStage, type AnalysisSummary } from '../shared/protocol.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
+import { num, t, type MessageKey } from './i18n.js';
 
 const CLIENTS: Readonly<Record<string, string>> = {
   claude: 'Claude',
@@ -18,17 +14,28 @@ const CLIENTS: Readonly<Record<string, string>> = {
 
 export const clientName = (client: string) => CLIENTS[client] ?? client;
 
-export const SHORT: Readonly<Record<AnalysisStage, string>> = {
-  label: 'Grouping',
-  organize: 'Organizing',
-  name: 'Naming',
-  present: 'Details',
+const STAGE_KEYS: Readonly<Record<AnalysisStage, [name: MessageKey, short: MessageKey]>> = {
+  label: ['shell.stage.label', 'shell.stage.labelShort'],
+  organize: ['shell.stage.organize', 'shell.stage.organizeShort'],
+  name: ['shell.stage.name', 'shell.stage.nameShort'],
+  present: ['shell.stage.present', 'shell.stage.presentShort'],
 };
+
+/** Every stage, in pipeline order. */
+export const STAGES = Object.keys(STAGE_KEYS) as AnalysisStage[];
+
+/** A stage's name, as "Group actions into goals". */
+export const stageName = (stage: AnalysisStage) => t(STAGE_KEYS[stage][0]);
+
+/** A stage's name in one word, as "Grouping". */
+export const stageShort = (stage: AnalysisStage) => t(STAGE_KEYS[stage][1]);
 
 /** `Claude · claude-sonnet-4-5 (team, high effort)`; a reported model fills in a default. */
 export function agentText(u: AgentUsage): string {
-  const model = u.model ?? u.reportedModel ?? 'default model';
-  const extra = [u.provider, u.effort && `${u.effort} effort`].filter(Boolean).join(', ');
+  const model = u.model ?? u.reportedModel ?? t('shell.agents.defaultModel');
+  const extra = [u.provider, u.effort && t('shell.agents.effort', { effort: u.effort })]
+    .filter(Boolean)
+    .join(t('shell.listSeparator'));
   const reported = u.model && u.reportedModel ? ` → ${u.reportedModel}` : '';
   return `${clientName(u.client)} · ${model}${reported}${extra ? ` (${extra})` : ''}`;
 }
@@ -59,7 +66,7 @@ export function agentsPill() {
   const panel = h('div', { class: 'agents-pill-panel' });
   const summary = h(
     'summary',
-    { title: 'The agents and models of each stage' },
+    { title: t('shell.agents.pillTitle') },
     icon('robot'),
     label,
     icon('chevron-down'),
@@ -101,12 +108,16 @@ export function agentStrip(s: AnalysisSummary): HTMLElement | null {
         'span',
         {
           class: 'agent-use',
-          title: stages.map((u) => `${STAGE_NAMES[u.stage]}: ${text}`).join('\n'),
+          title: stages
+            .map((u) => t('shell.agents.stageUse', { stage: stageName(u.stage), agent: text }))
+            .join('\n'),
         },
         h(
           'span',
           { class: 'agent-stages' },
-          single ? 'All stages' : stages.map((u) => SHORT[u.stage]).join(', '),
+          single
+            ? t('shell.agents.allStages')
+            : stages.map((u) => stageShort(u.stage)).join(t('shell.listSeparator')),
         ),
         h('span', { class: 'agent-model' }, text),
       ),
@@ -114,18 +125,18 @@ export function agentStrip(s: AnalysisSummary): HTMLElement | null {
   );
 }
 
-const ANALYZING: Readonly<Record<'label' | 'organize' | 'name', string>> = {
-  label: 'Grouping actions',
-  organize: 'Organizing goals for actions',
-  name: 'Naming goals for actions',
+const ANALYZING: Readonly<Record<'label' | 'organize' | 'name', MessageKey>> = {
+  label: 'shell.analyzing.label',
+  organize: 'shell.analyzing.organize',
+  name: 'shell.analyzing.name',
 };
 
 /** "Writing node details 12 of 110…", or without counts before the first card. */
 export function detailsText(s: AnalysisSummary): string {
   const d = s.details;
-  if (!d?.total) return 'Writing node details…';
-  const failed = d.failed ? `, ${d.failed} failed` : '';
-  return `Writing node details ${d.done} of ${d.total}${failed}…`;
+  if (!d?.total) return t('shell.details.writing');
+  const failed = d.failed ? t('shell.details.failed', { n: num(d.failed) }) : '';
+  return t('shell.details.writingCount', { done: num(d.done), total: num(d.total), failed });
 }
 
 /** Every action known so far: those read, or the source log's count when that is larger. */
@@ -144,5 +155,5 @@ export function analyzingText(s: AnalysisSummary): string | undefined {
   const a = s.analyzing;
   if (!a) return undefined;
   const total = Math.max(totalActions(s), a.to);
-  return `${ANALYZING[a.stage ?? 'label']} ${a.from}–${a.to} of ${total}…`;
+  return t(ANALYZING[a.stage ?? 'label'], { from: num(a.from), to: num(a.to), total: num(total) });
 }

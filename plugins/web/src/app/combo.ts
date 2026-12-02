@@ -1,5 +1,6 @@
 import { h, replace } from './dom.js';
 import { icon } from './icons.js';
+import { num, t } from './i18n.js';
 
 const SHOWN = 300;
 const LIST_GAP = 4;
@@ -167,13 +168,13 @@ export function combo(
         ),
       ),
       items.length > SHOWN &&
-        h('li', { class: 'note' }, `${items.length - SHOWN} more; type to narrow the list`),
+        h('li', { class: 'note' }, t('shell.combo.more', { n: num(items.length - SHOWN) })),
       !items.length &&
         options.length > 0 &&
         h(
           'li',
           { class: 'note' },
-          settings.freeText === false ? 'No match' : 'No match; the typed name is used as it is',
+          t(settings.freeText === false ? 'shell.combo.noMatch' : 'shell.combo.noMatchFree'),
         ),
       !options.length &&
         !action &&
@@ -221,11 +222,8 @@ export function combo(
       type: 'button',
       class: 'combo-toggle',
       tabindex: '-1',
-      'aria-label': 'Show the suggestions',
-      title:
-        settings.freeText === false
-          ? 'Show the choices'
-          : 'Show the suggestions; you can also type any name',
+      'aria-label': t('shell.combo.show'),
+      title: settings.freeText === false ? t('shell.combo.showChoices') : t('shell.combo.showFree'),
       onmousedown: (e: Event) => {
         e.preventDefault();
         if (input.disabled) return;

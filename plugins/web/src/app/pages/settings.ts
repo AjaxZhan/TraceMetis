@@ -31,6 +31,7 @@ import {
 import { api } from '../api.js';
 import type { AppContext } from '../app.js';
 import { h, modal, replace, toast, type Child } from '../dom.js';
+import { localized, t, uiLocale } from '../i18n.js';
 import { icon } from '../icons.js';
 import { FORMAT_LOGOS, logo } from '../logos.js';
 import { helpTip } from '../tooltip.js';
@@ -66,32 +67,30 @@ function retarget(d: AgentRows, from: string, to: string) {
     }
 }
 
-const PREFILL_OPTIONS: readonly ConfigOption[] = [
+const PREFILL_OPTIONS: readonly ConfigOption[] = localized(() => [
   {
     id: 'last',
-    label: 'The last choices',
-    description:
-      'The agents and models of the last analysis you started; these settings until there is one.',
+    label: t('settings.prefill.last'),
+    description: t('settings.prefill.last.help'),
   },
   {
     id: 'settings',
-    label: 'The settings below',
-    description: 'The default and stage choices below, every time.',
+    label: t('settings.prefill.settings'),
+    description: t('settings.prefill.settings.help'),
   },
-];
-const DETAIL_OPTIONS: readonly ConfigOption[] = [
+]);
+const DETAIL_OPTIONS: readonly ConfigOption[] = localized(() => [
   {
     id: 'none',
-    label: 'Only when asked',
-    description:
-      'Names and conclusions only; the analysis page writes the cards of every block or of one.',
+    label: t('settings.details.none'),
+    description: t('settings.details.none.help'),
   },
   {
     id: 'all',
-    label: 'Write every card',
-    description: 'Each block gets its reader questions and facts once the tree is finished.',
+    label: t('settings.details.all'),
+    description: t('settings.details.all.help'),
   },
-];
+]);
 const BUDGET_NAMES: readonly BudgetName[] = ['goals', 'presentation'];
 const BUDGET_FIELDS: readonly BudgetField[] = [
   'maxModelCalls',
@@ -99,37 +98,39 @@ const BUDGET_FIELDS: readonly BudgetField[] = [
   'maxOutputTokens',
   'maxRepairRounds',
 ];
-const BUDGET_ROWS: Record<BudgetName, { label: string; description: string }> = {
+const BUDGET_ROWS: Record<BudgetName, { label: string; description: string }> = localized(() => ({
   goals: {
-    label: 'Goal analysis',
-    description: 'Each batch’s labeling, each consolidation and each naming pass.',
+    label: t('settings.budget.goals'),
+    description: t('settings.budget.goals.help'),
   },
   presentation: {
-    label: 'Detail cards',
-    description: 'All the cards of one run together.',
+    label: t('settings.budget.presentation'),
+    description: t('settings.budget.presentation.help'),
   },
-};
-const BUDGET_COLUMNS: Record<BudgetField, string> = {
-  maxModelCalls: 'Model calls',
-  maxInputTokens: 'Input tokens',
-  maxOutputTokens: 'Output tokens',
-  maxRepairRounds: 'Repair rounds',
-};
+}));
+const BUDGET_COLUMNS: Record<BudgetField, string> = localized(() => ({
+  maxModelCalls: t('settings.budget.maxModelCalls'),
+  maxInputTokens: t('settings.budget.maxInputTokens'),
+  maxOutputTokens: t('settings.budget.maxOutputTokens'),
+  maxRepairRounds: t('settings.budget.maxRepairRounds'),
+}));
 const CONCURRENCY_NAMES: readonly ConcurrencyName[] = ['scan', 'analyses', 'details'];
-const CONCURRENCY_FIELDS: Record<ConcurrencyName, { label: string; help: string }> = {
-  scan: {
-    label: 'Scan concurrency',
-    help: 'How many session logs a scan reads and converts at once.',
-  },
-  analyses: {
-    label: 'Analysis concurrency',
-    help: 'How many sessions are analyzed at once when several are; the rest wait their turn. Followed live sessions always run. The Sessions page can choose another number when it starts a batch.',
-  },
-  details: {
-    label: 'Detail card concurrency',
-    help: 'How many detail cards one analysis writes at once. Cards do not depend on each other, so each runs its own conversation with the “Write details” agent; more at once finishes sooner and calls the model more often in parallel.',
-  },
-};
+const CONCURRENCY_FIELDS: Record<ConcurrencyName, { label: string; help: string }> = localized(
+  () => ({
+    scan: {
+      label: t('settings.concurrency.scan'),
+      help: t('settings.concurrency.scan.help'),
+    },
+    analyses: {
+      label: t('settings.concurrency.analyses'),
+      help: t('settings.concurrency.analyses.help'),
+    },
+    details: {
+      label: t('settings.concurrency.details'),
+      help: t('settings.concurrency.details.help'),
+    },
+  }),
+);
 /** The problem keys each section's fields report, so its link can show a problem. */
 const SECTION_ERRORS: Record<string, readonly string[]> = {
   'settings-general': ['concurrency.', 'scan.'],
@@ -229,22 +230,22 @@ function problems(
     const most = view.options.concurrency.max[c];
     const text = draft.concurrency[c].trim();
     if (text && (!/^\d+$/.test(text) || +text < 1 || +text > most))
-      errors.set('concurrency.' + c, `A whole number from 1 to ${most}`);
+      errors.set('concurrency.' + c, t('settings.error.range', { most }));
   }
   const { days, moreActionsThan, agents } = draft.scan;
   const most = view.options.scan.maxDays;
   if (days.trim() && (!/^\d+$/.test(days.trim()) || +days < 1 || +days > most))
-    errors.set('scan.days', `A whole number from 1 to ${most}`);
+    errors.set('scan.days', t('settings.error.range', { most }));
   const fewest = moreActionsThan.trim();
   if (fewest && (!/^\d+$/.test(fewest) || !Number.isSafeInteger(Number(fewest))))
-    errors.set('scan.moreActionsThan', 'A whole number of at least 0');
-  if (!agents.length) errors.set('scan.agents', 'Choose at least one agent');
+    errors.set('scan.moreActionsThan', t('settings.error.atLeast', { least: 0 }));
+  if (!agents.length) errors.set('scan.agents', t('settings.error.oneAgent'));
   for (const b of BUDGET_NAMES)
     for (const [f, value] of Object.entries(draft.budgets[b])) {
       const least = f === 'maxRepairRounds' ? 0 : 1;
       const text = value.trim();
       if (text && (!/^\d+$/.test(text) || !Number.isSafeInteger(Number(text)) || +text < least))
-        errors.set(`budget.${b}.${f}`, `A whole number of at least ${least}`);
+        errors.set(`budget.${b}.${f}`, t('settings.error.atLeast', { least }));
     }
   return errors;
 }
@@ -274,7 +275,7 @@ function preview(draft: Draft, view: ConfigView, theme: Theme): string {
             ? { apiKey: { env: p.apiKey.name } }
             : p.apiKey.kind === 'none'
               ? {}
-              : { apiKey: '•••••••• (stored in the file)' }),
+              : { apiKey: t('settings.preview.storedSecret') }),
         },
       ]),
     );
@@ -341,12 +342,8 @@ export function openSettings(ctx: AppContext, section?: string) {
     const p = view?.providers.find((x) => x.name === name);
     return p && savedProviderInput(p);
   });
-  const body = h('div', { class: 'settings' }, h('p', { class: 'muted' }, 'Loading…'));
-  const banner = h(
-    'div',
-    { class: 'banner', hidden: true },
-    'No configuration file yet. TraceMetis uses each agent’s own login and settings until you change one here.',
-  );
+  const body = h('div', { class: 'settings' }, h('p', { class: 'muted' }, t('settings.loading')));
+  const banner = h('div', { class: 'banner', hidden: true }, t('settings.noFile'));
   /** What the file reports wrong outside the providers, which `update` keeps current. */
   const issues = h('div');
   let issuesShown = '';
@@ -357,16 +354,14 @@ export function openSettings(ctx: AppContext, section?: string) {
     {
       class: 'button quiet',
       hidden: true,
-      title: 'Write these settings to the configuration file again',
+      title: t('settings.retry.title'),
       onclick: () => {
         failure = undefined;
         void persist();
       },
     },
-    'Retry',
+    t('settings.retry'),
   );
-  const RESTORED =
-    'the scan range, the scan, analysis and detail card concurrency, what new analyses propose, their language and detail cards, the default and each stage’s agent, provider, model and effort, and the budgets';
   function restoreDefaults() {
     if (!draft) return;
     for (const c of CONCURRENCY_NAMES) draft.concurrency[c] = '';
@@ -384,16 +379,16 @@ export function openSettings(ctx: AppContext, section?: string) {
     'button',
     {
       class: 'button quiet',
-      title: `Clear ${RESTORED}. Providers stay.`,
+      title: t('settings.restore.title'),
       onclick: () =>
         confirmFirst(
-          'Restore the defaults?',
-          `This clears ${RESTORED}, and saves at once. Providers stay.`,
-          'Restore defaults',
+          t('settings.restore.ask'),
+          t('settings.restore.message'),
+          t('settings.restore'),
           restoreDefaults,
         ),
     },
-    'Restore defaults',
+    t('settings.restore'),
   );
   /** The text of the open file preview, which `update` keeps current. */
   let previewText: HTMLElement | undefined;
@@ -401,7 +396,7 @@ export function openSettings(ctx: AppContext, section?: string) {
     'button',
     {
       class: 'button quiet',
-      title: 'Show what these settings write to the configuration file',
+      title: t('settings.preview.title'),
       onclick: () => {
         if (!draft || !view) return;
         const pre = h(
@@ -410,24 +405,15 @@ export function openSettings(ctx: AppContext, section?: string) {
           highlighted(preview(draft, view, ctx.state.theme)),
         );
         previewText = pre;
-        modal(
-          h(
-            'div',
-            null,
-            h(
-              'p',
-              { class: 'muted small' },
-              'What these settings write to the configuration file. Stored keys are hidden here.',
-            ),
-            pre,
-          ),
-          { title: 'File preview', onClose: () => (previewText = undefined) },
-        );
+        modal(h('div', null, h('p', { class: 'muted small' }, t('settings.preview.help')), pre), {
+          title: t('settings.preview'),
+          onClose: () => (previewText = undefined),
+        });
       },
     },
-    'File preview',
+    t('settings.preview'),
   );
-  const nav = h('nav', { class: 'settings-nav', 'aria-label': 'Settings sections' });
+  const nav = h('nav', { class: 'settings-nav', 'aria-label': t('settings.nav') });
   /** Room below the last section, so that a link can bring any section to the top. */
   const spacer = h('div', { 'aria-hidden': 'true' });
   const main = h('div', { class: 'settings-main' }, body, spacer);
@@ -563,7 +549,7 @@ export function openSettings(ctx: AppContext, section?: string) {
       failure = undefined;
     } catch (error) {
       failure = { draft: sent, message: (error as Error).message };
-      toast('Settings not saved: ' + failure.message, 'error');
+      toast(t('settings.notSavedToast', { message: failure.message }), 'error');
     } finally {
       saving = false;
       update();
@@ -608,7 +594,7 @@ export function openSettings(ctx: AppContext, section?: string) {
       discoveries: found,
       fallback: (stage) =>
         stage
-          ? { base: resolveRow(d.agent, BUILT_IN), from: () => 'Default' }
+          ? { base: resolveRow(d.agent, BUILT_IN), from: () => t('settings.default') }
           : { base: BUILT_IN, from: () => undefined },
       changed: (rebuild) => {
         if (rebuild) renderAgents();
@@ -645,14 +631,14 @@ export function openSettings(ctx: AppContext, section?: string) {
     restore.disabled = isDefault(draft);
     retry.hidden = !failedWith;
     status.textContent = failedWith
-      ? 'Not saved: ' + failedWith
+      ? t('settings.status.failed', { message: failedWith })
       : changed && errors.size
-        ? 'Not saved until the marked fields are fixed'
+        ? t('settings.status.invalid')
         : saving || changed
-          ? 'Saving…'
+          ? t('settings.status.saving')
           : view.exists
-            ? 'All changes saved'
-            : 'Using defaults';
+            ? t('settings.status.saved')
+            : t('settings.status.defaults');
     status.className = `save-status${failedWith || (changed && errors.size) ? ' dirty' : ''}`;
     banner.hidden = view.exists;
     const fileIssues = view.issues.filter((i) => !i.field.startsWith('providers.'));
@@ -670,8 +656,8 @@ export function openSettings(ctx: AppContext, section?: string) {
       const custom = view.scan.sources?.[f];
       edit.classList.toggle('custom', !!custom);
       edit.title = custom
-        ? `${AGENT_NAMES[f]} sessions are read from ${custom.join(', ')}; click to change the folders`
-        : `Change the folders a scan reads for ${AGENT_NAMES[f]}`;
+        ? t('settings.source.custom', { agent: AGENT_NAMES[f], folders: custom.join(', ') })
+        : t('settings.source.edit', { agent: AGENT_NAMES[f] });
     }
     if (previewText) replace(previewText, highlighted(preview(draft, view, ctx.state.theme)));
     agents?.refresh();
@@ -718,13 +704,21 @@ export function openSettings(ctx: AppContext, section?: string) {
             role: 'radio',
             class: `choice${(value || defaultId) === o.id ? ' on' : ''}`,
             'aria-checked': String((value || defaultId) === o.id),
-            title: `Use ${o.label}${o.id === defaultId ? ', the default' : ''}`,
+            title:
+              o.id === defaultId
+                ? t('settings.choice.useDefault', { label: o.label })
+                : t('settings.choice.use', { label: o.label }),
             onclick: () => {
               set(o.id === defaultId ? '' : o.id);
               render();
             },
           },
-          h('b', null, o.label, o.id === defaultId && h('span', { class: 'chip' }, 'default')),
+          h(
+            'b',
+            null,
+            o.label,
+            o.id === defaultId && h('span', { class: 'chip' }, t('settings.defaultChip')),
+          ),
           o.description && h('span', null, o.description),
         ),
       ),
@@ -737,7 +731,7 @@ export function openSettings(ctx: AppContext, section?: string) {
   const agentToggles = (d: Draft) =>
     h(
       'div',
-      { class: 'agent-toggles', role: 'group', 'aria-label': 'Agents to scan' },
+      { class: 'agent-toggles', role: 'group', 'aria-label': t('settings.scanAgents') },
       AGENT_FORMATS.map((f) => {
         const on = d.scan.agents.includes(f);
         return h(
@@ -749,7 +743,9 @@ export function openSettings(ctx: AppContext, section?: string) {
               type: 'button',
               class: `agent-toggle${on ? ' on' : ''}`,
               'aria-pressed': String(on),
-              title: `${on ? 'Stop scanning' : 'Scan'} ${AGENT_NAMES[f]} sessions`,
+              title: on
+                ? t('settings.scanAgent.stop', { agent: AGENT_NAMES[f] })
+                : t('settings.scanAgent.start', { agent: AGENT_NAMES[f] }),
               onclick: () => {
                 d.scan.agents = AGENT_FORMATS.filter((a) =>
                   a === f ? !on : d.scan.agents.includes(a),
@@ -766,7 +762,7 @@ export function openSettings(ctx: AppContext, section?: string) {
               type: 'button',
               class: 'agent-source-edit',
               'data-source': f,
-              'aria-label': `Edit the ${AGENT_NAMES[f]} session source`,
+              'aria-label': t('settings.source.editLabel', { agent: AGENT_NAMES[f] }),
               onclick: () => openSources(ctx, f),
             },
             icon('pencil'),
@@ -792,7 +788,7 @@ export function openSettings(ctx: AppContext, section?: string) {
       h(
         'div',
         { class: 'budget-row head-row' },
-        h('span', null, 'Applies to'),
+        h('span', null, t('settings.budget.appliesTo')),
         BUDGET_FIELDS.map((f) => h('span', null, BUDGET_COLUMNS[f])),
       ),
       BUDGET_NAMES.map((b) =>
@@ -811,7 +807,7 @@ export function openSettings(ctx: AppContext, section?: string) {
                 'span',
                 {
                   class: 'muted small budget-none',
-                  title: 'Goal analysis takes its repair rounds from --rounds',
+                  title: t('settings.budget.rounds'),
                 },
                 '—',
               );
@@ -820,8 +816,11 @@ export function openSettings(ctx: AppContext, section?: string) {
               null,
               text(d.budgets[b][f] ?? '', (v) => (d.budgets[b][f] = v), {
                 inputmode: 'numeric',
-                placeholder: fallback.toLocaleString('en-US'),
-                'aria-label': `${BUDGET_COLUMNS[f]} for ${BUDGET_ROWS[b].label}`,
+                placeholder: fallback.toLocaleString(uiLocale()),
+                'aria-label': t('settings.budget.cell', {
+                  field: BUDGET_COLUMNS[f],
+                  row: BUDGET_ROWS[b].label,
+                }),
               }),
               error(`budget.${b}.${f}`),
             );
@@ -845,13 +844,13 @@ export function openSettings(ctx: AppContext, section?: string) {
       issues,
       h(
         'section',
-        { class: 'card', id: 'settings-general', 'data-nav': 'General' },
-        h('h2', null, 'General'),
+        { class: 'card', id: 'settings-general', 'data-nav': t('settings.general') },
+        h('h2', null, t('settings.general')),
         CONCURRENCY_NAMES.map((c) => {
           const most = v.options.concurrency.max[c];
           return field(
             CONCURRENCY_FIELDS[c].label,
-            `${CONCURRENCY_FIELDS[c].help} From 1 to ${most}; empty uses the default.`,
+            `${CONCURRENCY_FIELDS[c].help} ${t('settings.rangeHint', { most })}`,
             [
               text(d.concurrency[c], (x) => (d.concurrency[c] = x), {
                 class: 'count-input',
@@ -864,8 +863,8 @@ export function openSettings(ctx: AppContext, section?: string) {
           );
         }),
         field(
-          'Scan range',
-          `A scan converts the session logs written in the last this many days. Sessions you added by path or follow stay up to date whatever their age. From 1 to ${v.options.scan.maxDays}; empty uses the default.`,
+          t('settings.scanRange'),
+          t('settings.scanRange.help', { most: v.options.scan.maxDays }),
           [
             h(
               'div',
@@ -874,83 +873,78 @@ export function openSettings(ctx: AppContext, section?: string) {
                 class: 'count-input',
                 inputmode: 'numeric',
                 placeholder: String(v.options.scan.days),
-                'aria-label': 'Days a scan reaches back',
+                'aria-label': t('settings.scanRange.label'),
               }),
-              h('span', { class: 'muted' }, 'days'),
+              h('span', { class: 'muted' }, t('settings.days')),
             ),
             error('scan.days'),
           ],
         ),
+        field(t('settings.short'), t('settings.short.help'), [
+          h(
+            'div',
+            { class: 'inline-field' },
+            h('span', { class: 'muted' }, t('settings.short.before')),
+            text(d.scan.moreActionsThan, (x) => (d.scan.moreActionsThan = x), {
+              class: 'count-input',
+              inputmode: 'numeric',
+              placeholder: String(v.options.scan.moreActionsThan),
+              'aria-label': t('settings.short.label'),
+            }),
+            h('span', { class: 'muted' }, t('settings.short.after')),
+          ),
+          error('scan.moreActionsThan'),
+        ]),
+        field(t('settings.scanAgents'), t('settings.scanAgents.help'), [
+          agentToggles(d),
+          error('scan.agents'),
+        ]),
         field(
-          'Short sessions',
-          'Sessions with no more actions than this are converted but not listed, unless you added them by path, follow them or analyzed them. Empty uses the default.',
-          [
-            h(
-              'div',
-              { class: 'inline-field' },
-              h('span', { class: 'muted' }, 'List sessions with more than'),
-              text(d.scan.moreActionsThan, (x) => (d.scan.moreActionsThan = x), {
-                class: 'count-input',
-                inputmode: 'numeric',
-                placeholder: String(v.options.scan.moreActionsThan),
-                'aria-label': 'Actions a listed session has more than',
-              }),
-              h('span', { class: 'muted' }, 'actions'),
-            ),
-            error('scan.moreActionsThan'),
-          ],
-        ),
-        field(
-          'Agents to scan',
-          'A scan reads the sessions of these agents only. Sessions already listed stay. The pencil beside an agent changes the folders a scan reads for it; a pencil in color marks folders of your own.',
-          [agentToggles(d), error('scan.agents')],
-        ),
-        field(
-          'Disk space',
-          'Removes the cached actions, the copies of SSH hosts’ logs or the analyses of sessions older than a number of days.',
+          t('settings.disk'),
+          t('settings.disk.help'),
           h(
             'button',
             {
               type: 'button',
               class: 'button',
-              title: 'Choose what to remove from old sessions to free disk space',
+              title: t('settings.cleanUp.title'),
               onclick: () => openCleanUp(v.options.scan.days),
             },
-            'Clean up…',
+            t('settings.cleanUp'),
           ),
         ),
       ),
       h(
         'section',
-        { class: 'card', id: 'settings-agents', 'data-nav': 'Analysis agents' },
-        h('h2', null, 'Analysis agents'),
+        { class: 'card', id: 'settings-agents', 'data-nav': t('settings.agents') },
+        h('h2', null, t('settings.agents')),
         field(
-          'New analyses propose',
-          'Starting an analysis always shows these choices for confirmation first.',
+          t('settings.prefill'),
+          t('settings.prefill.help'),
           choices(PREFILL_OPTIONS, d.prefill, 'last', (x) => (d.prefill = x)),
         ),
         field(
-          'Output language',
-          'The language of box names, conclusions and detail cards. The start dialog proposes the language of the session’s last analysis, else this one.',
+          t('settings.language'),
+          t('settings.language.help'),
           choices(LANGUAGE_OPTIONS, d.language, 'en', (x) => (d.language = x)),
         ),
         field(
-          'Detail cards',
-          'Whether new analyses write every block’s detail card with the “Write details” stage below. The start dialog proposes this choice; continuing an analysis writes again the cards it has whose block changed. How many are written at once is the detail card concurrency under General.',
+          t('settings.details'),
+          t('settings.details.help'),
           choices(DETAIL_OPTIONS, d.details, 'none', (x) => (d.details = x)),
         ),
         agentsHolder,
       ),
       h(
         'section',
-        { class: 'card', id: 'settings-providers', 'data-nav': 'Providers' },
-        h('h2', null, 'Providers'),
+        { class: 'card', id: 'settings-providers', 'data-nav': t('settings.providers') },
+        h('h2', null, t('settings.providers')),
         providerGrid,
       ),
       h(
         'section',
-        { class: 'card', id: 'settings-budgets', 'data-nav': 'Budgets' },
-        h('h2', null, 'Budgets'),
+        { class: 'card', id: 'settings-budgets', 'data-nav': t('settings.budgets') },
+        h('h2', null, t('settings.budgets')),
         budgetTable(),
       ),
     );
@@ -969,8 +963,12 @@ export function openSettings(ctx: AppContext, section?: string) {
           { class: 'modal-actions' },
           h(
             'button',
-            { class: 'button quiet', title: 'Go back to Settings', onclick: () => ask.close() },
-            'Keep editing',
+            {
+              class: 'button quiet',
+              title: t('settings.keepEditing.title'),
+              onclick: () => ask.close(),
+            },
+            t('settings.keepEditing'),
           ),
           h(
             'button',
@@ -993,18 +991,18 @@ export function openSettings(ctx: AppContext, section?: string) {
   function canClose(): boolean {
     if (!dirty() || saving) return true;
     const reason = failed()
-      ? `The last change could not be saved: ${failed()}`
+      ? t('settings.close.failed', { message: failed() })
       : invalid()
-        ? 'Some fields are not valid, so the changes since the last save are not saved.'
+        ? t('settings.close.invalid')
         : undefined;
     if (!reason) {
       void persist();
       return true;
     }
     confirmFirst(
-      'Close without the last changes?',
-      `${reason} Providers and everything before are saved already.`,
-      'Close without them',
+      t('settings.close.ask'),
+      t('settings.close.message', { reason }),
+      t('settings.close.confirm'),
       () => dialog.close(),
     );
     return false;
@@ -1034,7 +1032,7 @@ export function openSettings(ctx: AppContext, section?: string) {
       ),
     ],
     {
-      title: 'Settings',
+      title: t('settings.title'),
       className: 'settings-modal',
       canClose,
       onClose: () => {

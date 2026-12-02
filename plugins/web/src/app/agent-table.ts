@@ -12,6 +12,8 @@ import { api } from './api.js';
 import { combo, type ComboAction, type ComboOption } from './combo.js';
 import { h, replace, type Child } from './dom.js';
 import { helpTip } from './tooltip.js';
+import { num, t } from './i18n.js';
+import { localOptions } from './options.js';
 
 export const STAGES: readonly AnalysisStage[] = ['label', 'organize', 'name', 'present'];
 
@@ -93,10 +95,9 @@ const takesBinding = (client: string, base: Readonly<AgentRow>) =>
 export function rowProblems(row: AgentRow, providers: readonly string[]) {
   const problems: Partial<Record<'provider' | 'model', string>> = {};
   if (row.provider && !providers.includes(row.provider))
-    problems.provider = 'Choose a defined provider';
-  if (/[\r\n\0]/.test(row.model)) problems.model = 'One line only';
-  else if (row.provider && !row.model.trim())
-    problems.model = 'Enter the model the provider serves';
+    problems.provider = t('shell.table.chooseProvider');
+  if (/[\r\n\0]/.test(row.model)) problems.model = t('shell.table.oneLine');
+  else if (row.provider && !row.model.trim()) problems.model = t('shell.table.enterModel');
   return problems;
 }
 
@@ -159,7 +160,7 @@ export function discoveries(input: (provider: string) => ProviderInput | undefin
       known.set(key, {
         busy: false,
         found,
-        message: `${found.length} models found. Choose one, or type any name.`,
+        message: t('shell.table.modelsFound', { n: num(found.length) }),
       });
     } catch (e) {
       known.set(key, { busy: false, failed: true, message: (e as Error).message });
@@ -175,7 +176,7 @@ export function discoveries(input: (provider: string) => ProviderInput | undefin
       if (!form) return;
       await ask(
         provider,
-        'Asking the provider…',
+        t('shell.table.askingProvider'),
         async () =>
           (await api.post<DiscoverModelsResult>('/api/config/models', { provider: form })).models,
         done,
@@ -185,11 +186,13 @@ export function discoveries(input: (provider: string) => ProviderInput | undefin
     async runLogin(client: string, label: string, done: () => void) {
       await ask(
         loginKey(client),
-        `Asking ${label}…`,
+        t('shell.table.askingAgent', { agent: label }),
         async () =>
           (await api.post<AgentModelsResult>('/api/config/agent-models', { client })).models.map(
             (m) => {
-              const note = [m.name, m.isDefault && 'default'].filter(Boolean).join(' · ');
+              const note = [m.name, m.isDefault && t('shell.table.default')]
+                .filter(Boolean)
+                .join(' · ');
               return note ? { value: m.id, note } : m.id;
             },
           ),
@@ -234,7 +237,7 @@ const optionLabel = (options: readonly ConfigOption[], id: string) =>
  * labels; `refresh` does the same after outside changes.
  */
 export function agentTable(o: AgentTableOptions) {
-  const { view } = o;
+  const view = { ...o.view, options: localOptions(o.view) };
   const dialog = o.layout === 'dialog';
   const refreshers: (() => void)[] = [];
   const agentLabel = (id: string) => optionLabel(view.options.agents, id);
@@ -259,7 +262,7 @@ export function agentTable(o: AgentTableOptions) {
   function row(stage: AnalysisStage | undefined): HTMLElement {
     const r = stage ? o.rows.stages[stage] : o.rows.agent;
     const where = stage ? (view.options.stages.find((s) => s.id === stage)?.label ?? stage) : '';
-    const scope = stage ? `for ${where}` : 'for every stage';
+    const scope = stage ? t('shell.table.forStage', { stage: where }) : t('shell.table.forEvery');
     // The dialog shows a value that is not chosen here in grey and names its source in the title.
     const sources: Partial<Record<Field, string>> = {};
     const labelled = (field: Field, shown: string, own: string) => {
@@ -284,7 +287,7 @@ export function agentTable(o: AgentTableOptions) {
     };
 
     const client = h('select', {
-      'aria-label': `Agent ${scope}`,
+      'aria-label': t('shell.table.agentFor', { scope }),
       onchange: () => {
         const before = agents();
         r.client = client.value;
@@ -307,7 +310,7 @@ export function agentTable(o: AgentTableOptions) {
     client.value = r.client;
 
     const provider = h('select', {
-      'aria-label': `Provider ${scope}`,
+      'aria-label': t('shell.table.providerFor', { scope }),
       onchange: () => {
         r.provider = provider.value;
         // Each provider, and each agent's own login, serves models of its own.
@@ -334,7 +337,7 @@ export function agentTable(o: AgentTableOptions) {
       value: r.model,
       spellcheck: 'false',
       autocomplete: 'off',
-      'aria-label': `Model ${scope}`,
+      'aria-label': t('shell.table.modelFor', { scope }),
       oninput: () => {
         r.model = model.value;
         o.changed(false);
@@ -345,13 +348,13 @@ export function agentTable(o: AgentTableOptions) {
       const agent = agentOf();
       return {
         label: found?.busy
-          ? 'Discovering models…'
+          ? t('shell.table.discovering')
           : found?.found
-            ? 'Discover models again'
-            : 'Discover models',
+            ? t('shell.table.discoverAgain')
+            : t('shell.table.discover'),
         title: r.provider
-          ? `Ask ${r.provider} which models it serves`
-          : `Ask ${agentLabel(agent)} which models your login offers; no model is called`,
+          ? t('shell.table.discoverProvider', { provider: r.provider })
+          : t('shell.table.discoverLogin', { agent: agentLabel(agent) }),
         busy: !!found?.busy,
         run: () =>
           void (r.provider
@@ -363,11 +366,11 @@ export function agentTable(o: AgentTableOptions) {
     const models = combo(model, found?.found ?? [], {
       fuzzy: true,
       action: discoverAction(found),
-      clear: 'Clear the model name',
+      clear: t('shell.table.clearModel'),
     });
 
     const effort = h('select', {
-      'aria-label': `Thinking effort ${scope}`,
+      'aria-label': t('shell.table.effortFor', { scope }),
       onchange: () => {
         r.effort = effort.value;
         o.changed(false);
@@ -404,29 +407,35 @@ export function agentTable(o: AgentTableOptions) {
       // they are another agent's own login; choosing no provider clears the model.
       const inherits = takesBinding(r.client || base.client, base);
       if ((!r.provider && ownModel) || !inherits)
-        firstOption(provider, undefined, 'Agent’s own login');
+        firstOption(provider, undefined, t('shell.table.ownLogin'));
       else
         firstOption(
           provider,
           'provider',
-          labelled('provider', base.provider || 'agent’s own login', 'Agent’s own login'),
+          labelled(
+            'provider',
+            base.provider || t('shell.table.ownLoginLower'),
+            t('shell.table.ownLogin'),
+          ),
         );
       model.placeholder = r.provider
-        ? 'Model name'
+        ? t('shell.table.modelName')
         : inherits
           ? labelled(
               'model',
-              [base.provider, base.model || 'agent’s default model'].filter(Boolean).join(' · '),
-              'Agent’s default model',
+              [base.provider, base.model || t('shell.table.defaultModelLower')]
+                .filter(Boolean)
+                .join(' · '),
+              t('shell.table.defaultModel'),
             )
-          : 'Agent’s default model';
+          : t('shell.table.defaultModel');
       firstOption(
         effort,
         'effort',
         labelled(
           'effort',
-          base.effort ? effortLabel(base.effort) : 'pipeline decides',
-          'Pipeline decides',
+          base.effort ? effortLabel(base.effort) : t('shell.table.pipelineDecidesLower'),
+          t('shell.table.pipelineDecides'),
         ),
       );
       if (dialog) {
@@ -442,7 +451,7 @@ export function agentTable(o: AgentTableOptions) {
           if (inherited[field] && sources[field]) controls[field].title = sources[field];
           else controls[field].removeAttribute('title');
           const tag = tags[field];
-          if (tag) tag.textContent = inherited[field] ? ' · as in Settings' : '';
+          if (tag) tag.textContent = inherited[field] ? t('shell.table.asInSettings') : '';
         }
       }
       const problems = rowProblems(r, o.providers());
@@ -454,13 +463,13 @@ export function agentTable(o: AgentTableOptions) {
 
     const description = stage
       ? (view.options.stages.find((s) => s.id === stage)?.description ?? '')
-      : 'Every stage without its own choice';
+      : t('shell.table.everyStage');
     /** Each field's control and the messages about it. */
     const cells: [string, HTMLElement, Field, Child[]][] = [
-      ['Agent', client, 'client', []],
-      ['Provider', provider, 'provider', [providerError]],
-      ['Model', models.element, 'model', [discovery, modelError]],
-      ['Thinking effort', effort, 'effort', []],
+      [t('shell.table.agent'), client, 'client', []],
+      [t('shell.table.provider'), provider, 'provider', [providerError]],
+      [t('shell.table.model'), models.element, 'model', [discovery, modelError]],
+      [t('shell.table.effort'), effort, 'effort', []],
     ];
     const cellClass = (field: Field) => (field === 'model' ? 'model-cell' : undefined);
     // The cards share a height, so their messages go below them instead of stretching every card.
@@ -490,7 +499,12 @@ export function agentTable(o: AgentTableOptions) {
         { class: 'stage-name' },
         dialog
           ? [h('b', null, where), h('span', null, description)]
-          : h('b', null, stage ? where : (o.defaultLabel ?? 'Default'), helpTip(description)),
+          : h(
+              'b',
+              null,
+              stage ? where : (o.defaultLabel ?? t('shell.table.defaultRow')),
+              helpTip(description),
+            ),
       ),
       cells.map(([, control, field, notes]) =>
         notes.length ? h('div', { class: cellClass(field) }, control, notes) : control,
@@ -508,11 +522,11 @@ export function agentTable(o: AgentTableOptions) {
         h(
           'div',
           { class: 'stage-row head-row' },
-          h('span', null, 'Stage'),
-          h('span', null, 'Agent'),
-          h('span', null, 'Provider'),
-          h('span', null, 'Model'),
-          h('span', null, 'Thinking effort'),
+          h('span', null, t('shell.table.stage')),
+          h('span', null, t('shell.table.agent')),
+          h('span', null, t('shell.table.provider')),
+          h('span', null, t('shell.table.model')),
+          h('span', null, t('shell.table.effort')),
         ),
         defaultRow,
         stageRows,

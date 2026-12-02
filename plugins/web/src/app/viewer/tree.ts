@@ -5,7 +5,8 @@ import {
   type OrientNodeInput,
 } from '../../shared/orient.js';
 import type { SubagentSummary } from '../../shared/protocol.js';
-import { h, plural, reducedMotion, type Child } from '../dom.js';
+import { h, reducedMotion, type Child } from '../dom.js';
+import { t, tp } from '../i18n.js';
 import { icon, iconic } from '../icons.js';
 import { tooltipContent } from '../tooltip.js';
 import { notable, type Change } from './diff.js';
@@ -394,8 +395,7 @@ export class TreeView {
 
   private sections(r: TreeRender): HTMLElement[] {
     const { model } = r;
-    if (!model.goals.size)
-      return [h('div', { class: 'tree-empty' }, 'No goals in this frame yet.')];
+    if (!model.goals.size) return [h('div', { class: 'tree-empty' }, t('viewer.tree.empty'))];
     const focused = r.focus && model.goals.has(r.focus) ? r.focus : undefined;
     this.prepareLayout(r, focused ? [focused] : model.roots, focused ? [] : model.side);
     if (focused) return [this.goal(r, focused, 0, undefined)];
@@ -405,7 +405,7 @@ export class TreeView {
         h(
           'div',
           { class: 'run-constraints' },
-          h('span', { class: 'band-label' }, 'Run constraints'),
+          h('span', { class: 'band-label' }, t('viewer.tree.runConstraints')),
           model.global.map((key) => this.constraint(r, model.constraints.get(key)!, undefined)),
         ),
       );
@@ -415,7 +415,7 @@ export class TreeView {
         h(
           'section',
           { class: 'side-band' },
-          h('div', { class: 'band-label' }, 'Side work'),
+          h('div', { class: 'band-label' }, t('viewer.tree.sideWork')),
           h(
             'div',
             { class: 'kids columns' },
@@ -577,8 +577,8 @@ export class TreeView {
             class: 'twisty',
             'data-act': 'toggle',
             'data-key': node.key,
-            'aria-label': 'Fold or unfold',
-            title: 'Fold or unfold this block',
+            'aria-label': t('viewer.tree.fold'),
+            title: t('viewer.tree.foldTitle'),
           })
         : h('span', { class: 'twisty-space' }),
       // Only judged outcomes get a status mark; in-progress and unjudged blocks stay plain.
@@ -594,13 +594,29 @@ export class TreeView {
         'span',
         { class: 'chips' },
         this.subagentChip(node.key, node.subagents),
-        goal.kind !== 'goal' && h('span', { class: `chip kind ${goal.kind}` }, goal.kind),
+        goal.kind !== 'goal' &&
+          h(
+            'span',
+            { class: `chip kind ${goal.kind}` },
+            t(goal.kind === 'attempt' ? 'viewer.tree.kind.attempt' : 'viewer.tree.kind.iteration'),
+          ),
         versions > 0 &&
-          h('span', { class: 'chip ver', title: `${versions} versions` }, `v${versions}`),
+          h(
+            'span',
+            { class: 'chip ver', title: t('viewer.tree.versionsN', { n: versions }) },
+            `v${versions}`,
+          ),
         goal.incidents.length > 0 &&
           h(
             'span',
-            { class: 'chip incident', title: plural(goal.incidents.length, 'incident') },
+            {
+              class: 'chip incident',
+              title: tp(
+                'viewer.tree.incidentsOne',
+                'viewer.tree.incidentsOther',
+                goal.incidents.length,
+              ),
+            },
             `⚠ ${goal.incidents.length}`,
           ),
         this.corner(node, zoomable && node.children.length > 0),
@@ -616,9 +632,15 @@ export class TreeView {
         'span',
         {
           class: 'chip count',
-          title: `${plural(node.total, 'action')} in this block${
-            node.direct.length !== node.total ? `, ${node.direct.length} directly` : ''
-          }`,
+          title:
+            node.direct.length !== node.total
+              ? t('viewer.tree.countDirect', {
+                  actions: tp('viewer.tl.actionsOne', 'viewer.tl.actionsOther', node.total),
+                  n: node.direct.length,
+                })
+              : t('viewer.tree.countTitle', {
+                  actions: tp('viewer.tl.actionsOne', 'viewer.tl.actionsOther', node.total),
+                }),
         },
         String(node.total),
       );
@@ -633,9 +655,9 @@ export class TreeView {
           class: 'zoom-in iconic',
           'data-act': 'focus',
           'data-key': node.key,
-          title: 'Show only this block and what is inside it (double-click or F)',
+          title: t('viewer.tree.focusTitle'),
         },
-        iconic('move-diagonal', 'Focus on this block'),
+        iconic('move-diagonal', t('viewer.tree.focus')),
       ),
     );
   }
@@ -662,7 +684,11 @@ export class TreeView {
           .join(' '),
         'data-act': 'subagents',
         'data-key': key,
-        'aria-label': plural(subagents.length, 'delegated subagent'),
+        'aria-label': tp(
+          'viewer.tree.delegatedOne',
+          'viewer.tree.delegatedOther',
+          subagents.length,
+        ),
       },
       icon('robot'),
       subagents.length > 1 && h('span', { class: 'sub-chip-count' }, String(subagents.length)),
@@ -672,14 +698,15 @@ export class TreeView {
       const shown = subagents.slice(0, 4);
       const rows: Child[] = shown.map((s) => {
         const meta: string[] = [];
-        if (s.stats?.actions) meta.push(`${s.stats.actions} actions`);
-        else if (s.stats?.toolUses) meta.push(`${s.stats.toolUses} tools`);
+        if (s.stats?.actions) meta.push(t('viewer.tree.tip.actions', { n: s.stats.actions }));
+        else if (s.stats?.toolUses) meta.push(t('viewer.tree.tip.tools', { n: s.stats.toolUses }));
         if (s.stats?.durationMs)
           meta.push(`${Math.max(1, Math.round(s.stats.durationMs / 1000))}s`);
-        if (s.analysis?.state === 'complete') meta.push(`${s.analysis.goals} goals`);
+        if (s.analysis?.state === 'complete')
+          meta.push(t('viewer.tree.tip.goals', { n: s.analysis.goals }));
         else if (s.analysis && ['queued', 'running', 'watching'].includes(s.analysis.state))
-          meta.push('analyzing…');
-        else if (s.hasTrace) meta.push('trace ready');
+          meta.push(t('viewer.tree.tip.analyzing'));
+        else if (s.hasTrace) meta.push(t('viewer.tree.tip.ready'));
         return h(
           'div',
           { class: 'tip-sub-row' },
@@ -693,11 +720,15 @@ export class TreeView {
         );
       });
       return [
-        h('b', null, plural(subagents.length, 'delegated subagent')),
+        h(
+          'b',
+          null,
+          tp('viewer.tree.delegatedOne', 'viewer.tree.delegatedOther', subagents.length),
+        ),
         h('div', { class: 'tip-sub-list' }, ...rows),
         subagents.length > shown.length &&
-          h('span', null, `+${subagents.length - shown.length} more`),
-        h('span', { class: 'tip-sub-foot' }, 'Click to inspect task, report & goal tree'),
+          h('span', null, t('viewer.tree.tip.more', { n: subagents.length - shown.length })),
+        h('span', { class: 'tip-sub-foot' }, t('viewer.tree.tip.foot')),
       ];
     });
     return chip;
@@ -741,9 +772,9 @@ export class TreeView {
         class: 'user-mark iconic',
         'data-act': 'users',
         'data-key': node.key,
-        title: 'Read them in the details',
+        title: t('viewer.tree.usersTitle'),
       },
-      iconic('person', plural(count, 'user message')),
+      iconic('person', tp('viewer.tree.usersOne', 'viewer.tree.usersOther', count)),
       count > 1 && h('span', { class: 'n', 'aria-hidden': 'true' }, String(count)),
     );
   }
@@ -764,9 +795,11 @@ export class TreeView {
           .join(' '),
         'data-act': 'select',
         'data-key': node.key,
-        title: `${c.status === 'unknown' ? 'Constraint' : STATUS_LABEL[c.status] + ' constraint'}${
-          node.result ? ` — ${node.result}` : ''
-        }`,
+        title: `${
+          c.status === 'unknown'
+            ? t('viewer.tree.constraint')
+            : t('viewer.tree.statusConstraint', { status: STATUS_LABEL[c.status] })
+        }${node.result ? ` — ${node.result}` : ''}`,
       },
       c.status !== 'unknown' && h('span', { class: 'st' }, STATUS_ICON[c.status] ?? ''),
       h('span', { class: 'title' }, node.title),
@@ -794,7 +827,8 @@ export class TreeView {
         } else if (!unit.branched) {
           const chainEl = h('div', { class: 'flow-unit flow-chain' });
           unit.slots.forEach((s, idx) => {
-            if (idx > 0) chainEl.append(h('span', { class: 'seq', title: 'Explicitly ordered' }));
+            if (idx > 0)
+              chainEl.append(h('span', { class: 'seq', title: t('viewer.tree.ordered') }));
             chainEl.append(slotEls[s]!);
           });
           container.append(chainEl);
@@ -830,17 +864,20 @@ export class TreeView {
     const subagents = keys.reduce((n, k) => n + (r.model.goals.get(k)?.totalSubagents ?? 0), 0);
     return h(
       'button',
-      { class: 'stub', 'data-act': 'list', 'data-key': parent, title: 'Show every step' },
+      { class: 'stub', 'data-act': 'list', 'data-key': parent, title: t('viewer.tree.showSteps') },
       h('span', { class: 'stub-dots' }, '⋯'),
       h(
         'span',
         { class: 'stub-label' },
-        `${plural(keys.length, 'more step')}${actions ? ` · ${plural(actions, 'action')}` : ''}`,
+        `${tp('viewer.tree.moreStepsOne', 'viewer.tree.moreStepsOther', keys.length)}${actions ? ` · ${tp('viewer.tl.actionsOne', 'viewer.tl.actionsOther', actions)}` : ''}`,
       ),
       subagents > 0 &&
         h(
           'span',
-          { class: 'fold-subagents', title: plural(subagents, 'delegated subagent') },
+          {
+            class: 'fold-subagents',
+            title: tp('viewer.tree.delegatedOne', 'viewer.tree.delegatedOther', subagents),
+          },
           icon('robot'),
           String(subagents),
         ),
@@ -863,14 +900,20 @@ export class TreeView {
     const hiddenSubagents = node.totalSubagents - node.subagents.length;
     return h(
       'button',
-      { class: 'fold', 'data-act': 'open', 'data-key': node.key, title: 'Unfold' },
-      h('span', { class: 'fold-label' }, `${plural(subgoals, 'sub-goal')}`),
+      { class: 'fold', 'data-act': 'open', 'data-key': node.key, title: t('viewer.tree.unfold') },
+      h(
+        'span',
+        { class: 'fold-label' },
+        tp('viewer.tree.subgoalsOne', 'viewer.tree.subgoalsOther', subgoals),
+      ),
       hiddenSubagents > 0 &&
         h(
           'span',
           {
             class: 'fold-subagents',
-            title: `${plural(hiddenSubagents, 'delegated subagent')} inside`,
+            title: t('viewer.tree.subagentsInside', {
+              agents: tp('viewer.tree.delegatedOne', 'viewer.tree.delegatedOther', hiddenSubagents),
+            }),
           },
           icon('robot'),
           String(hiddenSubagents),
@@ -902,15 +945,13 @@ export class TreeView {
         element.querySelector(':scope > .fold') ?? element.querySelector(':scope > .head');
       if (!target) continue;
       const text = [
-        count.added && `+${count.added} new`,
-        count.changed && `${count.changed} changed`,
-        count.removed && `${count.removed} removed`,
+        count.added && t('viewer.tree.hot.new', { n: count.added }),
+        count.changed && t('viewer.tree.hot.changed', { n: count.changed }),
+        count.removed && t('viewer.tree.hot.removed', { n: count.removed }),
       ]
         .filter(Boolean)
         .join(' · ');
-      target.append(
-        h('span', { class: 'hot-badge', title: 'Changes inside this folded block' }, text),
-      );
+      target.append(h('span', { class: 'hot-badge', title: t('viewer.tree.hotTitle') }, text));
     }
   }
 
@@ -1023,14 +1064,14 @@ export class TreeView {
         ? (STATUS_LABEL[
             (r.model.goals.get(key)?.goal.status ??
               r.model.constraints.get(key)?.constraint.status)!
-          ] ?? 'status')
+          ] ?? t('viewer.tree.fx.status'))
         : f.has('parent')
-          ? 'moved'
+          ? t('viewer.tree.fx.moved')
           : f.has('title')
-            ? 'renamed'
+            ? t('viewer.tree.fx.renamed')
             : f.has('result')
-              ? 'new result'
-              : 'updated';
+              ? t('viewer.tree.fx.result')
+              : t('viewer.tree.fx.updated');
       if (head && !many) {
         const badge = h('span', { class: 'fx-badge' }, label);
         head.append(badge);

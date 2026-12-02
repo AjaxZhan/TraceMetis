@@ -938,6 +938,11 @@ a.chip.run:hover {
   background: var(--surface-2);
 }
 
+.lang-button {
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .icon-button.round:hover {
   border-color: var(--border-strong);
   background: var(--surface-3);
@@ -3070,7 +3075,7 @@ pre.log {
 
 .settings-modal .modal-body {
   display: flex;
-  flex: 1;
+  flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
   padding: 0;
@@ -3078,7 +3083,7 @@ pre.log {
 
 .settings-layout {
   display: grid;
-  flex: 1;
+  flex: 1 1 auto;
   grid-template-columns: 170px minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   min-height: 0;

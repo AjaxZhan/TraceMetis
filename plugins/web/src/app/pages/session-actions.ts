@@ -9,18 +9,9 @@ import {
 } from '../../shared/protocol.js';
 import { toolParts } from '../../shared/trace.js';
 import { api } from '../api.js';
-import {
-  clock,
-  h,
-  modal,
-  plural,
-  relative,
-  replace,
-  stamp,
-  titleWhenClipped,
-  type Child,
-} from '../dom.js';
+import { clock, h, modal, relative, replace, stamp, titleWhenClipped, type Child } from '../dom.js';
 import { icon, type IconName } from '../icons.js';
+import { localized, num, t, tp } from '../i18n.js';
 import { eventListView } from '../viewer/detail.js';
 import { inlineMarkdown } from '../viewer/markdown.js';
 import { hostChip } from './ssh.js';
@@ -32,13 +23,13 @@ const KINDS: readonly {
   readonly kind: ActionKind;
   readonly label: string;
   readonly icon: IconName;
-}[] = [
-  { kind: 'user', label: 'User', icon: 'person' },
-  { kind: 'assistant', label: 'Assistant', icon: 'message-square' },
-  { kind: 'tool', label: 'Tools', icon: 'wrench' },
-  { kind: 'agent', label: 'Agents', icon: 'robot' },
-];
-const KIND = new Map(KINDS.map((k) => [k.kind, k]));
+}[] = localized(() => [
+  { kind: 'user', label: t('sessions.actions.kind.user'), icon: 'person' },
+  { kind: 'assistant', label: t('sessions.actions.kind.assistant'), icon: 'message-square' },
+  { kind: 'tool', label: t('sessions.actions.kind.tool'), icon: 'wrench' },
+  { kind: 'agent', label: t('sessions.actions.kind.agent'), icon: 'robot' },
+]);
+const kindOf = (kind: ActionKind) => KINDS.find((k) => k.kind === kind);
 
 const FAILED = / \[(\d+) failed\]$/u;
 const failed = (a: Action) => a.kind === 'tool' && FAILED.test(a.description);
@@ -63,7 +54,11 @@ function marked(text: string, query: string): Child {
 function content(a: Action, query: string): HTMLElement {
   const agent =
     a.agentId !== 'main' &&
-    h('span', { class: 'chip sa-agent', title: 'Agent ' + a.agentId }, a.agentId);
+    h(
+      'span',
+      { class: 'chip sa-agent', title: t('sessions.actions.agentTitle', { id: a.agentId }) },
+      a.agentId,
+    );
   const box = (...children: Child[]) =>
     h('div', { class: 'sa-text' }, h('div', { class: 'sa-clamp' }, ...children));
   if (a.kind !== 'tool')
@@ -77,10 +72,22 @@ function content(a: Action, query: string): HTMLElement {
         { class: 'sa-tool' },
         marked(tool.name, query),
         tool.calls > 1 &&
-          h('span', { class: 'sa-calls', title: `${tool.calls} calls` }, `×${tool.calls}`),
+          h(
+            'span',
+            {
+              class: 'sa-calls',
+              title: tp('sessions.actions.callsOne', 'sessions.actions.callsOther', tool.calls),
+            },
+            `×${tool.calls}`,
+          ),
       ),
     tool.input && h('span', { class: 'sa-input' }, marked(tool.input, query)),
-    tool.failed > 0 && h('span', { class: 'chip sa-fail' }, `${tool.failed} failed`),
+    tool.failed > 0 &&
+      h(
+        'span',
+        { class: 'chip sa-fail' },
+        t('sessions.actions.failedCount', { n: num(tool.failed) }),
+      ),
   );
 }
 
@@ -162,8 +169,8 @@ function openActionsModal(options: ActionsModalOptions) {
   const meta = h('div', { class: 'sa-meta' });
   const search = h('input', {
     type: 'search',
-    placeholder: 'Search actions',
-    'aria-label': 'Search actions',
+    placeholder: t('sessions.actions.search'),
+    'aria-label': t('sessions.actions.search'),
     spellcheck: 'false',
     oninput: () => {
       filter.q = search.value.trim().toLowerCase();
@@ -171,7 +178,11 @@ function openActionsModal(options: ActionsModalOptions) {
       render();
     },
   });
-  const kinds = h('div', { class: 'seg small', role: 'group', 'aria-label': 'Kind of action' });
+  const kinds = h('div', {
+    class: 'seg small',
+    role: 'group',
+    'aria-label': t('sessions.actions.kindLabel'),
+  });
   const failedBox = h('input', {
     type: 'checkbox',
     onchange: () => {
@@ -182,19 +193,19 @@ function openActionsModal(options: ActionsModalOptions) {
   });
   const failedToggle = h(
     'label',
-    { class: 'check', title: 'Only tool calls that reported an error', hidden: true },
+    { class: 'check', title: t('sessions.actions.failedTitle'), hidden: true },
     failedBox,
-    'Failed only',
+    t('sessions.actions.failedOnly'),
   );
   const reload = h(
     'button',
     {
       class: 'button small quiet',
-      title: 'Convert the log again and show the actions written since',
+      title: t('sessions.actions.reloadTitle'),
       hidden: true,
       onclick: () => void load(),
     },
-    'Reload',
+    t('sessions.actions.reload'),
   );
   const { analyze } = options;
   const start =
@@ -204,12 +215,12 @@ function openActionsModal(options: ActionsModalOptions) {
       {
         class: 'button small primary',
         title: analyze.again
-          ? 'Start another analysis from the beginning; earlier ones are kept'
-          : 'Build the goal tree of this session',
+          ? t('sessions.actions.againTitle')
+          : t('sessions.actions.analyzeTitle'),
         onclick: () => analyze.start(() => close()),
       },
       icon(analyze.again ? 'debug-restart' : 'play'),
-      analyze.again ? 'Re-analyze' : 'Analyze',
+      analyze.again ? t('sessions.actions.reanalyze') : t('sessions.actions.analyze'),
     );
   const { view } = options;
   const viewLink =
@@ -222,9 +233,15 @@ function openActionsModal(options: ActionsModalOptions) {
         title: view.title,
         onclick: () => close(),
       },
-      view.running ? [h('span', { class: 'pulse' }), view.running] : [icon('search'), 'View'],
+      view.running
+        ? [h('span', { class: 'pulse' }), view.running]
+        : [icon('search'), t('sessions.actions.view')],
     );
-  const list = h('div', { class: 'sa-list' }, h('p', { class: 'muted' }, 'Loading actions…'));
+  const list = h(
+    'div',
+    { class: 'sa-list' },
+    h('p', { class: 'muted' }, t('sessions.actions.loading')),
+  );
   const { dialog, close } = modal(
     h(
       'div',
@@ -244,7 +261,7 @@ function openActionsModal(options: ActionsModalOptions) {
       list,
     ),
     {
-      title: options.initial.title ?? 'Untitled session',
+      title: options.initial.title ?? t('sessions.actions.untitled'),
       wide: true,
       className: 'session-actions',
     },
@@ -269,17 +286,46 @@ function openActionsModal(options: ActionsModalOptions) {
         { class: 'sa-facts' },
         h('span', { class: `chip agent ${session.format}` }, AGENT_NAMES[session.format]),
         session.remote && hostChip(session.remote.target),
-        (session.parentSession || options.subagentRole) && h('span', { class: 'chip' }, 'subagent'),
+        (session.parentSession || options.subagentRole) &&
+          h('span', { class: 'chip' }, t('sessions.actions.subagent')),
         options.subagentRole &&
           h('span', { class: 'chip sub-role' }, icon('robot'), options.subagentRole),
         c
-          ? h('span', null, plural(c.actions, 'action'))
-          : loaded && h('span', null, plural(actions.length, 'action')),
-        c && h('span', null, plural(c.userMessages, 'user message')),
-        c && h('span', null, plural(c.events, 'event')),
-        session.startedAt && h('span', null, `Started ${stamp(session.startedAt)}`),
+          ? h(
+              'span',
+              null,
+              tp('sessions.start.actionsOne', 'sessions.start.actionsOther', c.actions),
+            )
+          : loaded &&
+              h(
+                'span',
+                null,
+                tp('sessions.start.actionsOne', 'sessions.start.actionsOther', actions.length),
+              ),
+        c &&
+          h(
+            'span',
+            null,
+            tp(
+              'sessions.actions.userMessagesOne',
+              'sessions.actions.userMessagesOther',
+              c.userMessages,
+            ),
+          ),
+        c &&
+          h(
+            'span',
+            null,
+            tp('sessions.actions.eventsOne', 'sessions.actions.eventsOther', c.events),
+          ),
+        session.startedAt &&
+          h('span', null, t('sessions.actions.started', { when: stamp(session.startedAt) })),
         session.updatedAt &&
-          h('span', { title: stamp(session.updatedAt) }, `Updated ${relative(session.updatedAt)}`),
+          h(
+            'span',
+            { title: stamp(session.updatedAt) },
+            t('sessions.actions.updated', { when: relative(session.updatedAt) }),
+          ),
       ),
       session.remote
         ? pathLine(`${session.remote.target}:${session.remote.path}`)
@@ -316,17 +362,17 @@ function openActionsModal(options: ActionsModalOptions) {
           onclick: () => setKind(kind),
         },
         label,
-        h('span', { class: 'n' }, n.toLocaleString()),
+        h('span', { class: 'n' }, num(n)),
       );
     replace(
       kinds,
-      kindButton('all', 'All', searched.length, 'Every kind of action'),
+      kindButton('all', t('sessions.actions.all'), searched.length, t('sessions.actions.allTitle')),
       present.map((k) =>
         kindButton(
           k.kind,
           [icon(k.icon), k.label],
           counts.get(k.kind) ?? 0,
-          `${k.label} actions only`,
+          t('sessions.actions.kindOnly', { kind: k.label }),
         ),
       ),
     );
@@ -340,7 +386,7 @@ function openActionsModal(options: ActionsModalOptions) {
         h(
           'div',
           { class: 'empty' },
-          actions.length ? 'No actions match.' : 'The log has no actions yet.',
+          actions.length ? t('sessions.actions.noMatch') : t('sessions.actions.none'),
         ),
       );
       return;
@@ -364,19 +410,22 @@ function openActionsModal(options: ActionsModalOptions) {
           'button',
           {
             class: 'button quiet more',
-            title: 'List more actions',
+            title: t('sessions.actions.moreTitle'),
             onclick: () => {
               limit += PAGE;
               render();
             },
           },
-          `Show ${Math.min(PAGE, visible.length - limit).toLocaleString()} more of ${(visible.length - limit).toLocaleString()}`,
+          t('sessions.actions.more', {
+            n: num(Math.min(PAGE, visible.length - limit)),
+            rest: num(visible.length - limit),
+          }),
         ),
     );
   }
 
   function item(a: Action, n: number, time: string): HTMLElement {
-    const kind = KIND.get(a.kind) ?? KINDS[3]!;
+    const kind = kindOf(a.kind) ?? KINDS[3]!;
     const events = h('div', { class: 'sa-events' });
     const toggle = () => {
       if (open.has(n)) open.delete(n);
@@ -422,14 +471,14 @@ function openActionsModal(options: ActionsModalOptions) {
         details.set(n, detail);
         detail.catch(() => details.delete(n));
       }
-      events.replaceChildren(h('p', { class: 'muted small' }, 'Loading events…'));
+      events.replaceChildren(h('p', { class: 'muted small' }, t('sessions.actions.loadingEvents')));
       detail.then(
         (d) => {
           if (!open.has(n) || !events.isConnected) return;
           events.replaceChildren(
             d.events.length
               ? eventListView(d.events)
-              : h('p', { class: 'muted small' }, 'No events are recorded for this action.'),
+              : h('p', { class: 'muted small' }, t('sessions.actions.noEvents')),
           );
         },
         (error: Error) => {

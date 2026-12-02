@@ -2,6 +2,7 @@ import type { HealthEntry, HealthTarget } from '../shared/protocol.js';
 import { api, type Connection } from './api.js';
 import type { AppContext } from './app.js';
 import { h, relative, toast, type Child } from './dom.js';
+import { t, type MessageKey } from './i18n.js';
 
 const AGENT_LABELS: Readonly<Record<string, string>> = {
   claude: 'Claude Code',
@@ -9,29 +10,39 @@ const AGENT_LABELS: Readonly<Record<string, string>> = {
   cursor: 'Cursor',
 };
 
-const STATE_TEXT: Readonly<Record<HealthEntry['state'], [agent: string, provider: string]>> = {
-  ok: ['logged in', 'reachable'],
-  down: ['not logged in', 'not reachable'],
-  missing: ['not installed', 'not configured'],
-  unknown: ['not checked yet', 'not checked yet'],
-  checking: ['checking…', 'checking…'],
-  installing: ['installing…', 'installing…'],
-  'signing-in': ['signing in…', 'signing in…'],
+const STATE_KEYS: Readonly<
+  Record<HealthEntry['state'], [agent: MessageKey, provider: MessageKey]>
+> = {
+  ok: ['shell.health.agent.ok', 'shell.health.provider.ok'],
+  down: ['shell.health.agent.down', 'shell.health.provider.down'],
+  missing: ['shell.health.agent.missing', 'shell.health.provider.missing'],
+  unknown: ['shell.health.unknown', 'shell.health.unknown'],
+  checking: ['shell.health.checking', 'shell.health.checking'],
+  installing: ['shell.health.installing', 'shell.health.installing'],
+  'signing-in': ['shell.health.signingIn', 'shell.health.signingIn'],
 };
+
+/** The state of an agent login or a provider, in lower case as it reads inside a sentence. */
+const stateText = (e: Pick<HealthEntry, 'state' | 'kind'>) =>
+  t(STATE_KEYS[e.state][e.kind === 'agent' ? 0 : 1]);
 
 export const healthLabel = (e: HealthTarget) =>
   e.kind === 'agent' ? (AGENT_LABELS[e.id] ?? e.id) : e.id;
 
 function title(e: HealthEntry): string {
-  const state = STATE_TEXT[e.state][e.kind === 'agent' ? 0 : 1];
   const when = e.checkedAt
-    ? `${e.source === 'call' ? 'Seen in an analysis' : 'Checked'} ${relative(e.checkedAt)}.`
+    ? t(e.source === 'call' ? 'shell.health.seenInAnalysis' : 'shell.health.checked', {
+        when: relative(e.checkedAt),
+      })
     : '';
   return [
-    `${healthLabel(e)}${e.kind === 'provider' ? ' (provider)' : ''}: ${state}.`,
+    t(e.kind === 'provider' ? 'shell.health.titleProvider' : 'shell.health.title', {
+      name: healthLabel(e),
+      state: stateText(e),
+    }),
     e.detail && e.state !== 'checking' ? e.detail + '.' : '',
     when,
-    'Click to check again.',
+    t('shell.health.clickToCheck'),
   ]
     .filter(Boolean)
     .join(' ');
@@ -69,7 +80,11 @@ export function agentAction(
     }
     if (!begun) return;
     off?.();
-    if (entry.failed === action) failed(entry.detail ?? `The ${action} did not work`);
+    if (entry.failed === action)
+      failed(
+        entry.detail ??
+          t(action === 'install' ? 'shell.health.installFailed' : 'shell.health.loginFailed'),
+      );
   };
   const off =
     action === 'cancel'
@@ -105,12 +120,13 @@ export function overallStatus(
   connection: Connection,
   entries: readonly HealthEntry[] | undefined,
 ): Status {
-  if (connection === 'unauthorized') return { label: 'Access expired', light: 'down' };
-  if (connection === 'offline') return { label: 'Disconnected', light: 'down' };
-  if (!entries || entries.some((e) => e.state === 'ok')) return { label: 'Connected', light: 'ok' };
+  if (connection === 'unauthorized') return { label: t('shell.status.expired'), light: 'down' };
+  if (connection === 'offline') return { label: t('shell.status.disconnected'), light: 'down' };
+  if (!entries || entries.some((e) => e.state === 'ok'))
+    return { label: t('shell.status.connected'), light: 'ok' };
   if (!entries.length || entries.some((e) => e.state === 'checking'))
-    return { label: 'Checking…', light: 'checking' };
-  return { label: 'No model access', light: 'warn' };
+    return { label: t('shell.status.checking'), light: 'checking' };
+  return { label: t('shell.status.noModel'), light: 'warn' };
 }
 
 /** The header status's tooltip: the service, then each agent login and provider. */
@@ -132,9 +148,7 @@ export function statusTooltip(
     return (
       of.length > 0 && [
         h('div', { class: 'tip-group' }, heading),
-        ...of.map((e) =>
-          row(healthLabel(e), STATE_TEXT[e.state][kind === 'agent' ? 0 : 1], e.state),
-        ),
+        ...of.map((e) => row(healthLabel(e), stateText(e), e.state)),
       ]
     );
   };
@@ -145,36 +159,36 @@ export function statusTooltip(
       'div',
       { class: 'tip-rows' },
       row(
-        'TraceMetis service',
+        t('shell.status.service'),
         connected
-          ? 'connected'
+          ? t('shell.status.serviceConnected')
           : connection === 'unauthorized'
-            ? 'access expired'
-            : 'not reachable',
+            ? t('shell.status.serviceExpired')
+            : t('shell.status.serviceDown'),
         connected ? 'ok' : 'down',
       ),
-      connected && group('agent', 'Agent logins'),
-      connected && group('provider', 'Providers'),
+      connected && group('agent', t('shell.status.agentLogins')),
+      connected && group('provider', t('shell.status.providers')),
     ),
     h(
       'span',
       null,
       connection === 'unauthorized'
-        ? 'The service no longer accepts this page’s access token. Open the address that tracemetis web printed in your terminal again.'
+        ? t('shell.status.tipExpired')
         : connection === 'offline'
-          ? 'The service may have stopped, or the network is down; run tracemetis web again.'
+          ? t('shell.status.tipOffline')
           : !entries
-            ? 'This viewer stops when its analysis ends.'
+            ? t('shell.status.tipViewer')
             : status.light === 'warn'
-              ? 'Sign in to an agent, or add a provider on the home page or in Settings. Click to check again.'
-              : 'Click to check again.',
+              ? t('shell.status.tipNoModel')
+              : t('shell.health.clickToCheck'),
     ),
   ];
 }
 
 /** The light and state of one agent login or provider; a click checks it again. */
 export function healthButton(e: HealthEntry): HTMLElement {
-  const state = STATE_TEXT[e.state][e.kind === 'agent' ? 0 : 1];
+  const state = stateText(e);
   return h(
     'button',
     {

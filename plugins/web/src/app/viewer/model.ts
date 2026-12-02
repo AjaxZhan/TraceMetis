@@ -8,6 +8,7 @@ import type {
 } from '@tracemetis/core';
 import { reduceSiblingDag } from '../../shared/flow.js';
 import type { SubagentSummary } from '../../shared/protocol.js';
+import { localized, t } from '../i18n.js';
 
 export interface GoalNode {
   readonly key: string;
@@ -76,17 +77,19 @@ export const goalKey = (id: string) => `g:${id}`;
 export const constraintKey = (id: string) => `c:${id}`;
 
 /** The labeling only marks failures, so a finished run leaves every other goal `unknown`. */
-export const STATUS_LABEL: Readonly<Record<GoalStatus | ConstraintStatus, string>> = {
-  unknown: 'Ended',
-  active: 'In progress',
-  achieved: 'Achieved',
-  'partially-achieved': 'Partly achieved',
-  failed: 'Failed',
-  abandoned: 'Abandoned',
-  'not-attempted': 'Not attempted',
-  held: 'Held',
-  violated: 'Violated',
-};
+export const STATUS_LABEL: Readonly<Record<GoalStatus | ConstraintStatus, string>> = localized(
+  () => ({
+    unknown: t('viewer.status.unknown'),
+    active: t('viewer.status.active'),
+    achieved: t('viewer.status.achieved'),
+    'partially-achieved': t('viewer.status.partially-achieved'),
+    failed: t('viewer.status.failed'),
+    abandoned: t('viewer.status.abandoned'),
+    'not-attempted': t('viewer.status.not-attempted'),
+    held: t('viewer.status.held'),
+    violated: t('viewer.status.violated'),
+  }),
+);
 
 const troubled = new Set<GoalStatus>(['failed', 'abandoned', 'partially-achieved']);
 

@@ -11,7 +11,8 @@ import type {
 } from '@tracemetis/core';
 import type { ActionDetail, SubagentSummary } from '../../shared/protocol.js';
 import { describeToolCall, formatToolResult, toolParts } from '../../shared/trace.js';
-import { clock, h, modal, plural, replace, stamp, type Child } from '../dom.js';
+import { clock, h, modal, replace, stamp, type Child } from '../dom.js';
+import { localized, num, t, tp } from '../i18n.js';
 import { icon } from '../icons.js';
 import { inlineMarkdown, markdown } from './markdown.js';
 import {
@@ -53,11 +54,17 @@ export interface DetailContext {
     ((subagent: SubagentSummary, parentGoalTitle?: string) => void) | undefined;
 }
 
-const basisLabel: Record<Claim['basis'], string> = {
-  observed: 'observed',
-  reported: 'reported by the agent',
-  inferred: 'inferred',
-};
+const basisLabel: Record<Claim['basis'], string> = localized(() => ({
+  observed: t('viewer.d.basis.observed'),
+  reported: t('viewer.d.basis.reported'),
+  inferred: t('viewer.d.basis.inferred'),
+}));
+
+const basisShort: Record<Claim['basis'], string> = localized(() => ({
+  observed: t('viewer.d.basisShort.observed'),
+  reported: t('viewer.d.basisShort.reported'),
+  inferred: t('viewer.d.basisShort.inferred'),
+}));
 
 function claim(c: Claim | undefined, ctx: DetailContext): Child {
   if (!c?.text) return null;
@@ -66,7 +73,14 @@ function claim(c: Claim | undefined, ctx: DetailContext): Child {
     { class: 'claim' },
     h('span', null, inlineMarkdown(c.text)),
     ' ',
-    h('span', { class: `basis ${c.basis}`, title: `Basis: ${basisLabel[c.basis]}` }, c.basis),
+    h(
+      'span',
+      {
+        class: `basis ${c.basis}`,
+        title: t('viewer.d.basisTitle', { basis: basisLabel[c.basis] }),
+      },
+      basisShort[c.basis],
+    ),
     evidenceLinks(c.evidence, ctx),
   );
 }
@@ -90,15 +104,17 @@ function evidenceLinks(evidence: readonly Evidence[], ctx: DetailContext): Child
   return h(
     'span',
     { class: 'evidence' },
-    indexes
-      .slice(0, 8)
-      .map((i) =>
-        h(
-          'button',
-          { class: 'action-ref', title: `Open action ${i}`, onclick: () => ctx.openAction(i) },
-          `#${i}`,
-        ),
+    indexes.slice(0, 8).map((i) =>
+      h(
+        'button',
+        {
+          class: 'action-ref',
+          title: t('viewer.d.openAction', { n: i }),
+          onclick: () => ctx.openAction(i),
+        },
+        `#${i}`,
       ),
+    ),
     indexes.length > 8 && h('span', { class: 'muted' }, ` +${indexes.length - 8}`),
   );
 }
@@ -166,7 +182,7 @@ function section(title: string | undefined, ...children: Child[]): HTMLElement {
   return h('section', { class: 'd-sec' }, title !== undefined && h('h3', null, title), ...children);
 }
 
-const writingLabel = () => [h('span', { class: 'spinner' }), 'Writing detail card…'];
+const writingLabel = () => [h('span', { class: 'spinner' }), t('viewer.d.writing')];
 
 /**
  * Writes the detail card of a block shown without one, when the analysis can. While the card
@@ -181,20 +197,18 @@ function writeButton(card: NodePresentation | undefined, ctx: DetailContext): HT
       {
         class: 'button small primary writing',
         disabled: true,
-        title:
-          'The “Write details” agent is writing the card of this block; it shows here once it is done',
+        title: t('viewer.d.writingTitle'),
       },
       writingLabel(),
     );
   const request = ctx.requestDetail;
   if (!request) return null;
-  const label = 'Write detail card';
+  const label = t('viewer.d.write');
   const button = h(
     'button',
     {
       class: 'button small primary',
-      title:
-        'Write the reader questions and facts of this block only, with the “Write details” agent; the other blocks keep what they have',
+      title: t('viewer.d.writeTitle'),
       onclick: () => {
         button.disabled = true;
         button.classList.add('writing');
@@ -230,7 +244,7 @@ function history(ctx: DetailContext, key: string): HistoryEntry[] {
     const item = goal ?? constraint;
     const label = frame.labels[id];
     if (!item) {
-      if (before) entries.push({ index: i, kind: 'removed', text: 'Removed' });
+      if (before) entries.push({ index: i, kind: 'removed', text: t('viewer.d.hist.removed') });
       before = undefined;
       continue;
     }
@@ -241,16 +255,29 @@ function history(ctx: DetailContext, key: string): HistoryEntry[] {
       ...(label?.result ? { result: label.result } : {}),
     };
     const titleOf = (parent: string | null) => {
-      if (!parent) return 'the top level';
+      if (!parent) return t('viewer.d.topLevel');
       const g = frame.snapshot.goals.find((x) => x.id === parent);
-      return `“${frame.labels[parent]?.title || g?.title || parent}”`;
+      return t('viewer.d.quoted', { title: frame.labels[parent]?.title || g?.title || parent });
     };
-    if (!before) entries.push({ index: i, kind: 'added', text: `Appeared as “${now.title}”` });
+    if (!before)
+      entries.push({
+        index: i,
+        kind: 'added',
+        text: t('viewer.d.hist.appeared', { title: now.title }),
+      });
     else {
       if (before.title !== now.title)
-        entries.push({ index: i, kind: 'changed', text: `Renamed from “${before.title}”` });
+        entries.push({
+          index: i,
+          kind: 'changed',
+          text: t('viewer.d.hist.renamed', { title: before.title }),
+        });
       if (before.parent !== now.parent)
-        entries.push({ index: i, kind: 'changed', text: `Moved under ${titleOf(now.parent)}` });
+        entries.push({
+          index: i,
+          kind: 'changed',
+          text: t('viewer.d.hist.moved', { parent: titleOf(now.parent) }),
+        });
       if (before.status !== now.status)
         entries.push({
           index: i,
@@ -260,7 +287,11 @@ function history(ctx: DetailContext, key: string): HistoryEntry[] {
           }`,
         });
       if (now.result && before.result !== now.result)
-        entries.push({ index: i, kind: 'changed', text: `Result: ${now.result}` });
+        entries.push({
+          index: i,
+          kind: 'changed',
+          text: t('viewer.d.hist.result', { result: now.result }),
+        });
     }
     before = now;
   }
@@ -271,7 +302,7 @@ function historySection(ctx: DetailContext, key: string): Child {
   const entries = history(ctx, key);
   if (ctx.frames.length < 2 || !entries.length) return null;
   return section(
-    'History',
+    t('viewer.d.history'),
     h(
       'ol',
       { class: 'history' },
@@ -283,11 +314,11 @@ function historySection(ctx: DetailContext, key: string): Child {
             'button',
             {
               class: 'frame-ref',
-              title: 'Show this batch',
+              title: t('viewer.d.showBatch'),
               onclick: () => ctx.seek(e.index),
               'aria-current': e.index === ctx.model.index ? 'true' : null,
             },
-            `Batch ${e.index + 1}`,
+            t('viewer.d.batchN', { n: e.index + 1 }),
           ),
           h('span', null, e.text),
         ),
@@ -306,9 +337,9 @@ function formatDuration(ms: number): string {
 }
 
 function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M tokens`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k tokens`;
-  return `${n} tokens`;
+  if (n >= 1_000_000) return t('viewer.d.tokens', { n: `${(n / 1_000_000).toFixed(1)}M` });
+  if (n >= 1_000) return t('viewer.d.tokens', { n: `${(n / 1_000).toFixed(1)}k` });
+  return t('viewer.d.tokens', { n });
 }
 
 function cleanSnippet(text: string): string {
@@ -335,11 +366,11 @@ function subagentActionBar(
         {
           type: 'button',
           class: 'button small',
-          title: 'Inspect the step-by-step actions and tool calls of this subagent',
+          title: t('viewer.d.flowTitle'),
           onclick: () => openFlow(sa),
         },
         icon('wrench'),
-        sa.stats?.actions ? `View flow (${sa.stats.actions})` : 'View flow',
+        sa.stats?.actions ? t('viewer.d.flowN', { n: sa.stats.actions }) : t('viewer.d.flow'),
       ),
     );
   }
@@ -354,22 +385,22 @@ function subagentActionBar(
         {
           type: 'button',
           class: 'button small primary',
-          title: 'Drill into this subagent’s goal tree in the canvas',
+          title: t('viewer.d.drillTitle'),
           onclick: () => openTree(sa, parentGoalTitle),
         },
         icon('type-hierarchy'),
         running
-          ? `Watch goal tree (${plural(a.goals, 'goal')}…) →`
-          : `Open goal tree (${plural(a.goals, 'goal')}) →`,
+          ? t('viewer.d.watchTree', { goals: tp('viewer.goalsOne', 'viewer.goalsOther', a.goals) })
+          : t('viewer.d.openTree', { goals: tp('viewer.goalsOne', 'viewer.goalsOther', a.goals) }),
       ),
     );
   } else if (a && ['queued', 'running', 'watching'].includes(a.state)) {
     const openTree = ctx.openSubagentTree;
     const statusText = a.analyzing
-      ? `Analyzing #${a.analyzing.from}–${a.analyzing.to}…`
+      ? t('viewer.d.subAnalyzing', { from: a.analyzing.from, to: a.analyzing.to })
       : a.state === 'queued'
-        ? 'Queued for goal tree…'
-        : 'Building goal tree…';
+        ? t('viewer.d.subQueued')
+        : t('viewer.d.subBuilding');
     items.push(
       h(
         'button',
@@ -377,7 +408,7 @@ function subagentActionBar(
           type: 'button',
           class: 'button small',
           disabled: !openTree,
-          title: openTree ? 'Open and watch the subagent goal tree live' : statusText,
+          title: openTree ? t('viewer.d.subLiveTitle') : statusText,
           onclick: openTree ? () => openTree(sa, parentGoalTitle) : undefined,
         },
         h('span', { class: 'spinner' }),
@@ -386,16 +417,16 @@ function subagentActionBar(
     );
   } else if (a && ['failed', 'stopped', 'cancelled'].includes(a.state) && ctx.analyzeSubagent) {
     const analyze = ctx.analyzeSubagent;
-    const retryLabel = 'Retry goal tree';
+    const retryLabel = t('viewer.d.retryTree');
     const button = h(
       'button',
       {
         type: 'button',
         class: 'button small',
-        title: a.error ?? 'Resume or retry building this subagent’s goal tree',
+        title: a.error ?? t('viewer.d.retryTreeTitle'),
         onclick: () => {
           button.disabled = true;
-          button.textContent = 'Starting…';
+          button.textContent = t('viewer.d.starting');
           analyze(sa).catch(() => {
             button.disabled = false;
             button.textContent = retryLabel;
@@ -408,16 +439,16 @@ function subagentActionBar(
     items.push(button);
   } else if (!a && sa.hasTrace && ctx.analyzeSubagent) {
     const analyze = ctx.analyzeSubagent;
-    const label = 'Analyze goal tree';
+    const label = t('viewer.d.analyzeTree');
     const button = h(
       'button',
       {
         type: 'button',
         class: 'button small primary',
-        title: 'Build the goal tree of this subagent’s trajectory on demand',
+        title: t('viewer.d.analyzeTreeTitle'),
         onclick: () => {
           button.disabled = true;
-          button.textContent = 'Starting…';
+          button.textContent = t('viewer.d.starting');
           analyze(sa).catch(() => {
             button.disabled = false;
             button.replaceChildren(icon('type-hierarchy'), label);
@@ -429,13 +460,7 @@ function subagentActionBar(
     );
     items.push(button);
   } else if (!sa.hasTrace && !a) {
-    items.push(
-      h(
-        'span',
-        { class: 'sub-no-trace muted small' },
-        'Parent-recorded summary · no separate subagent log on disk',
-      ),
-    );
+    items.push(h('span', { class: 'sub-no-trace muted small' }, t('viewer.d.noTrace')));
   }
 
   if (!items.length) return null;
@@ -450,8 +475,10 @@ function subagentCard(
   const stats: string[] = [];
   if (sa.agentType) stats.push(sa.agentType);
   if (sa.model) stats.push(sa.model);
-  if (sa.stats?.actions) stats.push(plural(sa.stats.actions, 'action'));
-  if (sa.stats?.toolUses) stats.push(plural(sa.stats.toolUses, 'tool call'));
+  if (sa.stats?.actions)
+    stats.push(tp('viewer.d.actionsOne', 'viewer.d.actionsOther', sa.stats.actions));
+  if (sa.stats?.toolUses)
+    stats.push(tp('viewer.d.toolCallsOne', 'viewer.d.toolCallsOther', sa.stats.toolUses));
   if (sa.stats?.durationMs) stats.push(formatDuration(sa.stats.durationMs));
   if (sa.stats?.totalTokens) stats.push(formatTokens(sa.stats.totalTokens));
   const snippet = sa.report ? cleanSnippet(sa.report) : '';
@@ -466,8 +493,8 @@ function subagentCard(
       { class: 'sub-head' },
       icon('robot'),
       h('span', { class: 'sub-title' }, sa.description),
-      sa.status === 'failed' && h('span', { class: 'chip sa-fail' }, 'failed'),
-      sa.status === 'running' && h('span', { class: 'chip pending' }, 'in progress'),
+      sa.status === 'failed' && h('span', { class: 'chip sa-fail' }, t('viewer.d.chip.failed')),
+      sa.status === 'running' && h('span', { class: 'chip pending' }, t('viewer.d.chip.running')),
       h(
         'span',
         { class: 'sub-refs' },
@@ -476,7 +503,7 @@ function subagentCard(
           {
             type: 'button',
             class: 'action-ref',
-            title: `Show dispatch action #${sa.actionIndex}`,
+            title: t('viewer.d.dispatchTitle', { n: sa.actionIndex }),
             onclick: () => ctx.openAction(sa.actionIndex),
           },
           `#${sa.actionIndex}`,
@@ -489,7 +516,7 @@ function subagentCard(
               {
                 type: 'button',
                 class: 'action-ref',
-                title: `Show report action #${sa.reportActionIndex}`,
+                title: t('viewer.d.reportTitle', { n: sa.reportActionIndex }),
                 onclick: () => ctx.openAction(sa.reportActionIndex!),
               },
               `#${sa.reportActionIndex}`,
@@ -510,14 +537,14 @@ function subagentCard(
           h(
             'details',
             { class: 'sub-fold' },
-            h('summary', null, 'Returned report'),
+            h('summary', null, t('viewer.d.returnedReport')),
             h('div', { class: 'sub-fold-body' }, markdown(sa.report)),
           ),
         hasDistinctPrompt &&
           h(
             'details',
             { class: 'sub-fold' },
-            h('summary', null, 'Delegated prompt'),
+            h('summary', null, t('viewer.d.delegatedPrompt')),
             h('div', { class: 'sub-fold-body' }, markdown(sa.prompt!)),
           ),
       ),
@@ -538,7 +565,9 @@ function subagentsSection(
       'h3',
       { class: 'sub-sec-head' },
       icon('robot'),
-      subagents.length > 1 ? `Subagents (${subagents.length})` : 'Subagent',
+      subagents.length > 1
+        ? t('viewer.d.subagentsN', { n: subagents.length })
+        : t('viewer.d.subagent'),
     ),
     h(
       'div',
@@ -566,7 +595,11 @@ function descendantSubagentsNote(ctx: DetailContext, node: GoalNode): Child {
       'div',
       { class: 'sub-descendants' },
       icon('robot'),
-      h('span', null, `${plural(node.totalSubagents, 'subagent')} delegated in sub-goals: `),
+      h(
+        'span',
+        null,
+        tp('viewer.d.subInSubgoalsOne', 'viewer.d.subInSubgoalsOther', node.totalSubagents),
+      ),
       holders.slice(0, 5).map((holder, idx) => [
         idx > 0 && h('span', { class: 'muted' }, ' · '),
         h(
@@ -574,7 +607,7 @@ function descendantSubagentsNote(ctx: DetailContext, node: GoalNode): Child {
           {
             type: 'button',
             class: 'link',
-            title: 'Select this sub-goal to inspect its subagents',
+            title: t('viewer.d.selectSubgoalTitle'),
             onclick: () => ctx.select(holder.key),
           },
           `${holder.title} (${holder.subagents.length})`,
@@ -596,8 +629,12 @@ function userMessages(ctx: DetailContext, indexes: readonly number[]): Child {
     },
     h(
       'summary',
-      { title: 'Show or hide what the user said' },
-      h('h3', null, indexes.length > 1 ? `User messages (${indexes.length})` : 'User message'),
+      { title: t('viewer.d.usersTitle') },
+      h(
+        'h3',
+        null,
+        indexes.length > 1 ? t('viewer.d.usersN', { n: indexes.length }) : t('viewer.d.user'),
+      ),
     ),
     indexes.map((i) =>
       h(
@@ -607,7 +644,7 @@ function userMessages(ctx: DetailContext, indexes: readonly number[]): Child {
           'button',
           {
             class: 'link',
-            title: `Show action #${i} with its events`,
+            title: t('viewer.d.showActionTitle', { n: i }),
             onclick: () => ctx.openAction(i),
           },
           `#${i}`,
@@ -628,10 +665,15 @@ function toolSummaryNodes(description: string): Child[] {
         { class: 'sa-tool' },
         tool.name,
         tool.calls > 1 &&
-          h('span', { class: 'sa-calls', title: `${tool.calls} calls` }, `×${tool.calls}`),
+          h(
+            'span',
+            { class: 'sa-calls', title: t('viewer.d.callsN', { n: num(tool.calls) }) },
+            `×${tool.calls}`,
+          ),
       ),
     tool.input && h('span', { class: 'sa-input' }, tool.input),
-    tool.failed > 0 && h('span', { class: 'chip sa-fail' }, `${tool.failed} failed`),
+    tool.failed > 0 &&
+      h('span', { class: 'chip sa-fail' }, t('viewer.d.failedN', { n: num(tool.failed) })),
   ];
 }
 
@@ -645,7 +687,7 @@ function actionList(ctx: DetailContext, indexes: readonly number[], title: strin
       { class: 'action-list' },
       shown.map((i) => {
         const action = ctx.actions[i - 1];
-        const description = action?.description ?? 'Unknown action';
+        const description = action?.description ?? t('viewer.d.unknownAction');
         return h(
           'li',
           null,
@@ -653,7 +695,7 @@ function actionList(ctx: DetailContext, indexes: readonly number[], title: strin
             'button',
             {
               class: 'action-row',
-              title: `Show action #${i} with its events`,
+              title: t('viewer.d.showActionTitle', { n: i }),
               onclick: () => ctx.openAction(i),
             },
             h('span', { class: `a-kind ${action?.kind ?? ''}` }, `#${i}`),
@@ -667,7 +709,7 @@ function actionList(ctx: DetailContext, indexes: readonly number[], title: strin
       }),
     ),
     indexes.length > shown.length &&
-      h('p', { class: 'muted' }, `${indexes.length - shown.length} more not listed.`),
+      h('p', { class: 'muted' }, t('viewer.d.moreNotListed', { n: indexes.length - shown.length })),
   );
 }
 
@@ -680,58 +722,64 @@ function overview(ctx: DetailContext): HTMLElement {
   return h(
     'div',
     { class: 'detail-body' },
-    h(
-      'p',
-      { class: 'hint' },
-      'Select a block to see its details. Double-click it, or use its focus button, to show only what is inside it.',
-    ),
+    h('p', { class: 'hint' }, t('viewer.d.selectHint')),
     section(
-      'This batch',
+      t('viewer.d.thisBatch'),
       h(
         'dl',
         { class: 'fields' },
-        h('dt', null, 'Batch'),
-        h('dd', null, `${model.index + 1} of ${ctx.frames.length}`),
-        h('dt', null, 'Actions'),
+        h('dt', null, t('viewer.d.batch')),
+        h('dd', null, t('viewer.d.batchOf', { n: model.index + 1, total: ctx.frames.length })),
+        h('dt', null, t('viewer.d.actions')),
         h(
           'dd',
           null,
           frame.actions.to >= frame.actions.from
-            ? `${frame.actions.from}–${frame.actions.to} (of ${model.actions} analyzed)`
-            : `none new (${model.actions} analyzed)`,
+            ? t('viewer.d.actionsRange', {
+                from: frame.actions.from,
+                to: frame.actions.to,
+                n: model.actions,
+              })
+            : t('viewer.d.actionsNone', { n: model.actions }),
         ),
-        frame.committedAt && [h('dt', null, 'Committed'), h('dd', null, stamp(frame.committedAt))],
-        h('dt', null, 'Goals'),
+        frame.committedAt && [
+          h('dt', null, t('viewer.d.committed')),
+          h('dd', null, stamp(frame.committedAt)),
+        ],
+        h('dt', null, t('viewer.d.goals')),
         h(
           'dd',
           null,
           [
             String(goals.length),
-            count('achieved') > 0 && `${count('achieved')} achieved`,
-            count('partially-achieved') > 0 && `${count('partially-achieved')} partial`,
-            count('active') > 0 && `${count('active')} in progress`,
-            count('failed') > 0 && `${count('failed')} failed`,
-            count('abandoned') > 0 && `${count('abandoned')} abandoned`,
+            count('achieved') > 0 && t('viewer.d.g.achieved', { n: count('achieved') }),
+            count('partially-achieved') > 0 &&
+              t('viewer.d.g.partial', { n: count('partially-achieved') }),
+            count('active') > 0 && t('viewer.d.g.active', { n: count('active') }),
+            count('failed') > 0 && t('viewer.d.g.failed', { n: count('failed') }),
+            count('abandoned') > 0 && t('viewer.d.g.abandoned', { n: count('abandoned') }),
           ]
             .filter(Boolean)
             .join(' · '),
         ),
         model.constraints.size > 0 && [
-          h('dt', null, 'Constraints'),
+          h('dt', null, t('viewer.d.constraints')),
           h('dd', null, String(model.constraints.size)),
         ],
         model.subagents.length > 0 && [
-          h('dt', null, 'Subagents'),
-          h('dd', null, plural(model.subagents.length, 'delegated subagent')),
+          h('dt', null, t('viewer.d.subagents')),
+          h(
+            'dd',
+            null,
+            tp('viewer.d.delegatedOne', 'viewer.d.delegatedOther', model.subagents.length),
+          ),
         ],
-        unknown > 0 && [h('dt', null, 'Unattributed'), h('dd', null, plural(unknown, 'action'))],
+        unknown > 0 && [
+          h('dt', null, t('viewer.d.unattributed')),
+          h('dd', null, tp('viewer.d.actionsOne', 'viewer.d.actionsOther', unknown)),
+        ],
       ),
-      !frame.accepted &&
-        h(
-          'p',
-          { class: 'warn' },
-          'Some checks still failed after the repair rounds for this batch.',
-        ),
+      !frame.accepted && h('p', { class: 'warn' }, t('viewer.d.checksFailed')),
     ),
   );
 }
@@ -749,7 +797,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
       h(
         'div',
         { class: 'detail-body' },
-        h('p', { class: 'hint' }, 'This block is not part of the batch shown.'),
+        h('p', { class: 'hint' }, t('viewer.d.notInBatch')),
         historySection(ctx, key),
       ),
     );
@@ -764,7 +812,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
     !card.sections.length &&
     !ctx.writing?.has(card.target.id) &&
     ctx.pending?.has(card.target.id) &&
-    h('span', { class: 'chip pending' }, 'Details pending');
+    h('span', { class: 'chip pending' }, t('viewer.d.pending'));
   /** Until its card is written, a block shows the facts the tree records for it. */
   const written = !!card?.sections.length;
   const write = writeButton(card, ctx);
@@ -781,7 +829,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
           { class: 'd-head' },
           c.status !== 'unknown' &&
             h('span', { class: `chip st st-${c.status}` }, STATUS_LABEL[c.status]),
-          h('span', { class: 'chip' }, 'constraint'),
+          h('span', { class: 'chip' }, t('viewer.d.chip.constraint')),
           pending,
           h('h2', null, card?.title ?? constraint.title),
         ),
@@ -791,18 +839,18 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
         write && h('div', { class: 'd-actions' }, write),
         subagentsSection(ctx, constraint.subagents, card?.title ?? constraint.title),
         section(
-          'Scope',
+          t('viewer.d.scope'),
           scope
             ? h(
                 'button',
                 {
                   class: 'link',
-                  title: 'Select this block in the tree',
+                  title: t('viewer.d.selectInTree'),
                   onclick: () => ctx.select(scope.key),
                 },
                 scope.title,
               )
-            : h('span', null, 'The whole run'),
+            : h('span', null, t('viewer.d.wholeRun')),
         ),
         card?.sections.map((s) =>
           section(
@@ -812,7 +860,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
           ),
         ),
         historySection(ctx, key),
-        actionList(ctx, constraint.direct, `Actions (${constraint.direct.length})`),
+        actionList(ctx, constraint.direct, t('viewer.d.actionsN', { n: constraint.direct.length })),
       ),
     );
     return;
@@ -830,11 +878,11 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
       path.length > 0 &&
         h(
           'nav',
-          { class: 'd-path', 'aria-label': 'Ancestors' },
+          { class: 'd-path', 'aria-label': t('viewer.d.ancestors') },
           path.map((k) =>
             h(
               'button',
-              { class: 'link', title: 'Select this parent block', onclick: () => ctx.select(k) },
+              { class: 'link', title: t('viewer.d.selectParent'), onclick: () => ctx.select(k) },
               model.goals.get(k)!.title,
             ),
           ),
@@ -844,7 +892,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
         { class: 'd-head' },
         h('span', { class: `chip st st-${g.status}` }, STATUS_LABEL[g.status]),
         g.kind !== 'goal' && h('span', { class: 'chip' }, g.kind),
-        g.track === 'side' && h('span', { class: 'chip' }, 'side work'),
+        g.track === 'side' && h('span', { class: 'chip' }, t('viewer.d.chip.side')),
         pending,
         h('h2', null, card?.title ?? node.title),
       ),
@@ -860,11 +908,11 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
               'button',
               {
                 class: 'button small',
-                title: 'Show only this block and what is inside it (double-click or F)',
+                title: t('viewer.d.focusTitle'),
                 onclick: () => ctx.focus(key),
               },
               icon('move-diagonal'),
-              'Focus on this block',
+              t('viewer.d.focus'),
             ),
           write,
         ),
@@ -881,7 +929,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
       !written &&
         g.versions.length > 0 &&
         section(
-          'Versions',
+          t('viewer.d.versions'),
           h(
             'ol',
             { class: 'versions' },
@@ -903,7 +951,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
       card &&
         card.versions.length > 1 &&
         section(
-          'Versions',
+          t('viewer.d.versions'),
           h(
             'ol',
             { class: 'versions' },
@@ -915,7 +963,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
       !written &&
         g.requirements.length > 0 &&
         section(
-          'Requirements',
+          t('viewer.d.requirements'),
           h(
             'ul',
             null,
@@ -925,7 +973,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
       !written &&
         (g.parameters?.length ?? 0) > 0 &&
         section(
-          'Limits',
+          t('viewer.d.limits'),
           h(
             'ul',
             null,
@@ -934,7 +982,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
         ),
       g.incidents.length > 0 &&
         section(
-          'Incidents',
+          t('viewer.d.incidents'),
           h(
             'ul',
             { class: 'incidents' },
@@ -949,7 +997,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
                     'button',
                     {
                       class: 'action-ref',
-                      title: `Show action #${at}, where this happened`,
+                      title: t('viewer.d.happenedTitle', { n: at }),
                       onclick: () => ctx.openAction(at),
                     },
                     `#${at}`,
@@ -961,7 +1009,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
       !written &&
         g.skippedSteps.length > 0 &&
         section(
-          'Skipped steps',
+          t('viewer.d.skipped'),
           h(
             'ul',
             null,
@@ -970,7 +1018,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
         ),
       scoped.length > 0 &&
         section(
-          'Constraints',
+          t('viewer.d.constraints'),
           h(
             'ul',
             { class: 'plain' },
@@ -982,7 +1030,7 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
                   'button',
                   {
                     class: `pill st-${c.constraint.status}`,
-                    title: 'Show this constraint',
+                    title: t('viewer.d.showConstraint'),
                     onclick: () => ctx.select(c.key),
                   },
                   c.title,
@@ -992,12 +1040,12 @@ export function renderDetail(container: HTMLElement, ctx: DetailContext) {
           ),
         ),
       historySection(ctx, key),
-      actionList(ctx, node.direct, `Actions (${node.direct.length})`),
+      actionList(ctx, node.direct, t('viewer.d.actionsN', { n: node.direct.length })),
       all.length > node.direct.length &&
         h(
           'p',
           { class: 'muted' },
-          `${plural(all.length - node.direct.length, 'more action')} in sub-goals.`,
+          tp('viewer.d.moreInSubOne', 'viewer.d.moreInSubOther', all.length - node.direct.length),
         ),
     ),
   );
@@ -1029,7 +1077,31 @@ function modeButton(label: string, title: string, onToggle: (raw: boolean) => vo
   return btn;
 }
 
-function payloadView(payload: TraceEvent['payload'], label = 'Payload'): Child {
+const eventKind = (kind: string) =>
+  (
+    ({
+      'user-message': t('viewer.d.kind.user-message'),
+      'assistant-message': t('viewer.d.kind.assistant-message'),
+      reasoning: t('viewer.d.kind.reasoning'),
+      'tool-call': t('viewer.d.kind.tool-call'),
+      'tool-result': t('viewer.d.kind.tool-result'),
+      'agent-spawned': t('viewer.d.kind.agent-spawned'),
+      'agent-finished': t('viewer.d.kind.agent-finished'),
+      unknown: t('viewer.d.kind.unknown'),
+    }) as Record<string, string>
+  )[kind] ?? kind;
+
+const actionKind = (kind: string) =>
+  (
+    ({
+      user: t('viewer.d.akind.user'),
+      assistant: t('viewer.d.akind.assistant'),
+      tool: t('viewer.d.akind.tool'),
+      agent: t('viewer.d.akind.agent'),
+    }) as Record<string, string>
+  )[kind] ?? kind;
+
+function payloadView(payload: TraceEvent['payload'], label = t('viewer.d.payload')): Child {
   if (payload === undefined) return null;
   return h(
     'details',
@@ -1059,7 +1131,7 @@ export function eventView(event: TraceEvent, pairedSubagent = false): HTMLElemen
     if (text) renderBody();
     const toggle =
       text &&
-      modeButton('Raw', 'Switch between rendered Markdown and raw source', (on) => {
+      modeButton(t('viewer.d.raw'), t('viewer.d.rawSourceTitle'), (on) => {
         raw = on;
         renderBody();
       });
@@ -1069,7 +1141,7 @@ export function eventView(event: TraceEvent, pairedSubagent = false): HTMLElemen
       h(
         'div',
         { class: 'ev-head' },
-        h('span', { class: 'chip' }, event.kind),
+        h('span', { class: 'chip' }, eventKind(event.kind)),
         agent,
         time,
         toggle && h('span', { class: 'grow' }),
@@ -1082,14 +1154,14 @@ export function eventView(event: TraceEvent, pairedSubagent = false): HTMLElemen
           {
             type: 'button',
             class: 'link',
-            title: 'Show the full message instead of the shortened one',
+            title: t('viewer.d.fullMessageTitle'),
             onclick: (e: Event) => {
               full = true;
               renderBody();
               (e.currentTarget as HTMLElement).remove();
             },
           },
-          `Show all ${text.length.toLocaleString()} characters`,
+          t('viewer.d.showAll', { n: num(text.length) }),
         ),
       payloadView(event.payload),
     );
@@ -1113,7 +1185,7 @@ export function eventView(event: TraceEvent, pairedSubagent = false): HTMLElemen
     if (primary) renderBody();
     const toggle =
       prose &&
-      modeButton('Raw', 'Switch between rendered Markdown and raw source', (on) => {
+      modeButton(t('viewer.d.raw'), t('viewer.d.rawSourceTitle'), (on) => {
         raw = on;
         renderBody();
       });
@@ -1123,7 +1195,7 @@ export function eventView(event: TraceEvent, pairedSubagent = false): HTMLElemen
       h(
         'div',
         { class: 'ev-head' },
-        h('span', { class: 'chip' }, 'tool-call'),
+        h('span', { class: 'chip' }, eventKind('tool-call')),
         info.name && h('span', { class: 'chip ev-tool' }, info.name),
         info.badge && h('span', { class: 'chip' }, info.badge),
         agent,
@@ -1139,16 +1211,16 @@ export function eventView(event: TraceEvent, pairedSubagent = false): HTMLElemen
           {
             type: 'button',
             class: 'link',
-            title: 'Show the full input instead of the shortened one',
+            title: t('viewer.d.fullInputTitle'),
             onclick: (e: Event) => {
               full = true;
               renderBody();
               (e.currentTarget as HTMLElement).remove();
             },
           },
-          `Show all ${primary.length.toLocaleString()} characters`,
+          t('viewer.d.showAll', { n: num(primary.length) }),
         ),
-      payloadView(event.payload, 'Input payload'),
+      payloadView(event.payload, t('viewer.d.inputPayload')),
     );
   }
 
@@ -1169,18 +1241,18 @@ export function eventView(event: TraceEvent, pairedSubagent = false): HTMLElemen
     let toggle: HTMLElement | false = false;
     if (res.canToggleMarkdown) {
       if (res.renderMarkdown) {
-        toggle = modeButton('Raw', 'Switch between rendered Markdown and raw output', (on) => {
+        toggle = modeButton(t('viewer.d.raw'), t('viewer.d.rawOutputTitle'), (on) => {
           mode = on ? 'raw' : 'md';
           renderBody();
         });
       } else {
-        toggle = modeButton('Markdown', 'Render this tool output as Markdown', (on) => {
+        toggle = modeButton(t('viewer.d.markdownMode'), t('viewer.d.mdOutputTitle'), (on) => {
           mode = on ? 'md' : 'text';
           renderBody();
         });
       }
     } else if (res.unwrapped) {
-      toggle = modeButton('Raw', 'Show the raw JSON wrapper instead of extracted stdout', (on) => {
+      toggle = modeButton(t('viewer.d.raw'), t('viewer.d.rawJsonTitle'), (on) => {
         mode = on ? 'raw' : 'text';
         renderBody();
       });
@@ -1193,8 +1265,8 @@ export function eventView(event: TraceEvent, pairedSubagent = false): HTMLElemen
       h(
         'div',
         { class: 'ev-head' },
-        h('span', { class: 'chip' }, 'tool-result'),
-        res.isError && h('span', { class: 'chip ev-err' }, 'error'),
+        h('span', { class: 'chip' }, eventKind('tool-result')),
+        res.isError && h('span', { class: 'chip ev-err' }, t('viewer.d.chip.error')),
         agent,
         time,
         res.header && h('span', { class: 'muted small' }, `· ${res.header}`),
@@ -1208,14 +1280,14 @@ export function eventView(event: TraceEvent, pairedSubagent = false): HTMLElemen
           {
             type: 'button',
             class: 'link',
-            title: 'Show the full output instead of the shortened one',
+            title: t('viewer.d.fullOutputTitle'),
             onclick: (e: Event) => {
               full = true;
               renderBody();
               (e.currentTarget as HTMLElement).remove();
             },
           },
-          `Show all ${totalLen.toLocaleString()} characters`,
+          t('viewer.d.showAll', { n: num(totalLen) }),
         ),
       payloadView(event.payload),
     );
@@ -1227,7 +1299,13 @@ export function eventView(event: TraceEvent, pairedSubagent = false): HTMLElemen
   return h(
     'li',
     { class: `ev ${event.kind}` },
-    h('div', { class: 'ev-head' }, h('span', { class: 'chip' }, event.kind), agent, time),
+    h(
+      'div',
+      { class: 'ev-head' },
+      h('span', { class: 'chip' }, eventKind(event.kind)),
+      agent,
+      time,
+    ),
     text && body,
     long &&
       h(
@@ -1235,13 +1313,13 @@ export function eventView(event: TraceEvent, pairedSubagent = false): HTMLElemen
         {
           type: 'button',
           class: 'link',
-          title: 'Show the full text instead of the shortened one',
+          title: t('viewer.d.fullTextTitle'),
           onclick: (e: Event) => {
             body.textContent = text;
             (e.currentTarget as HTMLElement).remove();
           },
         },
-        `Show all ${text.length.toLocaleString()} characters`,
+        t('viewer.d.showAll', { n: num(text.length) }),
       ),
     payloadView(event.payload),
   );
@@ -1273,8 +1351,12 @@ export function showAction(
   index: number,
   owner: string | undefined,
 ) {
-  const body = h('div', { class: 'action-detail' }, h('p', { class: 'muted' }, 'Loading…'));
-  modal(body, { title: `Action #${index}`, wide: true });
+  const body = h(
+    'div',
+    { class: 'action-detail' },
+    h('p', { class: 'muted' }, t('viewer.d.loading')),
+  );
+  modal(body, { title: t('viewer.d.actionTitle', { n: index }), wide: true });
   load().then(
     (detail) => {
       const { action, events } = detail;
@@ -1284,9 +1366,9 @@ export function showAction(
         h(
           'div',
           { class: 'ev-summary' },
-          h('span', { class: `chip a-kind ${action.kind}` }, action.kind),
+          h('span', { class: `chip a-kind ${action.kind}` }, actionKind(action.kind)),
           action.startedAt && h('span', { class: 'muted' }, stamp(action.startedAt)),
-          owner && h('span', { class: 'muted' }, `in ${owner}`),
+          owner && h('span', { class: 'muted' }, t('viewer.d.inOwner', { owner })),
         ),
         !isProse &&
           action.description &&
@@ -1303,7 +1385,7 @@ export function showAction(
               isProse &&
                 action.description &&
                 h('div', { class: 'ev-fallback-md' }, markdown(action.description)),
-              h('p', { class: 'muted' }, 'The events of this action are not included.'),
+              h('p', { class: 'muted' }, t('viewer.d.noEvents')),
             ],
       );
     },

@@ -8,6 +8,7 @@ import {
 import { api } from '../api.js';
 import { h, modal, relative, replace, stamp, toast } from '../dom.js';
 import { icon } from '../icons.js';
+import { t } from '../i18n.js';
 import { targetSelect } from './ssh.js';
 import { basename } from './start.js';
 
@@ -43,7 +44,7 @@ export function pathField(
     type: 'text',
     class: 'path-input',
     placeholder: options.placeholder ?? '~/.claude/projects/…/session.jsonl',
-    'aria-label': options.label ?? 'Session file path',
+    'aria-label': options.label ?? t('sessions.add.pathLabel'),
     spellcheck: 'false',
     autocomplete: 'off',
     role: 'combobox',
@@ -77,7 +78,7 @@ export function pathField(
 
   const waiting = (host: string | undefined) => {
     wait.hidden = !host;
-    wait.title = host ? `Reading the folders on ${host}…` : '';
+    wait.title = host ? t('sessions.add.reading', { host }) : '';
   };
 
   const close = () => {
@@ -134,7 +135,7 @@ export function pathField(
             ),
         ),
       ),
-      more && h('li', { class: 'path-more' }, 'More entries; keep typing to narrow them'),
+      more && h('li', { class: 'path-more' }, t('sessions.add.more')),
     );
     input.setAttribute('aria-expanded', 'true');
     addEventListener('resize', place);
@@ -220,11 +221,9 @@ export function pathField(
   };
 }
 
-const LOCAL_HELP =
-  'Start with ~/ for your home folder. Folders and .jsonl files are suggested as you type; ↑ ↓ choose one and Tab or Enter fills it in.';
+const localHelp = () => t('sessions.add.localHelp');
 
-const remoteHelp = (host: string) =>
-  `The path is on ${host}; start with ~/ for its home folder. The log and the child-agent logs beside it are copied to this computer and converted here, and each rescan of ${host} copies what was added.`;
+const remoteHelp = (host: string) => t('sessions.add.remoteHelp', { host });
 
 /**
  * Adds one session log by its path, without scanning anything else. TraceMetis reads a log on
@@ -232,14 +231,14 @@ const remoteHelp = (host: string) =>
  * copied first. `added` runs with the converted session.
  */
 export function addSession(added: (entry: SessionEntry) => void) {
-  const help = h('p', { class: 'muted small' }, LOCAL_HELP);
+  const help = h('p', { class: 'muted small' }, localHelp());
   const showHelp = (error?: string) => {
     const host = where.value;
     help.classList.toggle('warn', !!error);
-    help.textContent = error ?? (host ? remoteHelp(host) : LOCAL_HELP);
+    help.textContent = error ?? (host ? remoteHelp(host) : localHelp());
   };
   const where = targetSelect({
-    label: 'Where the session log is',
+    label: t('sessions.add.where'),
     onchange: () => {
       showHelp();
       field.refresh();
@@ -249,8 +248,8 @@ export function addSession(added: (entry: SessionEntry) => void) {
   const path = field.input;
   const format = h(
     'select',
-    { 'aria-label': 'Agent of the session', title: 'Which agent wrote the log' },
-    h('option', { value: '' }, 'Auto Detect'),
+    { 'aria-label': t('sessions.add.agentLabel'), title: t('sessions.add.agentTitle') },
+    h('option', { value: '' }, t('sessions.add.autoDetect')),
     AGENT_FORMATS.map((f) => h('option', { value: f }, AGENT_NAMES[f])),
   );
   const submit = h(
@@ -258,9 +257,9 @@ export function addSession(added: (entry: SessionEntry) => void) {
     {
       type: 'submit',
       class: 'button primary wide',
-      title: 'Add the session log at this path and convert it; no model is called',
+      title: t('sessions.add.submitTitle'),
     },
-    'Add session',
+    t('sessions.add.submit'),
   );
 
   async function importPath() {
@@ -275,7 +274,9 @@ export function addSession(added: (entry: SessionEntry) => void) {
     replace(
       submit,
       h('span', { class: 'spinner' }),
-      host ? `Copying ${basename(file)} from ${host}…` : `Converting ${basename(file)}…`,
+      host
+        ? t('sessions.add.copying', { file: basename(file), host })
+        : t('sessions.add.converting', { file: basename(file) }),
     );
     try {
       const entry = await api.post<SessionEntry>('/api/sessions/import', {
@@ -285,13 +286,17 @@ export function addSession(added: (entry: SessionEntry) => void) {
       });
       dialog.close();
       toast(
-        `Added “${entry.title ?? basename(entry.path)}”` +
-          (entry.remote ? ` from ${entry.remote.target}` : ''),
+        entry.remote
+          ? t('sessions.add.addedFrom', {
+              title: entry.title ?? basename(entry.path),
+              host: entry.remote.target,
+            })
+          : t('sessions.add.added', { title: entry.title ?? basename(entry.path) }),
       );
       added(entry);
     } catch (error) {
       path.disabled = where.disabled = format.disabled = submit.disabled = false;
-      replace(submit, 'Add session');
+      replace(submit, t('sessions.add.submit'));
       toast((error as Error).message, 'error');
     }
   }
@@ -310,7 +315,7 @@ export function addSession(added: (entry: SessionEntry) => void) {
       help,
       submit,
     ),
-    { title: 'Add a session file', className: 'add-session-dialog', onClose: field.close },
+    { title: t('sessions.add.title'), className: 'add-session-dialog', onClose: field.close },
   );
   path.focus();
 }

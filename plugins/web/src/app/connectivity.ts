@@ -1,12 +1,12 @@
 import {
-  STAGE_NAMES,
   type AgentChoices,
   type AgentTestEntry,
   type AgentTestResult,
 } from '../shared/protocol.js';
-import { SHORT, clientName } from './agents.js';
+import { STAGES, clientName, stageName, stageShort } from './agents.js';
 import { api } from './api.js';
-import { compact, h, modal, plural, replace } from './dom.js';
+import { compact, h, modal, replace } from './dom.js';
+import { t, tp } from './i18n.js';
 
 /** The agents and models a test of `agents`, else of the saved settings, would ask; no model is called. */
 export const planAgentTest = (agents?: AgentChoices) =>
@@ -24,13 +24,13 @@ function state(e: AgentTestEntry, running: boolean): HTMLElement {
     return h(
       'span',
       { class: 'agent-test-state' },
-      running ? [h('span', { class: 'spinner' }), 'Asking…'] : 'Not tested yet',
+      running ? [h('span', { class: 'spinner' }), t('shell.test.asking')] : t('shell.test.notYet'),
     );
   return h(
     'span',
     { class: `agent-test-state ${o.ok ? 'ok' : 'down'}` },
     h('span', { class: `light ${o.ok ? 'ok' : 'down'}` }),
-    o.ok ? `Answered in ${seconds(o.elapsedMs)}` : 'No answer',
+    o.ok ? t('shell.test.answeredIn', { time: seconds(o.elapsedMs) }) : t('shell.test.noAnswer'),
   );
 }
 
@@ -43,7 +43,10 @@ export function agentTestList(entries: readonly AgentTestEntry[], running = fals
       const o = e.outcome;
       const tokens =
         o?.inputTokens !== undefined && o.outputTokens !== undefined
-          ? `${compact(o.inputTokens)} input / ${compact(o.outputTokens)} output tokens`
+          ? t('shell.test.tokens', {
+              input: compact(o.inputTokens),
+              output: compact(o.outputTokens),
+            })
           : '';
       return h(
         'li',
@@ -54,29 +57,34 @@ export function agentTestList(entries: readonly AgentTestEntry[], running = fals
           h(
             'span',
             { class: 'agent-test-name' },
-            h('b', null, `${clientName(e.client)} · ${e.model ?? 'default model'}`),
+            h('b', null, `${clientName(e.client)} · ${e.model ?? t('shell.agents.defaultModel')}`),
             e.provider
-              ? h('span', { class: 'muted' }, ` via ${e.provider}`)
-              : h('span', { class: 'muted' }, ' with its own login'),
+              ? h('span', { class: 'muted' }, t('shell.test.via', { provider: e.provider }))
+              : h('span', { class: 'muted' }, t('shell.test.ownLogin')),
           ),
           state(e, running),
         ),
         h(
           'div',
-          { class: 'agent-test-stages', title: e.stages.map((s) => STAGE_NAMES[s]).join(', ') },
-          e.stages.length === Object.keys(STAGE_NAMES).length
-            ? 'All stages'
-            : e.stages.map((s) => SHORT[s]).join(', '),
+          {
+            class: 'agent-test-stages',
+            title: e.stages.map(stageName).join(t('shell.listSeparator')),
+          },
+          e.stages.length === STAGES.length
+            ? t('shell.agents.allStages')
+            : e.stages.map(stageShort).join(t('shell.listSeparator')),
         ),
         o?.ok &&
           h(
             'div',
             { class: 'agent-test-reply' },
-            `Replied “${o.reply}”`,
-            o.reportedModel && ` · reported model ${o.reportedModel}`,
+            t('shell.test.replied', { reply: o.reply }),
+            o.reportedModel && t('shell.test.reportedModel', { model: o.reportedModel }),
             tokens && ` · ${tokens}`,
           ),
-        o && !o.ok && h('div', { class: 'agent-test-error' }, o.error ?? 'The call failed.'),
+        o &&
+          !o.ok &&
+          h('div', { class: 'agent-test-error' }, o.error ?? t('shell.test.callFailed')),
       );
     }),
   );
@@ -91,9 +99,9 @@ export function agentTestSummary(entries: readonly AgentTestEntry[]): HTMLElemen
     { class: `agent-test-summary ${all ? 'ok' : 'down'}` },
     all
       ? entries.length === 1
-        ? 'It answered: analyses can use it.'
-        : `All ${entries.length} answered: analyses can use them.`
-      : `${answered} of ${plural(entries.length, 'agent and model', 'agents and models')} answered. An analysis whose stages use one that did not would fail.`,
+        ? t('shell.test.oneAnswered')
+        : t('shell.test.allAnswered', { n: entries.length })
+      : tp('shell.test.someAnsweredOne', 'shell.test.someAnswered', entries.length, { answered }),
   );
 }
 
@@ -102,38 +110,38 @@ export function agentTestSummary(entries: readonly AgentTestEntry[]): HTMLElemen
  * and asks them only once confirmed.
  */
 export function availabilityTest() {
-  const list = h('div', { class: 'agent-test-list' }, h('p', { class: 'muted' }, 'Loading…'));
+  const list = h(
+    'div',
+    { class: 'agent-test-list' },
+    h('p', { class: 'muted' }, t('shell.loading')),
+  );
   const outcome = h('div');
   const run = h(
     'button',
     {
       class: 'button primary',
       disabled: true,
-      title: 'Send each agent and model above a short message now',
+      title: t('shell.test.runTitle'),
     },
-    'Run test',
+    t('shell.test.run'),
   );
   const cancel = h(
     'button',
-    { class: 'button quiet', title: 'Close without sending anything' },
-    'Cancel',
+    { class: 'button quiet', title: t('shell.test.cancelTitle') },
+    t('shell.cancel'),
   );
   let entries: readonly AgentTestEntry[] = [];
   const dialog = modal(
     h(
       'div',
       { class: 'agent-test-body' },
-      h(
-        'p',
-        { class: 'scope-intro' },
-        'TraceMetis will send each agent and model chosen in your settings a short message, to check that it answers. This uses a very small number of tokens.',
-      ),
-      h('h3', { class: 'agent-test-heading' }, 'Agents and models to test'),
+      h('p', { class: 'scope-intro' }, t('shell.test.intro')),
+      h('h3', { class: 'agent-test-heading' }, t('shell.test.heading')),
       list,
       outcome,
       h('div', { class: 'modal-actions' }, cancel, run),
     ),
-    { title: 'Availability test' },
+    { title: t('shell.test.title') },
   );
   cancel.addEventListener('click', () => dialog.close());
   void planAgentTest().then(
@@ -146,7 +154,7 @@ export function availabilityTest() {
   );
   run.addEventListener('click', () => {
     run.disabled = true;
-    replace(run, h('span', { class: 'spinner' }), 'Testing…');
+    replace(run, h('span', { class: 'spinner' }), t('shell.test.testing'));
     replace(list, agentTestList(entries, true));
     outcome.replaceChildren();
     void runAgentTest()
@@ -163,9 +171,9 @@ export function availabilityTest() {
       )
       .finally(() => {
         run.disabled = false;
-        replace(run, 'Run again');
-        cancel.textContent = 'Close';
-        cancel.title = 'Close the test';
+        replace(run, t('shell.test.runAgain'));
+        cancel.textContent = t('common.close');
+        cancel.title = t('shell.test.closeTitle');
       });
   });
 }
