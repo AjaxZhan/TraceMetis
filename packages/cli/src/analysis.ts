@@ -53,7 +53,7 @@ The log is copied first and analyzed as it was. --watch instead follows a log th
 being written and adds batches as it grows; Ctrl+C stops watching and keeps the progress.
 Run --resume --finish once the agent has ended to complete the tree and its detail cards.
 
-While it runs, the tree is shown in the browser: a running "tracemetis serve" lists it, or a
+While it runs, the tree is shown in the browser: a running "tracemetis web" lists it, or a
 temporary viewer starts and prints its address. --no-serve turns this off.
 Each stage (label: group actions into goals, organize, name, present: detail cards) runs on
 the agent, provider, model and thinking effort chosen for it with the --<stage>_ flags, else

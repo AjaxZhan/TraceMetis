@@ -6,7 +6,7 @@ export interface CliOutput {
 const HELP = `TraceMetis — make sense of every agent run.
 
 Usage: tracemetis [--help | --version]
-       tracemetis serve [--port 8765] [--open]
+       tracemetis web [--port 8765] [--open]
          Start the local web app: find sessions, run analyses, watch trees grow, edit settings.
        tracemetis sessions list | scan | import <file.jsonl> [--format <format>]
        tracemetis config <key> [<value>]
@@ -53,8 +53,8 @@ export function runCli(
       }),
     );
   }
-  if (args[0] === 'serve') {
-    return import('./service.js').then(({ runServe }) => runServe(args.slice(1), output, version));
+  if (args[0] === 'web') {
+    return import('./service.js').then(({ runWeb }) => runWeb(args.slice(1), output, version));
   }
   if (args[0] === 'sessions') {
     return import('./commands.js').then(({ runSessions }) => runSessions(args.slice(1), output));

@@ -177,7 +177,7 @@ one-shot read.
 
 ## Web app and offline pages
 
-`@tracemetis/web` serves the local web app (`tracemetis serve`), the temporary viewer
+`@tracemetis/web` serves the local web app (`tracemetis web`), the temporary viewer
 that `analyze` opens, and offline pages. Its `tracemetis.web-export` exporter plugin
 has an explicit `store` dependency and renders validated `SessionView` inputs, with
 their timeline frames, without reading source paths or invoking a model. The CLI

@@ -1,7 +1,7 @@
 # @tracemetis/web
 
 The local web app, the live goal-tree viewer and the static page exporter. One browser
-bundle serves all three surfaces: the service app at `tracemetis serve`, the temporary
+bundle serves all three surfaces: the web app at `tracemetis web`, the temporary
 viewer that `tracemetis analyze` opens, and the offline page from `tracemetis export`.
 
 The package depends only on `core` and `plugin-sdk`. It owns no files: the CLI's
@@ -11,8 +11,8 @@ package serves it. That keeps the scan, the analysis runs and `~/.tracemetis` in
 ## Using it
 
 ```sh
-tracemetis serve            # prints the address; Ctrl+C stops the service
-tracemetis serve --open     # also opens the browser
+tracemetis web            # prints the address; Ctrl+C stops the web app
+tracemetis web --open     # also opens the browser
 ```
 
 | Page     | What it does                                                                                                                                         |
@@ -303,7 +303,7 @@ The service is for one person on one computer.
   for an `HttpOnly`, `SameSite=Strict` cookie named after the port; `Authorization: Bearer`
   works for scripts. The token is kept in `<work>/web-token` (mode 0600, as is `service.json`),
   so the printed address and open pages keep working when the service restarts;
-  `tracemetis serve --rotate-token` replaces it. A page whose token the service turns down
+  `tracemetis web --rotate-token` replaces it. A page whose token the service turns down
   (401) says its access expired and asks to open the address from the terminal again, and
   reconnects once that address is open in the browser; a service that does not answer is
   shown as disconnected and retried.
