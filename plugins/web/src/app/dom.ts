@@ -138,8 +138,14 @@ export function modal(
   dialog.addEventListener('cancel', (event) => {
     if (options.canClose?.() === false) event.preventDefault();
   });
+  // A press that began inside, such as on a list that hides on mousedown, may end on the backdrop.
+  let pressedBeside = false;
+  dialog.addEventListener('pointerdown', (event) => {
+    pressedBeside = event.target === dialog;
+  });
   dialog.addEventListener('click', (event) => {
-    if (event.target === dialog) request();
+    if (event.target === dialog && pressedBeside) request();
+    pressedBeside = false;
   });
   document.body.appendChild(dialog);
   dialog.showModal();
