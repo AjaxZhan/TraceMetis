@@ -7772,3 +7772,106 @@ body.static .page.page-analysis {
   color: var(--subagent-text);
   border-color: var(--subagent-border);
 }
+
+/* The first-visit guide: a ring around one control, the page dimmed around it, and a card */
+
+.tour {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+}
+
+.tour.centered {
+  background: var(--backdrop);
+  backdrop-filter: var(--backdrop-blur);
+}
+
+.tour-ring {
+  position: fixed;
+  border: 2px solid var(--accent);
+  border-radius: 10px;
+  box-shadow:
+    0 0 0 3px var(--surface),
+    0 0 0 100vmax var(--backdrop);
+  pointer-events: none;
+  transition:
+    left 0.22s var(--ease),
+    top 0.22s var(--ease),
+    width 0.22s var(--ease),
+    height 0.22s var(--ease);
+}
+
+.tour-ring::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border: 2px solid var(--accent);
+  border-radius: 13px;
+  animation: tour-pulse 1.6s var(--ease) infinite;
+}
+
+@keyframes tour-pulse {
+  from {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.08);
+  }
+}
+
+.tour-card {
+  position: fixed;
+  width: min(340px, calc(100vw - 24px));
+  padding: 14px 16px 12px;
+  border: 1px solid var(--modal-border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  transition:
+    left 0.22s var(--ease),
+    top 0.22s var(--ease);
+}
+
+.tour-count {
+  color: var(--accent-text);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.tour-card h2 {
+  margin: 2px 0 6px;
+  font-size: 15px;
+}
+
+.tour-text {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.tour-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tour-skip {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tour-ring,
+  .tour-card {
+    transition: none;
+  }
+
+  .tour-ring::after {
+    animation: none;
+  }
+}
