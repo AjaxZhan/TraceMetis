@@ -31,6 +31,13 @@ by itself half a second after the last edit, and the bottom bar says when it is 
 that is not valid is marked and holds the save back. Closing Settings saves what waits, and
 asks first only when a change cannot be saved.
 
+The first visit to Home, to Sessions once a scan has ended, and to Analyses once it lists an
+analysis each walks through the page's important controls: a ring around one control and a
+card that says what it does, with Next, Back and Skip (Esc). The guides finished or skipped
+are kept in `<work-dir>/guides.json` (`PUT /api/guides` with `{ "seen": [...] }`), so another
+browser does not show them again; **Show the guide again** under the session sources on Home
+clears the list and replays them all.
+
 Home lists the agents analyses can run on and the providers in the configuration file, each
 with a light: green when the agent is logged in or the provider answers, red when not, hollow
 when the agent is not installed. Pi and CodeBuddy have no login check. An agent that is not

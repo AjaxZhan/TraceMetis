@@ -10,6 +10,7 @@ import { h, plural, relative, replace, stamp, toast } from '../dom.js';
 import { agentStrip, totalActions } from '../agents.js';
 import { icon } from '../icons.js';
 import { FORMAT_LOGOS, logo } from '../logos.js';
+import { offerTour, stopTour, type TourStep } from '../tour.js';
 import {
   active,
   analysisButtons,
@@ -89,6 +90,17 @@ export const analysesPage: Page = (container, ctx, session) => {
     icon('robot'),
     'Subagents',
   );
+  const analyzeLink =
+    ctx.state.mode === 'service' &&
+    h(
+      'a',
+      {
+        class: 'button',
+        href: '#/sessions',
+        title: 'Go to Sessions to choose sessions and start an analysis',
+      },
+      'Analyze sessions',
+    );
   container.append(
     h(
       'div',
@@ -106,16 +118,7 @@ export const analysesPage: Page = (container, ctx, session) => {
         ),
       h('span', { class: 'grow' }),
       subagentToggle,
-      ctx.state.mode === 'service' &&
-        h(
-          'a',
-          {
-            class: 'button',
-            href: '#/sessions',
-            title: 'Go to Sessions to choose sessions and start an analysis',
-          },
-          'Analyze sessions',
-        ),
+      analyzeLink,
     ),
     filters,
     list,
@@ -346,18 +349,56 @@ export const analysesPage: Page = (container, ctx, session) => {
       const key = s.session ?? s.source ?? s.id;
       (blocks.get(key) ?? blocks.set(key, []).get(key)!).push(s);
     }
-    if (session) {
-      list.replaceChildren(...[...blocks.values()].map(block));
-      return;
+    if (session) list.replaceChildren(...[...blocks.values()].map(block));
+    else {
+      // The blocks are grouped by project as on Sessions, in the order of their latest analysis.
+      const groups = new Map<string, AnalysisSummary[][]>();
+      for (const items of blocks.values()) {
+        const key = projectOf(items[0]!);
+        (groups.get(key) ?? groups.set(key, []).get(key)!).push(items);
+      }
+      list.replaceChildren(...[...groups].map(([key, items]) => group(key, items)));
     }
-    // The blocks are grouped by project as on Sessions, in the order of their latest analysis.
-    const groups = new Map<string, AnalysisSummary[][]>();
-    for (const items of blocks.values()) {
-      const key = projectOf(items[0]!);
-      (groups.get(key) ?? groups.set(key, []).get(key)!).push(items);
-    }
-    list.replaceChildren(...[...groups].map(([key, items]) => group(key, items)));
+    if (list.querySelector('.analysis-row')) offerTour(ctx, 'analyses', tourSteps);
   };
+  const first = (selector: string) => list.querySelector(`.analysis-row ${selector}`);
+  const tourSteps = (): TourStep[] => [
+    {
+      target: () => list.querySelector('.session-block'),
+      title: 'An analysis',
+      text: 'Each row is one analysis of a session, grouped by project like on Sessions. Click it to open the goal tree: the goals the session pursued and how each step served them.',
+    },
+    {
+      target: () => first('.row-progress'),
+      title: 'Progress',
+      text: 'How many of the session’s actions are analyzed, and how many goals were found so far. The row updates by itself while the analysis runs.',
+    },
+    {
+      target: () => first('.row-state'),
+      title: 'State',
+      text: 'Queued, running, complete, stopped or failed. Hover a failed state to read why it stopped.',
+    },
+    {
+      target: () => first('.buttons'),
+      title: 'Actions',
+      text: 'Stop a running analysis and continue it later, export a complete one as a self-contained HTML page, read its log, or delete it.',
+    },
+    {
+      target: () => list.querySelector('.pick-cell'),
+      title: 'Select to delete',
+      text: 'Tick analyses to delete several at once. A running analysis has to be stopped first.',
+    },
+    {
+      target: () => filters,
+      title: 'Search and filter',
+      text: 'Find analyses by title, project, agent or model, or show the ones in one state only.',
+    },
+    {
+      target: () => analyzeLink || undefined,
+      title: 'Analyze more sessions',
+      text: 'Go back to Sessions to choose sessions and start new analyses.',
+    },
+  ];
   /** The project of the session analyzed; a subagent's analysis is in its parent's. */
   const projectOf = (s: AnalysisSummary) => {
     const owner = (s.parentAnalysis && all.find((a) => a.id === s.parentAnalysis)) || s;
@@ -547,5 +588,6 @@ export const analysesPage: Page = (container, ctx, session) => {
     off();
     clearInterval(timer);
     clearTimeout(reload);
+    stopTour('analyses');
   };
 };

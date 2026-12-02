@@ -15,6 +15,7 @@ import { h, modal, plural, relative, replace, stamp, toast } from '../dom.js';
 import { agentAction, healthButton, recheck, recheckAll } from '../health.js';
 import { icon } from '../icons.js';
 import { FORMAT_LOGOS, logo, type LogoName } from '../logos.js';
+import { offerTour, resetTours, startTour, stopTour, type TourStep } from '../tour.js';
 import { addSession } from './add-session.js';
 import { providerRows } from './providers.js';
 import { SOURCES, openSources } from './sources.js';
@@ -352,10 +353,117 @@ export const homePage: Page = (container, ctx) => {
     icon('server'),
     'Scan an SSH host',
   );
+  const importButton = h(
+    'button',
+    {
+      class: 'button hero-ghost',
+      title: 'Add one session log without scanning anything else',
+      onclick: () => addSession(added),
+    },
+    icon('file-text'),
+    'Import a single file',
+  );
   const status = h('div', { class: 'hero-status', 'aria-live': 'polite' });
   const sourceGrid = h('div', { class: 'tiles' });
   const engineList = h('div', { class: 'engine-list' });
   const engineReady = h('p', { class: 'home-lead' });
+  const testButton = h(
+    'button',
+    {
+      type: 'button',
+      class: 'button small home-test',
+      title:
+        'Send the agents and models your settings choose a short message, to check that they answer; uses a very small number of tokens, after you confirm',
+      onclick: () => availabilityTest(),
+    },
+    icon('plug'),
+    'Availability test',
+  );
+  const guideButton = h(
+    'button',
+    {
+      type: 'button',
+      class: 'home-link home-manual',
+      title:
+        'Walk through the important controls of Home again; Sessions and Analyses show theirs again on your next visit',
+      onclick: () => {
+        resetTours(ctx);
+        startTour(ctx, 'home', tourSteps());
+      },
+    },
+    icon('circle-help'),
+    'Show the guide again',
+  );
+  const setup = h(
+    'aside',
+    {
+      class: 'home-side',
+      title: 'Analyses call an agent you are logged in to, or a model provider you add.',
+    },
+    h(
+      'div',
+      { class: 'home-head' },
+      h('h3', null, 'Analysis setup'),
+      h('span', { class: 'grow' }),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'home-link',
+          title:
+            'Check every agent login and provider again; a check reads local logins and asks providers for their models, and spends no tokens',
+          onclick: () => recheckAll(),
+        },
+        icon('refresh-cw'),
+        'Check again',
+      ),
+    ),
+    engineReady,
+    engineList,
+    testButton,
+  );
+
+  const tourSteps = (): TourStep[] => [
+    {
+      title: 'Welcome to TraceMetis',
+      text: 'TraceMetis turns your agents’ session logs into goal trees: what each task set out to do, and how every step served it. This short guide shows where to start.',
+    },
+    {
+      target: () => scanButton,
+      title: 'Scan this computer',
+      text: 'Finds the Claude Code, Codex, Cursor, WorkBuddy, Antigravity and Pi sessions on this computer and converts them here. Nothing is uploaded and no model is called. Sessions opens by itself once some are found.',
+    },
+    {
+      target: () => importButton,
+      title: 'Import a single file',
+      text: 'Add one session log by its path, without scanning anything else.',
+    },
+    {
+      target: () => hostButton,
+      title: 'Scan an SSH host',
+      text: 'Sessions on a server? Copy their logs from a host in your SSH configuration and convert them on this computer.',
+    },
+    {
+      target: () => sourceGrid,
+      title: 'Session sources',
+      text: 'Each tile counts the sessions found for one agent. Click a tile to change the folders a scan reads; View scan scope lists them all.',
+    },
+    {
+      target: () => setup,
+      title: 'Analysis setup',
+      text: 'Analyses call an agent you are logged in to, or a model provider you add. A green light means ready; Install or Log in fixes the others. Availability test checks that they answer, with a few tokens.',
+    },
+    {
+      target: () => document.querySelector('.top-actions [aria-label="Settings"]'),
+      title: 'Settings',
+      text: 'Choose the agents, models, providers and budgets that new analyses use.',
+    },
+    {
+      target: () => guideButton,
+      title: 'Show the guide again',
+      text: 'Sessions and Analyses explain their controls the first time you open them. Click here to see every guide again.',
+    },
+  ];
 
   container.append(
     h(
@@ -373,21 +481,7 @@ export const homePage: Page = (container, ctx) => {
           h('br'),
           'Scanning stays on this computer; a model is called only for the sessions you choose.',
         ),
-        h(
-          'div',
-          { class: 'buttons' },
-          scanButton,
-          h(
-            'button',
-            {
-              class: 'button hero-ghost',
-              title: 'Add one session log without scanning anything else',
-              onclick: () => addSession(added),
-            },
-            icon('file-text'),
-            'Import a single file',
-          ),
-        ),
+        h('div', { class: 'buttons' }, scanButton, importButton),
         h('div', { class: 'hero-alt' }, 'Sessions on a server? ', hostButton),
         status,
       ),
@@ -423,57 +517,9 @@ export const homePage: Page = (container, ctx) => {
           'TraceMetis reads the session logs on this computer and converts them; then you can pick any session to analyze.',
         ),
         sourceGrid,
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'home-link home-manual',
-            title: 'Add one session log by typing its path',
-            onclick: () => addSession(added),
-          },
-          icon('file-text'),
-          'Add a session file manually',
-        ),
+        guideButton,
       ),
-      h(
-        'aside',
-        {
-          class: 'home-side',
-          title: 'Analyses call an agent you are logged in to, or a model provider you add.',
-        },
-        h(
-          'div',
-          { class: 'home-head' },
-          h('h3', null, 'Analysis setup'),
-          h('span', { class: 'grow' }),
-          h(
-            'button',
-            {
-              type: 'button',
-              class: 'home-link',
-              title:
-                'Check every agent login and provider again; a check reads local logins and asks providers for their models, and spends no tokens',
-              onclick: () => recheckAll(),
-            },
-            icon('refresh-cw'),
-            'Check again',
-          ),
-        ),
-        engineReady,
-        engineList,
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'button small home-test',
-            title:
-              'Send the agents and models your settings choose a short message, to check that they answer; uses a very small number of tokens, after you confirm',
-            onclick: () => availabilityTest(),
-          },
-          icon('plug'),
-          'Availability test',
-        ),
-      ),
+      setup,
     ),
   );
 
@@ -651,8 +697,11 @@ export const homePage: Page = (container, ctx) => {
   renderStatus();
   renderEngines();
   void loadConfig();
+  const guide = setTimeout(() => offerTour(ctx, 'home', tourSteps), 400);
   return () => {
     off();
     clearInterval(timer);
+    clearTimeout(guide);
+    stopTour('home');
   };
 };

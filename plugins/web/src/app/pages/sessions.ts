@@ -14,6 +14,7 @@ import type { Page } from '../app.js';
 import { bytes, compact, h, plural, relative, replace, stamp, toast } from '../dom.js';
 import { icon, iconic } from '../icons.js';
 import { FORMAT_LOGOS, logo } from '../logos.js';
+import { offerTour, stopTour, type TourStep } from '../tour.js';
 import { addSession } from './add-session.js';
 import { hostChip, saveScanTarget, savedScanTarget, scanHost, targetSelect } from './ssh.js';
 import {
@@ -468,7 +469,48 @@ export const sessionsPage: Page = (container, ctx) => {
         ),
     );
     renderBar();
+    // The list renders again for every converted session, so the guide waits for the scan.
+    if (!scanBusy(ctx.state.scan)) offerTour(ctx, 'sessions', tourSteps);
   }
+
+  const first = (selector: string) => listBox.querySelector(`tbody:not(.folded) ${selector}`);
+  const tourSteps = (): TourStep[] => [
+    {
+      target: () => listBox.querySelector('[data-tour="analyze"]'),
+      title: 'Analyze a session',
+      text: 'The play button starts an analysis: an agent reads the session and builds its goal tree. You choose the agents and models first, and nothing runs until you confirm. Once a session has an analysis, View opens it and this button turns into Re-analyze.',
+    },
+    {
+      target: () => first('tr:not(.group-row) .c-check input:not(:disabled)')?.closest('td'),
+      title: 'Analyze several at once',
+      text: 'Tick sessions, or a whole directory, and a bar at the bottom analyzes them together and sets how many run at a time.',
+    },
+    {
+      target: () => first('tr.openable .title'),
+      title: 'What a session contains',
+      text: 'Click a session to see the actions it converts to and everything you can do with it.',
+    },
+    {
+      target: () => filters,
+      title: 'Find a session',
+      text: 'Search titles, projects and files, filter by agent, show only sessions written to in the last 10 minutes, or include the ones subagents started. Sessions are grouped by working directory; fold the ones you do not need.',
+    },
+    {
+      target: () => scanButton.parentElement,
+      title: 'Rescan',
+      text: 'Look again for new or grown sessions, on this computer or on an SSH host you pick. Scanning calls no model.',
+    },
+    {
+      target: () => addButton,
+      title: 'Add session',
+      text: 'Add one session log by typing its path.',
+    },
+    {
+      target: () => document.querySelector('nav.tabs [data-page="analyses"]'),
+      title: 'Follow your analyses',
+      text: 'Every analysis you start is listed under Analyses with its progress. Open one to watch its goal tree grow.',
+    },
+  ];
 
   /** Groups in list order, so the directory with the latest session comes first. */
   function groups(list: readonly SessionEntry[]): [string, SessionEntry[]][] {
@@ -726,6 +768,7 @@ export const sessionsPage: Page = (container, ctx) => {
             'button',
             {
               class: count ? 'button small iconic' : 'button small soft iconic',
+              'data-tour': 'analyze',
               onclick: () => confirmStart([s], false),
               title: count
                 ? 'Start another analysis from the beginning; earlier ones are kept'
@@ -852,8 +895,10 @@ export const sessionsPage: Page = (container, ctx) => {
     } else if (event.type === 'analyses') {
       runs = runsBySession(event.analyses);
       if (loaded) renderList();
-    } else if (event.type === 'scan') renderScan();
-    else if (event.type === 'state') {
+    } else if (event.type === 'scan') {
+      renderScan();
+      if (loaded && sessions.length && !scanBusy(event.scan)) offerTour(ctx, 'sessions', tourSteps);
+    } else if (event.type === 'state') {
       renderConsent();
       renderScan();
     }
@@ -867,5 +912,6 @@ export const sessionsPage: Page = (container, ctx) => {
     off();
     clearTimeout(reload);
     clearInterval(timer);
+    stopTour('sessions');
   };
 };
