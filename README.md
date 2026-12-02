@@ -7,7 +7,7 @@
   </picture>
 </h1>
 
-**Reconstruct goal hierarchies from linear coding-agent traces—with evidence cards in an HTML page.<br>Claude Code · Codex · Cursor · WorkBuddy · Antigravity · Pi. Unmodified `.jsonl` logs. Nothing leaves your machine.**
+**Reconstruct goal hierarchies from linear coding-agent traces—with evidence cards in an HTML page.<br>Claude Code · Codex · Cursor · WorkBuddy · Antigravity · Pi**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/tencent/tracemetis/ci.yml?style=flat-square&label=CI)](https://github.com/tencent/tracemetis/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/tracemetis?style=flat-square)](https://www.npmjs.com/package/tracemetis)
@@ -337,8 +337,7 @@ tracemetis/
 ├── docs/
 │   ├── architecture.md     # Data boundaries, stage graph, and node identity invariants
 │   ├── incremental-analysis.md
-│   ├── plugins.md          # Authoring guide for custom sources, checks, and exporters
-│   └── theory/             # Activity theory / HTA (GOAL_THEORY) & perceptual encoding (VISUALIZATION_THEORY)
+│   └── plugins.md          # Authoring guide for custom sources, checks, and exporters
 ├── tests/                  # Deterministic boundary, codec, workbench, SSH, and SDK fixture tests
 └── tooling/                # Workspace dependency rules and locale catalog compiler
 ```
@@ -380,7 +379,7 @@ If any of these fail, that's a bug worth filing.
 
 ## The goal & visual grammar (in one paragraph)
 
-Drawing on Leont'ev's three-tier activity model (_activity → goal → operation_), Hierarchical Task Analysis, and human event-segmentation research ([`GOAL_THEORY.md`](docs/theory/GOAL_THEORY.md)), a trace candidate earns a tree node only when it satisfies five operational criteria: a **completable result state**, **single completion**, **behavioral evidence**, an **independent outcome**, and **non-triviality** relative to its parent. Operations, requirements (`requires`), standing rules (`constraints`), unexecuted skill stages (`skipped`), and one-off errors (`incidents`) stay in structured fields rather than cluttering the hierarchy; sibling **parts**, failed **attempts**, and iterative **rounds** share one uniform schema of node status plus reasoned precedence edges. On screen ([`VISUALIZATION_THEORY.md`](docs/theory/VISUALIZATION_THEORY.md)), orthogonal channels prevent visual interference: spatial containment carries means–end hierarchy, subtle gray arrows carry explicit precedence, and high-saturation color belongs strictly to exceptions and shortfalls—designed so an overseer who never watched the run can grasp any block's objective, outcome, and caveats in ~30 seconds.
+Drawing on Leont'ev's three-tier activity model (_activity → goal → operation_), Hierarchical Task Analysis, and human event-segmentation research, a trace candidate earns a tree node only when it satisfies five operational criteria: a **completable result state**, **single completion**, **behavioral evidence**, an **independent outcome**, and **non-triviality** relative to its parent. Operations, requirements (`requires`), standing rules (`constraints`), unexecuted skill stages (`skipped`), and one-off errors (`incidents`) stay in structured fields rather than cluttering the hierarchy; sibling **parts**, failed **attempts**, and iterative **rounds** share one uniform schema of node status plus reasoned precedence edges. On screen, orthogonal channels prevent visual interference: spatial containment carries means–end hierarchy, subtle gray arrows carry explicit precedence, and high-saturation color belongs strictly to exceptions and shortfalls—designed so an overseer who never watched the run can grasp any block's objective, outcome, and caveats in ~30 seconds.
 
 ---
 
