@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/tencent/tracemetis/discussions
+    about: Ask usage questions and discuss ideas before you file an issue.

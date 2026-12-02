@@ -1,0 +1,32 @@
+name: New trace source
+description: Request support for another coding agent or log format.
+labels: [enhancement, source]
+body:
+  - type: input
+    id: agent
+    attributes:
+      label: Agent or tool
+      placeholder: e.g. Aider 0.80
+    validations:
+      required: true
+
+  - type: textarea
+    id: location
+    attributes:
+      label: Where the sessions are stored
+      description: File paths, format (JSONL, SQLite, ...) and whether files grow while a run is live.
+    validations:
+      required: true
+
+  - type: textarea
+    id: sample
+    attributes:
+      label: Minimal sample
+      description: A few redacted events that show messages, tool calls and tool results. Never attach private traces.
+      render: json
+
+  - type: textarea
+    id: docs
+    attributes:
+      label: Format documentation
+      description: Links to official docs or source code for the log format, if any.

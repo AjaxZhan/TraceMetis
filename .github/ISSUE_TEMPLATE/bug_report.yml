@@ -1,0 +1,97 @@
+name: Bug report
+description: Something in TraceMetis does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Do not paste raw private traces, API keys or other credentials.
+        Redact or minimize a trace before you attach it.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Describe the problem. Include the full error message or a screenshot.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The exact commands you ran and what you clicked in the web workbench.
+      placeholder: |
+        1. tracemetis web --open
+        2. Open session ...
+        3. Click Analyze
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - CLI
+        - Web workbench
+        - Goal reconstruction / analysis
+        - Evidence cards
+        - HTML export
+        - Live follow / remote SSH
+        - Model provider
+        - Plugin SDK
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: source
+    attributes:
+      label: Trace source
+      multiple: true
+      options:
+        - Claude Code
+        - Codex
+        - Cursor
+        - WorkBuddy
+        - Antigravity
+        - Pi
+        - Other / not applicable
+
+  - type: input
+    id: version
+    attributes:
+      label: TraceMetis version
+      description: Output of `tracemetis --version`, or the commit SHA if you run from source.
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system, Node.js version (`node --version`) and browser if relevant.
+      placeholder: macOS 15.5, Node.js 24.4.0, Chrome 140
+    validations:
+      required: true
+
+  - type: input
+    id: model
+    attributes:
+      label: Model and provider
+      description: Only if the problem involves analysis.
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant terminal output. Redact secrets and private content.
+      render: shell
