@@ -209,7 +209,8 @@ const unique = (kind: string, names: Set<string>, name: unknown): string => {
 
 /**
  * Replaces the whole file from the editor's form, keeping stored keys it was asked to keep, the
- * theme, which the page header sets, and the scan's sources, which have a dialog of their own.
+ * theme and the interface language, which the page header sets, and the scan's sources, which
+ * have a dialog of their own.
  */
 export async function saveConfigView(path: string, input: ConfigInput): Promise<ConfigView> {
   if (!input || typeof input !== 'object' || !Array.isArray(input.providers))
@@ -241,6 +242,7 @@ export async function saveConfigView(path: string, input: ConfigInput): Promise<
     if (input.language) apply(config, 'language', input.language);
     if (input.details) apply(config, 'details', input.details);
     if (old.theme) config.theme = old.theme;
+    if (old.uiLanguage) config.uiLanguage = old.uiLanguage;
     const providers = new Set<string>();
     for (const provider of input.providers) {
       const name = unique('Provider', providers, provider?.name);

@@ -50,6 +50,10 @@ test('config reads and writes across processes, masks listed secrets and replace
   assert.equal((await config('theme', 'dark')).code, 0);
   assert.equal((await config('theme')).stdout, 'dark\n');
   assert.equal((await config('unset', 'theme')).code, 0);
+  assert.equal((await config('uiLanguage', 'zh')).code, 0);
+  assert.equal((await config('uilanguage')).stdout, 'zh\n');
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).uiLanguage, 'zh');
+  assert.equal((await config('unset', 'uiLanguage')).code, 0);
   assert.equal((await config('set', 'provider.Team.baseurl', 'https://gateway.example')).code, 0);
   assert.equal(
     (await run(['config', 'set', '--stdin', 'provider.Team.apiKey'], 'temporary-demo-key\n')).code,
@@ -280,6 +284,7 @@ test('failed, interrupted and competing edits preserve the config and do not pri
   assert.equal((await config('language', 'fr')).code, 1);
   assert.equal((await config('details', 'some')).code, 1);
   assert.equal((await config('theme', 'sepia')).code, 1);
+  assert.equal((await config('uiLanguage', 'fr')).code, 1);
   assert.equal(await readFile(file, 'utf8'), '{}\n');
   await assert.rejects(stat(file + '.lock'), { code: 'ENOENT' });
 });

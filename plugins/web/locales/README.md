@@ -4,8 +4,9 @@ Every word the web app and its exported pages show comes from here.
 `node tooling/locales.mjs` compiles `en/*.json` and `zh/*.json` into `src/locales.gen.ts`.
 Code reads text with `t(key, params)` and counted phrases with `tp(oneKey, otherKey, n)` from
 `src/app/i18n.ts`; tables built once per module go through `localized(() => …)` so they follow a
-switch. The header's 中/EN button, between the theme and Settings, switches the language; the choice is stored in the
-browser (`localStorage['tracemetis.uiLanguage']`), otherwise the browser's language decides.
+switch. The header's 中/EN button, between the theme and Settings, switches the language. The web app saves the choice as
+`uiLanguage` in the configuration file; an exported page keeps it in the browser
+(`localStorage['tracemetis.uiLanguage']`). Otherwise the browser's language decides.
 
 ## Files and keys
 

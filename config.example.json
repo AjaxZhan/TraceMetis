@@ -3,6 +3,7 @@
   "language": "en",
   "details": "all",
   "theme": "auto",
+  "uiLanguage": "en",
   "agent": {
     "client": "claude",
     "provider": "claude-gateway",

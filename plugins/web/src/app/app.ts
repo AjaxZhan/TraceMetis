@@ -17,7 +17,7 @@ import { sessionsPage } from './pages/sessions.js';
 import { openSettings } from './pages/settings.js';
 import { mountStatic, type EmbeddedPage } from './static.js';
 import { languageButton, themeButton } from './theme.js';
-import { onUiLanguageSwitch, t } from './i18n.js';
+import { adoptUiLanguage, onUiLanguageSwitch, setUiLanguage, t, type UiLanguage } from './i18n.js';
 
 export interface AppContext {
   state: ServiceState;
@@ -80,6 +80,7 @@ async function mountService(root: HTMLElement) {
     else screen(root, t('shell.unreachable.title'), (error as Error).message);
     return;
   }
+  adoptUiLanguage(state.uiLanguage);
 
   const listeners = new Set<(event: ServiceEvent) => void>();
   const ctx: AppContext = {
@@ -195,6 +196,15 @@ async function mountService(root: HTMLElement) {
     });
   let theme = buildTheme();
   theme.show(ctx.state.theme);
+  const chooseLanguage = async (next: UiLanguage) => {
+    try {
+      ctx.state = await api.put<ServiceState>('/api/ui-language', { uiLanguage: next });
+    } catch (error) {
+      toast((error as Error).message, 'error');
+      return;
+    }
+    await setUiLanguage(next);
+  };
   const buildHeader = () =>
     h(
       'header',
@@ -218,7 +228,7 @@ async function mountService(root: HTMLElement) {
         'span',
         { class: 'top-actions' },
         theme.element,
-        languageButton(),
+        languageButton(chooseLanguage),
         !viewer &&
           h(
             'button',

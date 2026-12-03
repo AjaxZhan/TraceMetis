@@ -541,6 +541,37 @@ test('the session source of an agent is saved on its own, and its own folders ar
   assert.deepEqual(await file(), {});
 });
 
+test('the theme and the interface language the header picks are saved in the configuration file', async (t) => {
+  const root = await temporary(t);
+  const workDirectory = join(root, 'work');
+  const configPath = join(root, 'config.json');
+  const { claude, codex } = await homes(root, workDirectory);
+  const workbench = await Workbench.open({
+    workDirectory,
+    configPath,
+    version: 'test',
+    mode: 'service',
+    roots: { 'claude-code': [claude], codex: [codex] },
+  });
+  t.after(() => workbench.close());
+  const file = async () =>
+    JSON.parse(await readFile(configPath, 'utf8')) as Record<string, unknown>;
+
+  let state = await workbench.state();
+  assert.equal(state.theme, 'auto');
+  assert.equal(state.uiLanguage, undefined, 'the browser decides');
+  state = await workbench.setUiLanguage('zh');
+  assert.equal(state.uiLanguage, 'zh');
+  state = await workbench.setTheme('dark');
+  assert.equal(state.theme, 'dark');
+  assert.deepEqual(await file(), { theme: 'dark', uiLanguage: 'zh' });
+  await workbench.setUiLanguage('en');
+  state = await workbench.setTheme('auto');
+  assert.deepEqual(await file(), { uiLanguage: 'en' }, 'auto is the default and is not written');
+  assert.deepEqual([state.theme, state.uiLanguage], ['auto', 'en']);
+  await assert.rejects(workbench.setUiLanguage('fr' as 'en'), /uiLanguage must be en or zh/);
+});
+
 test('a clean-up removes the conversions of old sessions and keeps what others still use', async (t) => {
   const root = await temporary(t);
   const workDirectory = join(root, 'work');
@@ -792,11 +823,11 @@ test('the configuration editor never returns stored keys and keeps them across e
   assert.equal(await readFile(path, 'utf8'), before, 'a rejected edit leaves the file unchanged');
 });
 
-test('the configuration editor shows, replaces and clears budgets and the detail-card default, and keeps the theme', async (t) => {
+test('the configuration editor shows, replaces and clears budgets and the detail-card default, and keeps the theme and interface language', async (t) => {
   const path = join(await temporary(t), 'config.json');
   await writeFile(
     path,
-    '{"theme":"dark","budgets":{"presentation":{"maxInputTokens":9000000}},"concurrency":{"scan":12}}',
+    '{"theme":"dark","uiLanguage":"zh","budgets":{"presentation":{"maxInputTokens":9000000}},"concurrency":{"scan":12}}',
   );
   const form = { agent: {}, stages: {}, providers: [] };
   let view = await configView(path);
@@ -853,6 +884,7 @@ test('the configuration editor shows, replaces and clears budgets and the detail
   assert.equal(view.details, undefined, 'the form replaces every setting it shows');
   assert.equal(JSON.parse(await readFile(path, 'utf8')).budgets, undefined);
   assert.equal(JSON.parse(await readFile(path, 'utf8')).theme, 'dark', 'the header sets it');
+  assert.equal(JSON.parse(await readFile(path, 'utf8')).uiLanguage, 'zh', 'the header sets it');
 });
 
 test('model discovery asks the provider with its protocol and never echoes the key', async (t) => {

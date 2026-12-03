@@ -1,6 +1,6 @@
 import type { Theme } from '../shared/protocol.js';
 import { h } from './dom.js';
-import { setUiLanguage, t, uiLanguage } from './i18n.js';
+import { t, uiLanguage, type UiLanguage } from './i18n.js';
 import { icon, type IconName } from './icons.js';
 
 const THEMES = ['auto', 'light', 'dark'] as const satisfies readonly Theme[];
@@ -54,11 +54,11 @@ export function themeButton(choose: (theme: Theme) => void | Promise<void>) {
 /**
  * The round header button that switches the interface between English and Chinese. It names the
  * language a click switches to, in that language, so a reader who cannot read the current one
- * still finds it.
+ * still finds it. A click hands that language to `choose`, which keeps it and shows it.
  */
-export function languageButton() {
+export function languageButton(choose: (language: UiLanguage) => void | Promise<void>) {
   const next = uiLanguage() === 'zh' ? 'en' : 'zh';
-  return h(
+  const element = h(
     'button',
     {
       type: 'button',
@@ -66,8 +66,16 @@ export function languageButton() {
       title: t('common.language.title'),
       'aria-label': t('common.language.title'),
       lang: next === 'zh' ? 'zh-CN' : 'en',
-      onclick: () => setUiLanguage(next),
+      onclick: async () => {
+        element.disabled = true;
+        try {
+          await choose(next);
+        } finally {
+          element.disabled = false;
+        }
+      },
     },
     next === 'zh' ? '中' : 'EN',
   );
+  return element;
 }

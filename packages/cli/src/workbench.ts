@@ -431,6 +431,9 @@ export class Workbench implements WebHost {
   }
 
   async state(): Promise<ServiceState> {
+    // A configuration file that does not read leaves the pages in the system's colors and the
+    // browser's language.
+    const config = await readConfig(this.options.configPath).catch(() => undefined);
     return {
       version: this.options.version,
       mode: this.options.mode,
@@ -449,8 +452,8 @@ export class Workbench implements WebHost {
       analysisCount: this.tracked.size,
       ...(this.focus ? { focus: this.focus } : {}),
       health: this.healthList(),
-      // A configuration file that does not read leaves the pages in the system's colors.
-      theme: (await readConfig(this.options.configPath).catch(() => undefined))?.theme ?? 'auto',
+      theme: config?.theme ?? 'auto',
+      ...(config?.uiLanguage ? { uiLanguage: config.uiLanguage } : {}),
       guidesSeen: await this.guidesSeen(),
     };
   }
@@ -476,11 +479,23 @@ export class Workbench implements WebHost {
   }
 
   /** The viewer may set it too: it is the same person's configuration file. */
-  async setTheme(theme: Theme): Promise<ServiceState> {
+  setTheme(theme: Theme): Promise<ServiceState> {
+    return this.saveLook((config) => {
+      if (theme === 'auto') delete config.theme;
+      else setConfigValue(config, 'theme', theme);
+    });
+  }
+
+  /** The viewer may set it too, as the theme. */
+  setUiLanguage(language: Language): Promise<ServiceState> {
+    return this.saveLook((config) => setConfigValue(config, 'uiLanguage', language));
+  }
+
+  /** Saves a setting of how the pages look and sends the new state to every open page. */
+  private async saveLook(change: (config: UserConfig) => void): Promise<ServiceState> {
     try {
       await writeConfig(this.options.configPath, (config) => {
-        if (theme === 'auto') delete config.theme;
-        else setConfigValue(config, 'theme', theme);
+        change(config);
         return true;
       });
     } catch (error) {

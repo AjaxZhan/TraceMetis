@@ -353,6 +353,12 @@ export async function startWebServer(
           throw new HostError('theme must be auto, light or dark');
         return json(res, 200, await host.setTheme(theme));
       }
+      case 'PUT ui-language': {
+        const { uiLanguage } = record(await body(req));
+        if (uiLanguage !== 'en' && uiLanguage !== 'zh')
+          throw new HostError('uiLanguage must be en or zh');
+        return json(res, 200, await host.setUiLanguage(uiLanguage));
+      }
       case 'PUT guides': {
         const { seen } = record(await body(req));
         if (!Array.isArray(seen) || !seen.every((id) => GUIDES.some((g) => g === id)))

@@ -11,7 +11,7 @@ import {
   type ConfigOption,
   type ConfigView,
   type ScanRange,
-  type Theme,
+  type ServiceState,
 } from '../../shared/protocol.js';
 import {
   BUILT_IN,
@@ -250,14 +250,22 @@ function problems(
   return errors;
 }
 
-/** `theme` is the saved one: saving keeps it, and the page header changes it. */
-function preview(draft: Draft, view: ConfigView, theme: Theme): string {
+/**
+ * `look` holds the saved theme and interface language: saving keeps them, and the page header
+ * changes them.
+ */
+function preview(
+  draft: Draft,
+  view: ConfigView,
+  look: Pick<ServiceState, 'theme' | 'uiLanguage'>,
+): string {
   const input = inputOf(draft, view);
   const out: Record<string, unknown> = {};
   if (input.prefill) out.prefill = input.prefill;
   if (input.language) out.language = input.language;
   if (input.details) out.details = input.details;
-  if (theme !== 'auto') out.theme = theme;
+  if (look.theme !== 'auto') out.theme = look.theme;
+  if (look.uiLanguage) out.uiLanguage = look.uiLanguage;
   if (input.concurrency && Object.keys(input.concurrency).length)
     out.concurrency = input.concurrency;
   const scan = { ...input.scan, ...(view.scan.sources ? { sources: view.scan.sources } : {}) };
@@ -402,7 +410,7 @@ export function openSettings(ctx: AppContext, section?: string) {
         const pre = h(
           'pre',
           { class: 'json-preview' },
-          highlighted(preview(draft, view, ctx.state.theme)),
+          highlighted(preview(draft, view, ctx.state)),
         );
         previewText = pre;
         modal(h('div', null, h('p', { class: 'muted small' }, t('settings.preview.help')), pre), {
@@ -659,7 +667,7 @@ export function openSettings(ctx: AppContext, section?: string) {
         ? t('settings.source.custom', { agent: AGENT_NAMES[f], folders: custom.join(', ') })
         : t('settings.source.edit', { agent: AGENT_NAMES[f] });
     }
-    if (previewText) replace(previewText, highlighted(preview(draft, view, ctx.state.theme)));
+    if (previewText) replace(previewText, highlighted(preview(draft, view, ctx.state)));
     agents?.refresh();
   }
 

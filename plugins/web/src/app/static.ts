@@ -11,7 +11,7 @@ import { h, stamp } from './dom.js';
 import { icon } from './icons.js';
 import { languageButton, pageTheme, themeButton } from './theme.js';
 import { Viewer, type ViewerViewState } from './viewer/viewer.js';
-import { t, tp } from './i18n.js';
+import { keepUiLanguageInBrowser, setUiLanguage, t, tp } from './i18n.js';
 
 export interface EmbeddedPage {
   readonly title: string;
@@ -60,7 +60,15 @@ export function mountStatic(root: HTMLElement, page: EmbeddedPage) {
         { class: 'note', title: stamp(page.generatedAt) },
         t('shell.static.exported', { when: stamp(page.generatedAt) }),
       ),
-      h('span', { class: 'top-actions' }, theme.element, languageButton()),
+      h(
+        'span',
+        { class: 'top-actions' },
+        theme.element,
+        languageButton((next) => {
+          keepUiLanguageInBrowser(next);
+          return setUiLanguage(next);
+        }),
+      ),
     ),
     main,
   );

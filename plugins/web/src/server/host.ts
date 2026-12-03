@@ -20,6 +20,7 @@ import type {
   GuideId,
   HealthEntry,
   HealthTarget,
+  Language,
   PathCompletion,
   ScanProgress,
   ScanSourcesRequest,
@@ -58,6 +59,8 @@ export interface WebHost {
   setConsent(granted: boolean): Promise<ConsentState>;
   /** Saves the colors of the pages in the configuration file. */
   setTheme(theme: Theme): Promise<ServiceState>;
+  /** Saves the language of the interface in the configuration file. */
+  setUiLanguage(language: Language): Promise<ServiceState>;
   /** Saves which page guides were finished or skipped; an empty list shows them all again. */
   setGuidesSeen(seen: readonly GuideId[]): Promise<ServiceState>;
   sessions(): Promise<readonly SessionEntry[]>;

@@ -149,6 +149,8 @@ export interface ServiceState {
   readonly health: readonly HealthEntry[];
   /** The colors the pages use, saved in the configuration file. */
   readonly theme: Theme;
+  /** The language of the interface, saved in the configuration file; without it the browser's. */
+  readonly uiLanguage?: Language;
   /** The page guides finished or skipped, kept in the work directory for every browser. */
   readonly guidesSeen: readonly GuideId[];
 }

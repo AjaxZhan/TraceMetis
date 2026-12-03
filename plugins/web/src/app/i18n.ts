@@ -5,9 +5,13 @@ export type UiLanguage = MessageLanguage;
 
 const STORAGE_KEY = 'tracemetis.uiLanguage';
 
+const browserLanguage = (): UiLanguage =>
+  (navigator.language ?? '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+
 /**
- * The language the interface is shown in: the one the reader chose, else the browser's. Outside a
- * browser (tests that load page modules) it is English.
+ * The language a page opens in: the one its reader chose in this browser, else the browser's.
+ * The web service then puts its own in place (`adoptUiLanguage`). Outside a browser (tests that
+ * load page modules) it is English.
  */
 function initialLanguage(): UiLanguage {
   if (typeof document === 'undefined') return 'en';
@@ -17,7 +21,7 @@ function initialLanguage(): UiLanguage {
   } catch {
     // Storage can be off, as in some private windows; the browser's language then decides.
   }
-  return (navigator.language ?? '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+  return browserLanguage();
 }
 
 let language: UiLanguage = initialLanguage();
@@ -28,6 +32,25 @@ const markDocument = () => {
 markDocument();
 
 export const uiLanguage = (): UiLanguage => language;
+
+/**
+ * Opens the web service in `saved`, the language its configuration file keeps, else in the
+ * browser's: a choice kept in the browser belongs to exported pages. It switches no page, so it
+ * comes before the page is first built.
+ */
+export function adoptUiLanguage(saved: UiLanguage | undefined): void {
+  language = saved ?? browserLanguage();
+  markDocument();
+}
+
+/** Keeps `next` in this browser, for exported pages, which have no service to keep it. */
+export function keepUiLanguageInBrowser(next: UiLanguage): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, next);
+  } catch {
+    // Without storage the choice cannot outlive this page.
+  }
+}
 
 /** The BCP 47 locale numbers and dates are written in. */
 export const uiLocale = (): string => (language === 'zh' ? 'zh-CN' : 'en-US');
@@ -53,17 +76,13 @@ export function onUiLanguageSwitch(next: UiLanguageSwitch): () => void {
 }
 
 /**
- * Keeps `next` as the interface language and shows it: in place where the page can rebuild
- * itself, else by reloading it at `hash` when given (so a dialog that routes by hash opens again).
+ * Shows `next` as the interface language: in place where the page can rebuild itself, else by
+ * reloading it at `hash` when given (so a dialog that routes by hash opens again). The caller
+ * keeps the choice first, so that a reload opens in it.
  */
 export function setUiLanguage(next: UiLanguage, hash?: string): Promise<void> {
   // One switch at a time: the next starts from the page the last one left.
   switching = switching.then(async () => {
-    try {
-      localStorage.setItem(STORAGE_KEY, next);
-    } catch {
-      // Without storage the choice cannot outlive this page.
-    }
     if (next === language) return;
     if (!switcher) {
       if (hash !== undefined) history.replaceState(null, '', hash);

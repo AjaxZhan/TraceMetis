@@ -140,6 +140,8 @@ export type UserConfig = {
   /** `all` writes every block's card once the tree is finished; otherwise a card is written when asked for. */
   details?: DetailsSetting;
   theme?: Theme;
+  /** Language of the web interface, which its header switches; unset, the browser's decides. */
+  uiLanguage?: Language;
   agent: AgentSetting;
   stages: Partial<Record<Stage, AgentSetting>>;
   providers: Record<string, ProviderConfig>;
@@ -178,6 +180,7 @@ Keys: prefill                               ${PREFILLS.join('|')}: what the web 
       language                              ${LANGUAGES.join('|')}: language of new analyses (default en)
       details                               ${DETAILS.join('|')}: whether new analyses write every block's detail card (default none: only those asked for)
       theme                                 ${THEMES.join('|')}: colors of the web pages (default auto, which follows the system)
+      uiLanguage                            ${LANGUAGES.join('|')}: language of the web interface (default: the browser's)
       agent.{${agentFields.join(',')}}    default agent, provider, model and effort
       stage.<${STAGES.join('|')}>.{${agentFields.join(',')}}
       provider.<name>.{${providerFields.join(',')}}
@@ -199,6 +202,7 @@ type Path =
   | { readonly kind: 'language' }
   | { readonly kind: 'details' }
   | { readonly kind: 'theme' }
+  | { readonly kind: 'uiLanguage' }
   | { readonly kind: 'agent'; readonly field: (typeof agentFields)[number] }
   | { readonly kind: 'stage'; readonly stage: Stage; readonly field: (typeof agentFields)[number] }
   | {
@@ -221,6 +225,7 @@ function keyPath(key: string): Path {
   if (parts.length === 1 && section === 'language') return { kind: 'language' };
   if (parts.length === 1 && section === 'details') return { kind: 'details' };
   if (parts.length === 1 && section === 'theme') return { kind: 'theme' };
+  if (parts.length === 1 && section === 'uilanguage') return { kind: 'uiLanguage' };
   if (parts.length === 2 && section === 'agent') {
     const field = pick(agentFields, parts[1]);
     if (field) return { kind: 'agent', field };
@@ -263,7 +268,8 @@ const label = (path: Path) =>
   path.kind === 'prefill' ||
   path.kind === 'language' ||
   path.kind === 'details' ||
-  path.kind === 'theme'
+  path.kind === 'theme' ||
+  path.kind === 'uiLanguage'
     ? path.kind
     : path.kind === 'agent'
       ? `agent.${path.field}`
@@ -284,6 +290,7 @@ function check(path: Path, value: unknown): asserts value is string {
     path.kind === 'language' ||
     path.kind === 'details' ||
     path.kind === 'theme' ||
+    path.kind === 'uiLanguage' ||
     path.kind === 'budget' ||
     path.kind === 'concurrency' ||
     path.kind === 'scan' ||
@@ -296,8 +303,9 @@ function check(path: Path, value: unknown): asserts value is string {
         throw new Error('prefill must be ' + PREFILLS.join(' or '));
       break;
     case 'language':
+    case 'uiLanguage':
       if (!LANGUAGES.some((l) => l === value))
-        throw new Error('language must be ' + LANGUAGES.join(' or '));
+        throw new Error(`${field} must be ${LANGUAGES.join(' or ')}`);
       break;
     case 'details':
       if (!DETAILS.some((d) => d === value))
@@ -436,6 +444,9 @@ function setPath(config: UserConfig, path: Path, value: unknown) {
     case 'theme':
       config.theme = value as Theme;
       return;
+    case 'uiLanguage':
+      config.uiLanguage = value as Language;
+      return;
     case 'agent':
       setAgent(config.agent, path.field, value);
       return;
@@ -473,6 +484,8 @@ function unsetPath(config: UserConfig, path: Path): boolean {
       return drop(config, 'details');
     case 'theme':
       return drop(config, 'theme');
+    case 'uiLanguage':
+      return drop(config, 'uiLanguage');
     case 'agent':
       return drop(config.agent, path.field);
     case 'stage': {
@@ -564,6 +577,7 @@ async function readConfigFile(
         case 'language':
         case 'details':
         case 'theme':
+        case 'uiLanguage':
           setPath(config, { kind: k }, v);
           break;
         case 'agent':
@@ -646,6 +660,7 @@ export function serializeConfig(config: UserConfig): Record<string, unknown> {
   if (config.language) out.language = config.language;
   if (config.details) out.details = config.details;
   if (config.theme) out.theme = config.theme;
+  if (config.uiLanguage) out.uiLanguage = config.uiLanguage;
   if (Object.keys(config.agent).length) out.agent = { ...config.agent };
   const stages = STAGES.filter((s) => config.stages[s] && Object.keys(config.stages[s]).length);
   if (stages.length) out.stages = Object.fromEntries(stages.map((s) => [s, config.stages[s]]));
@@ -671,6 +686,7 @@ function entries(config: UserConfig) {
   if (config.language) result.set('language', config.language);
   if (config.details) result.set('details', config.details);
   if (config.theme) result.set('theme', config.theme);
+  if (config.uiLanguage) result.set('uiLanguage', config.uiLanguage);
   for (const field of agentFields) {
     const value = config.agent[field];
     if (value) result.set('agent.' + field, value);

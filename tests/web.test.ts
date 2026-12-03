@@ -215,6 +215,7 @@ function fakeHost() {
     tests: AgentTestRequest[];
     deleted: string[];
     theme: Theme;
+    uiLanguage: 'en' | 'zh' | undefined;
     guidesSeen: GuideId[];
     actionDetails: [string, number][];
     completed: string[];
@@ -234,6 +235,7 @@ function fakeHost() {
     tests: [],
     deleted: [],
     theme: 'auto',
+    uiLanguage: undefined,
     guidesSeen: [],
     actionDetails: [],
     completed: [],
@@ -259,6 +261,7 @@ function fakeHost() {
         analysisCount: 1,
         health: [],
         theme: state.theme,
+        ...(state.uiLanguage ? { uiLanguage: state.uiLanguage } : {}),
         guidesSeen: state.guidesSeen,
       };
     },
@@ -268,6 +271,10 @@ function fakeHost() {
     },
     async setTheme(theme) {
       state.theme = theme;
+      return host.state();
+    },
+    async setUiLanguage(language) {
+      state.uiLanguage = language;
       return host.state();
     },
     async setGuidesSeen(seen) {
@@ -675,6 +682,29 @@ test('the saved theme reaches the host and colors the page before its script run
   assert.equal(state.theme, 'dark');
   assert.equal((await put({ theme: 'auto' })).status, 200);
   assert.match(await page(), /<html lang="en">/);
+});
+
+test('the interface language the header picks reaches the host and returns with the state', async (t) => {
+  const { port, token, state } = await serve(t);
+  const headers = {
+    host: `127.0.0.1:${port}`,
+    authorization: 'Bearer ' + token,
+    'content-type': 'application/json',
+  };
+  const put = (value: unknown) =>
+    call(port, '/api/ui-language', { method: 'PUT', headers, body: JSON.stringify(value) });
+  const saved = async () =>
+    (JSON.parse((await call(port, '/api/state', { headers })).body) as { uiLanguage?: string })
+      .uiLanguage;
+  assert.equal(await saved(), undefined, 'without one the browser decides');
+  const zh = await put({ uiLanguage: 'zh' });
+  assert.equal(zh.status, 200);
+  assert.equal(JSON.parse(zh.body).uiLanguage, 'zh');
+  assert.equal(state.uiLanguage, 'zh');
+  assert.equal(await saved(), 'zh');
+  for (const value of [{ uiLanguage: 'fr' }, { language: 'en' }, {}])
+    assert.equal((await put(value)).status, 400, JSON.stringify(value));
+  assert.equal(state.uiLanguage, 'zh');
 });
 
 test('the guides a user finished or skipped reach the host once each, and only known ones', async (t) => {
