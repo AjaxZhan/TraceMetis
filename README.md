@@ -7,7 +7,7 @@
   </picture>
 </h1>
 
-**Reconstruct goal hierarchies from linear coding-agent traces—with evidence cards in an HTML page.<br>Claude Code · Codex · Cursor · WorkBuddy · Antigravity · Pi**
+**TraceMetis reconstructs goal hierarchies from linear coding-agent traces—with evidence cards in an HTML page.<br>Claude Code · Codex · Cursor · WorkBuddy · Antigravity · Pi**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/tencent/tracemetis/ci.yml?style=flat-square&label=CI)](https://github.com/tencent/tracemetis/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/tracemetis?style=flat-square)](https://www.npmjs.com/package/tracemetis)
@@ -19,11 +19,40 @@
 [Install](#install) · [How it compares](#how-it-compares) · [Why we built it](#why-we-built-it) · [What it makes](#what-it-makes) · [Verified runs](#verified-on-real-long-horizon-runs) · [Quickstart](#quickstart) · [Models & dials](#models-providers-and-stages) · [How it works](#how-reconstruction-stays-bounded-and-drift-free) · [Architecture](#architecture)
 
 <code>npx tracemetis web --open</code>
+### Short Demo
 
-<br><br>
+https://github.com/user-attachments/assets/5be2ce30-5f3d-4905-aa13-5642b8ed810f
 
-<!-- TODO: replace src with the GitHub user-attachments URL for TraceMetis-showcase-en.mp4 after publishing -->
-<video src="https://github.com/user-attachments/assets/REPLACE_ME" controls muted playsinline width="960" title="TraceMetis showcase: a raw coding-agent session is reconstructed into a nested goal tree with evidence cards and a timeline scrubber in the web viewer"></video>
+<details>
+<summary><b>中文版</b></summary>
+
+https://github.com/user-attachments/assets/3aaeda60-d7b5-4c71-8848-a6db9cbabdf7
+
+</details>
+<details>
+<summary><b>Full Demo</b></summary>
+
+https://github.com/user-attachments/assets/84e3dc22-e8d4-4947-b4bf-78aaf23a307e
+
+<details>
+<summary><b>中文版</b></summary>
+
+https://github.com/user-attachments/assets/789617a4-0ec7-4d0f-934f-2454e332efaa
+
+</details>
+</details>
+<details>
+<summary><b>How It Works</b></summary>
+
+https://github.com/user-attachments/assets/93983d34-4015-4cfc-a204-c9d8c9fcb725
+
+<details>
+<summary><b>中文版</b></summary>
+
+https://github.com/user-attachments/assets/0e3a3734-b71f-44ae-8abc-635b09b231b3
+
+</details>
+</details>
 
 </div>
 
