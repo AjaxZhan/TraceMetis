@@ -19,6 +19,7 @@
 [Install](#install) · [How it compares](#how-it-compares) · [Why we built it](#why-we-built-it) · [What it makes](#what-it-makes) · [Verified runs](#verified-on-real-long-horizon-runs) · [Quickstart](#quickstart) · [Models & dials](#models-providers-and-stages) · [How it works](#how-reconstruction-stays-bounded-and-drift-free) · [Architecture](#architecture)
 
 <code>npx tracemetis web --open</code>
+
 ### Short Demo
 
 https://github.com/user-attachments/assets/5be2ce30-5f3d-4905-aa13-5642b8ed810f
