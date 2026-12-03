@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 136" width="840" height="136" role="img" aria-labelledby="tm-hero-light-title tm-hero-light-desc">
   <title id="tm-hero-light-title">TraceMetis &#8212; Toward Agent Comprehensibility</title>
-  <desc id="tm-hero-light-desc">Editorial wordmark for TraceMetis: retrospectively reconstructing evidence-linked goal hierarchies from linear agent traces.</desc>
+  <desc id="tm-hero-light-desc">Editorial wordmark for TraceMetis: a framework for understanding what agents do from raw traces.</desc>
   <rect x="4" y="4" width="832" height="128" rx="8" fill="#f3f5f3" stroke="#dde4e0" stroke-width="1"/>
   <g transform="translate(158, 68) rotate(45)">
     <clipPath id="tm-hero-light-mark"><rect x="-18.25" y="-18.25" width="36.5" height="36.5" rx="10.14"/></clipPath>
@@ -9,5 +9,5 @@
   <text x="204" y="64" fill="#15201c" font-family="Georgia, 'Iowan Old Style', 'Times New Roman', serif" font-size="36" font-weight="600" letter-spacing="-0.4">TraceMetis</text>
   <text x="428" y="64" fill="#5c6b65" font-family="Georgia, 'Iowan Old Style', 'Times New Roman', serif" font-size="19" font-style="italic">Toward Agent Comprehensibility</text>
   <line x1="204" y1="78" x2="758" y2="78" stroke="#dde4e0" stroke-width="1"/>
-  <text x="204" y="96" fill="#5c6b65" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5">Retrospectively reconstructing evidence-linked goal hierarchies from linear agent traces</text>
+  <text x="204" y="96" fill="#5c6b65" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5">A Framework for Understanding What Agents Do from Raw Traces</text>
 </svg>

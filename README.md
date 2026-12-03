@@ -7,7 +7,7 @@
   </picture>
 </h1>
 
-**TraceMetis reconstructs goal hierarchies from linear coding-agent traces—with evidence cards in an HTML page.<br>Claude Code · Codex · Cursor · WorkBuddy · Antigravity · Pi**
+**TraceMetis structures raw agent traces into hierarchical goals and evidence cards for human review and auditing.<br>Claude Code · Codex · Cursor · WorkBuddy · Antigravity · Pi**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/tencent/tracemetis/ci.yml?style=flat-square&label=CI)](https://github.com/tencent/tracemetis/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/tracemetis?style=flat-square)](https://www.npmjs.com/package/tracemetis)
