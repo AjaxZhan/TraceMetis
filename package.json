@@ -3,7 +3,7 @@
   "version": "0.1.0-dev.0",
   "private": true,
   "type": "module",
-  "description": "TraceMetis \u2014 make sense of every agent run.",
+  "description": "TraceMetis \u2014 toward agent comprehensibility.",
   "license": "MIT",
   "workspaces": [
     "packages/*",

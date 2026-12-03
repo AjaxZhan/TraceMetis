@@ -3,7 +3,7 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/hero/hero-dark.svg">
-    <img alt="TraceMetis — Make sense of every agent run." src="docs/hero/hero-light.svg" width="840">
+    <img alt="TraceMetis — Toward Agent Comprehensibility" src="docs/hero/hero-light.svg" width="840">
   </picture>
 </h1>
 

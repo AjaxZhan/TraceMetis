@@ -3,7 +3,7 @@ export interface CliOutput {
   stderr(text: string): void;
 }
 
-const HELP = `TraceMetis — make sense of every agent run.
+const HELP = `TraceMetis — toward agent comprehensibility.
 
 Usage: tracemetis [--help | --version]
        tracemetis web [--port 8765] [--open]
