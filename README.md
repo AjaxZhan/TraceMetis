@@ -195,6 +195,12 @@ Inspecting the raw execution trace rarely catches these compromises, because raw
 1. **The expression barrier.** Trace entries rely on context-bound shorthand (`Check config`, `Write main text`), while model progress notes pack concrete actions into dense nominalized prose—writing _"Parameter validation across the training pipeline identified a script-level learning-rate override requiring configuration alignment"_ when what actually happened is _"train.py overrides the learning rate in config.yaml with a hardcoded default."_
 2. **The structural barrier.** Linear logs record only two extremes—hundreds of low-level operations at uniform visual weight, and one final output—with **no middle goal layer**. Worse, real runs _interleave_ work across time: an agent hits an API block at `#14`, spends 25 steps on unrelated setup during cooldown, and finishes the search at `#40`. Timestamp timelines slice one effort into scattered fragments.
 
+<p align="center">
+  <img src="docs/figures/three-readings.png" width="880" alt="The same 12-action birthday-party run read three ways: as a raw chronological trace, regrouped by goal, and as an evidence-linked goal tree with a constraint bar">
+</p>
+
+<p align="center"><sub>A 12-action toy run read three ways. TraceMetis recovers the third reading from unmodified agent logs.</sub></p>
+
 TraceMetis reconstructs that missing middle layer from activity theory and hierarchical task analysis, and pairs every node with self-contained `(Name, Result)` labels:
 
 | Context-bound trace shorthand | TraceMetis self-contained `Name` · factual `Result`                   |
