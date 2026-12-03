@@ -22,35 +22,35 @@
 
 ### Short Demo
 
-https://github.com/user-attachments/assets/5be2ce30-5f3d-4905-aa13-5642b8ed810f
+https://github.com/user-attachments/assets/e88e46fb-f652-458b-bc5c-c000ecb9ecc3
 
 <details>
 <summary><b>中文版</b></summary>
 
-https://github.com/user-attachments/assets/3aaeda60-d7b5-4c71-8848-a6db9cbabdf7
+https://github.com/user-attachments/assets/2bf97efa-62f4-4a7e-9a91-c2adcb24c2d0
 
 </details>
 <details>
 <summary><b>Full Demo</b></summary>
 
-https://github.com/user-attachments/assets/84e3dc22-e8d4-4947-b4bf-78aaf23a307e
+https://github.com/user-attachments/assets/ddca658e-2bb7-497a-ba27-b605d515a339
 
 <details>
 <summary><b>中文版</b></summary>
 
-https://github.com/user-attachments/assets/789617a4-0ec7-4d0f-934f-2454e332efaa
+https://github.com/user-attachments/assets/49c56516-6607-4e8a-a6d8-87029dab23b3
 
 </details>
 </details>
 <details>
 <summary><b>How It Works</b></summary>
 
-https://github.com/user-attachments/assets/93983d34-4015-4cfc-a204-c9d8c9fcb725
+https://github.com/user-attachments/assets/033b520b-a141-450d-8d04-4bdb99054547
 
 <details>
 <summary><b>中文版</b></summary>
 
-https://github.com/user-attachments/assets/0e3a3734-b71f-44ae-8abc-635b09b231b3
+https://github.com/user-attachments/assets/744827f9-64a0-4080-975b-26515dc3a775
 
 </details>
 </details>
