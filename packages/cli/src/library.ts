@@ -580,6 +580,8 @@ export class SessionLibrary {
     await mirrorFiles(target, files, mirror, this.ssh, signal, ({ current, ...copy }) =>
       this.report({ copy, ...(current ? { current } : {}) }),
     );
+    // A copy that ends within the throttle would otherwise never show its totals.
+    this.report({}, true);
     this.report({ state: 'discovering', current: target }, true);
 
     const todo: SessionEntry[] = [];
