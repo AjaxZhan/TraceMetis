@@ -18,6 +18,8 @@ Usage: tracemetis [--help | --version]
          Run the complete AnyAgent pipeline; see analyze --help for all options.
        tracemetis export <analysis-directory> [--out <page.html>] [--title <title>]
          Write an offline page with the tree, its details and timeline replay.
+       tracemetis upgrade [--check]
+         Install the latest release from npm; --check only reports whether there is one.
 
        tracemetis analyze-goals <format> <trace.jsonl> --out <session.goals.json>
          [--standards-dir <repo>] [--engine cli|anyagent] [--rounds 3] [--watch | --finish] [--material <path>]
@@ -33,7 +35,8 @@ Analyze trajectories in incremental batches. Use --finish when the run has ended
 --watch for continuous reads, and --resume --run-dir <directory> to continue.
 The trajectory command extracts actions and resumes automatically after an append.
 The work directory defaults to ~/.tracemetis. Override with TRACEMETIS_WORK_DIR
-or --work-dir (takes precedence).
+or --work-dir (takes precedence). Commands in a terminal look for a new release once
+a day in the background; TRACEMETIS_NO_UPDATE_CHECK=1 turns that off.
 `;
 
 export function runCli(
@@ -45,7 +48,7 @@ export function runCli(
     return Promise.all([
       import('./analysis.js'),
       import('./service.js'),
-      import('./trajectory.js'),
+      import('./paths.js'),
     ]).then(([{ runAnalysis }, { announceAnalysis }, { defaultWorkDirectory }]) =>
       runAnalysis(args.slice(1), output, {
         announce: (start) =>
@@ -61,6 +64,11 @@ export function runCli(
   }
   if (args[0] === 'export') {
     return import('./commands.js').then(({ runExport }) => runExport(args.slice(1), output));
+  }
+  if (args[0] === 'upgrade') {
+    return import('./upgrade.js').then(({ runUpgrade }) =>
+      runUpgrade(args.slice(1), output, version),
+    );
   }
   if (args[0] === 'generate-presentation') {
     return import('./presentation.js').then(({ runPresentation }) =>

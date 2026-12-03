@@ -9,7 +9,7 @@ import type { AnalysisStart } from './analysis.js';
 import { defaultConfigPath } from './config.js';
 import { defaultHealthProbes } from './health.js';
 import type { CliOutput } from './index.js';
-import { defaultWorkDirectory } from './trajectory.js';
+import { defaultWorkDirectory } from './paths.js';
 import { Workbench, analysisId } from './workbench.js';
 
 /** `<work>/service.json`: how commands find the running service. Readable by the owner only. */

@@ -4,6 +4,9 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { PathCompletion, PathEntry } from '@tracemetis/web';
 
+export const defaultWorkDirectory = () =>
+  resolve(process.env.TRACEMETIS_WORK_DIR || join(homedir(), '.tracemetis'));
+
 /** `~` and `~/…` name the home folder, as in a shell. */
 export function expandHome(path: string, home = homedir()): string {
   return path === '~' ? home : path.startsWith('~/') ? join(home, path.slice(2)) : path;

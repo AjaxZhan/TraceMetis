@@ -14,7 +14,8 @@ import { concurrencyOf, readConfig, scanOf } from './config.js';
 import type { CliOutput } from './index.js';
 import { SessionLibrary } from './library.js';
 import { readService, type ServiceFile } from './service.js';
-import { FORMAT_USAGE, defaultWorkDirectory } from './trajectory.js';
+import { defaultWorkDirectory } from './paths.js';
+import { FORMAT_USAGE } from './trajectory.js';
 
 const sessionsUsage = `Usage: tracemetis sessions list [--json] [--work-dir <directory>]
        tracemetis sessions scan [--ssh <host>] [--work-dir <directory>]

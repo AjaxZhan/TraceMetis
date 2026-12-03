@@ -9,6 +9,7 @@
 
 **TraceMetis structures raw agent traces into hierarchical goals and evidence cards for human review and auditing.<br>Claude Code · Codex · Cursor · WorkBuddy · Antigravity · Pi**
 
+[![Project Page](https://img.shields.io/badge/project-page-19705e?style=flat-square)](https://tencent.github.io/TraceMetis/)
 [![CI](https://img.shields.io/github/actions/workflow/status/tencent/tracemetis/ci.yml?style=flat-square&label=CI)](https://github.com/tencent/tracemetis/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/tracemetis?style=flat-square)](https://www.npmjs.com/package/tracemetis)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D24-19705e?style=flat-square)](package.json)
@@ -80,6 +81,8 @@ tracemetis web --open
 ```
 
 Or run it once without installing: `npx tracemetis web --open`. `web` starts the local loopback workbench on `127.0.0.1` and opens it in your browser.
+
+`tracemetis upgrade` later replaces a global installation with the latest npm release (stop `tracemetis web` first); `tracemetis upgrade --check` only reports whether there is one. `npx tracemetis@latest` always runs the latest release. Once a day, a command run in a terminal also asks npm for the latest version number in a background process, without waiting for the answer, and the next command prints one line when a newer release exists. The check sends nothing about your sessions; set `TRACEMETIS_NO_UPDATE_CHECK=1` to turn it off.
 
 To run from source instead (needs **npm 11+**; every workspace package builds locally with no private registry access):
 

@@ -1,4 +1,3 @@
-import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -7,6 +6,7 @@ import { traceName, updateTrajectory, type TrajectorySession } from '@tracemetis
 import { AGENT_FORMATS, type AgentFormat } from '@tracemetis/web';
 import type { CliOutput } from './index.js';
 import { t } from './locales.gen.js';
+import { defaultWorkDirectory } from './paths.js';
 
 export const isFormat = (value: unknown): value is AgentFormat =>
   AGENT_FORMATS.includes(value as AgentFormat);
@@ -45,9 +45,6 @@ function actionsView(sessions: readonly TrajectorySession[]): string {
   }
   return lines.join('\n');
 }
-
-export const defaultWorkDirectory = () =>
-  resolve(process.env.TRACEMETIS_WORK_DIR || join(homedir(), '.tracemetis'));
 
 export interface Conversion {
   readonly runId: string;
