@@ -1,0 +1,27 @@
+name: Pull request base
+
+on:
+  pull_request_target:
+    types: [opened, reopened, edited]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  retarget:
+    if: github.event.pull_request.state == 'open' && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Move the pull request to dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/pulls/$PR" -f base=dev --silent
+          body="Thanks for the pull request! Contributions go to \`dev\`, so it now targets \`dev\` instead of \`main\`.
+
+          If it now lists commits that are not yours or has conflicts, rebase your branch onto \`dev\` as described in [CONTRIBUTING.md]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/dev/CONTRIBUTING.md#pull-requests)."
+          gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" --silent

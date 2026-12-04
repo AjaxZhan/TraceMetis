@@ -572,7 +572,7 @@ npm run check                                           # format:check + lint + 
 npm pack --workspace tracemetis --dry-run --ignore-scripts
 ```
 
-请从 [`CONTRIBUTING.md`](CONTRIBUTING.md)、[`docs/architecture.md`](docs/architecture.md) 和 [`docs/plugins.md`](docs/plugins.md) 开始。领域逻辑不要依赖 Node 和 UI，每个阶段都要保留原始事件的来源，并把确定性的软件测试与真实模型评测分开。
+请把 Pull Request 提到 **`dev`** 分支；维护者会在发布时把 `dev` 合并到 `main`。请从 [`CONTRIBUTING.md`](CONTRIBUTING.md)、[`docs/architecture.md`](docs/architecture.md) 和 [`docs/plugins.md`](docs/plugins.md) 开始。领域逻辑不要依赖 Node 和 UI，每个阶段都要保留原始事件的来源，并把确定性的软件测试与真实模型评测分开。
 
 ---
 

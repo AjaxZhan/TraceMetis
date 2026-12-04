@@ -572,7 +572,7 @@ npm run check                                           # format:check + lint + 
 npm pack --workspace tracemetis --dry-run --ignore-scripts
 ```
 
-Start with [`CONTRIBUTING.md`](CONTRIBUTING.md), [`docs/architecture.md`](docs/architecture.md), and [`docs/plugins.md`](docs/plugins.md). Keep domain logic free of Node and UI dependencies, preserve raw event provenance through every stage, and keep deterministic software tests separate from live model evaluations.
+Open pull requests against the **`dev`** branch; maintainers merge `dev` into `main` for releases. Start with [`CONTRIBUTING.md`](CONTRIBUTING.md), [`docs/architecture.md`](docs/architecture.md), and [`docs/plugins.md`](docs/plugins.md). Keep domain logic free of Node and UI dependencies, preserve raw event provenance through every stage, and keep deterministic software tests separate from live model evaluations.
 
 ---
 
