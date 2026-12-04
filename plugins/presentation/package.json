@@ -1,6 +1,6 @@
 {
   "name": "@tracemetis/presentation",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Model stages for display text and three-turn Markdown node detail cards.",
   "license": "MIT",
@@ -34,8 +34,8 @@
     }
   },
   "dependencies": {
-    "@tracemetis/core": "0.1.0",
-    "@tracemetis/plugin-sdk": "0.1.0"
+    "@tracemetis/core": "0.1.1",
+    "@tracemetis/plugin-sdk": "0.1.1"
   },
   "publishConfig": {
     "access": "public"

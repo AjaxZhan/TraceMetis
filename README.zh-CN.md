@@ -18,7 +18,7 @@
 
 [English](README.md) · **简体中文**
 
-**[交互演示](https://https://tencent.github.io/TraceMetis/demo.html?lang=zh)** · **[安装](#安装)** · **[用户研究](#用户研究)** · **[与现有工具对比](#与现有工具对比)** · **[为什么做它](#为什么做它)**
+**[交互演示](https://tencent.github.io/TraceMetis/demo.html?lang=zh)** · **[安装](#安装)** · **[用户研究](#用户研究)** · **[与现有工具对比](#与现有工具对比)** · **[为什么做它](#为什么做它)**
 
 [它产出什么](#它产出什么) · [真实运行验证](#在真实长程运行上的验证) · **[快速上手](#快速上手)** · [模型与参数](#模型提供商与阶段) · [工作原理](#重建如何保持有界且不漂移) · [架构](#架构)
 
@@ -28,7 +28,7 @@
 
 https://github.com/user-attachments/assets/88b35eee-148e-4719-9dfb-c5cbe7432379
 
-您可以在我们的[在线交互演示]((https://https://tencent.github.io/TraceMetis/demo.html?lang=zh))中体验 TraceMetis。
+您可以在我们的[在线交互演示](https://tencent.github.io/TraceMetis/demo.html?lang=zh)中体验 TraceMetis。
 
 <details>
 <summary><b>English</b></summary>

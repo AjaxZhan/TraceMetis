@@ -1,6 +1,6 @@
 {
   "name": "@tracemetis/trajectory",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Claude Code, Codex, Cursor, WorkBuddy, Antigravity and Pi JSONL source adapters and deterministic action grouping.",
   "license": "MIT",
@@ -58,8 +58,8 @@
     }
   },
   "dependencies": {
-    "@tracemetis/core": "0.1.0",
-    "@tracemetis/plugin-sdk": "0.1.0"
+    "@tracemetis/core": "0.1.1",
+    "@tracemetis/plugin-sdk": "0.1.1"
   },
   "publishConfig": {
     "access": "public"

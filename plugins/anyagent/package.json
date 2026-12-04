@@ -1,6 +1,6 @@
 {
   "name": "@tracemetis/anyagent",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Text-only agent sessions with model services on Claude, Codex, Pi, Cursor, CodeBuddy or Antigravity.",
   "license": "MIT",
