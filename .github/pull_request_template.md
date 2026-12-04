@@ -1,3 +1,5 @@
+<!-- Pull requests go to the `dev` branch. If the base branch above says `main`, change it to `dev`. -->
+
 ## Summary
 
 <!-- What does this change do, and why? -->
@@ -19,6 +21,7 @@ Closes #
 
 ## Checklist
 
+- [ ] The pull request targets `dev`.
 - [ ] `npm run check` passes locally.
 - [ ] Behavioral tests cover new functionality and meaningful failure cases.
 - [ ] Source-, model- and export-specific behavior lives in plugins.
