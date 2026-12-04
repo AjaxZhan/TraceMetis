@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 372" width="880" height="372" role="img" aria-labelledby="tm-study-models-light-title tm-study-models-light-desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" style="font-variant-numeric: tabular-nums">
+  <title id="tm-study-models-light-title">User study results by LLM: helpful rate and Elo rating</title>
+  <desc id="tm-study-models-light-desc">Six LLMs ordered by Elo. 1. GPT-6.1 Sol: helpful 92.0% (95% CI 86.8-95.3%), Elo 1122 (95% CI 1084-1246). 2. Gemini 4 Carbon: helpful 84.0% (95% CI 77.5-88.8%), Elo 1072 (95% CI 1012-1106). 3. Claude Opus 5.5: helpful 89.3% (95% CI 83.5-93.2%), Elo 1070 (95% CI 1012-1146). 4. Claude Sonnet 5.5: helpful 70.5% (95% CI 62.9-77.1%), Elo 926 (95% CI 841-992). 5. DeepSeek V4.1 Flash: helpful 69.6% (95% CI 62.1-76.3%), Elo 906 (95% CI 860-988). 6. GLM-5.3: helpful 65.6% (95% CI 57.7-72.7%), Elo 904 (95% CI 805-934). The first three form one cluster and the last three another. Overall helpful rate 78.7% of 948 trees.</desc>
+  <rect x="4" y="4" width="872" height="364" rx="8" fill="#f3f5f3" stroke="#dde4e0" stroke-width="1"/>
+  <rect x="16" y="64" width="848" height="40" rx="4" fill="#ffffff"/>
+  <rect x="16" y="144" width="848" height="40" rx="4" fill="#ffffff"/>
+  <rect x="16" y="224" width="848" height="40" rx="4" fill="#ffffff"/>
+  <text x="360" y="44" fill="#15201c" font-size="13" font-weight="600" text-anchor="middle">Helpful rate (95% CI)</text>
+  <text x="705" y="44" fill="#15201c" font-size="13" font-weight="600" text-anchor="middle">Elo rating (95% CI)</text>
+  <line x1="251.1" y1="58" x2="251.1" y2="304" stroke="#dde4e0" stroke-width="1"/>
+  <text x="251.1" y="322" fill="#5c6b65" font-size="11" text-anchor="middle">60%</text>
+  <line x1="313.3" y1="58" x2="313.3" y2="304" stroke="#dde4e0" stroke-width="1"/>
+  <text x="313.3" y="322" fill="#5c6b65" font-size="11" text-anchor="middle">70%</text>
+  <line x1="375.6" y1="58" x2="375.6" y2="304" stroke="#dde4e0" stroke-width="1"/>
+  <text x="375.6" y="322" fill="#5c6b65" font-size="11" text-anchor="middle">80%</text>
+  <line x1="437.8" y1="58" x2="437.8" y2="304" stroke="#dde4e0" stroke-width="1"/>
+  <text x="437.8" y="322" fill="#5c6b65" font-size="11" text-anchor="middle">90%</text>
+  <line x1="500" y1="58" x2="500" y2="304" stroke="#dde4e0" stroke-width="1"/>
+  <text x="500" y="322" fill="#5c6b65" font-size="11" text-anchor="middle">100%</text>
+  <line x1="599.2" y1="58" x2="599.2" y2="304" stroke="#dde4e0" stroke-width="1"/>
+  <text x="599.2" y="322" fill="#5c6b65" font-size="11" text-anchor="middle">800</text>
+  <line x1="645.2" y1="58" x2="645.2" y2="304" stroke="#dde4e0" stroke-width="1"/>
+  <text x="645.2" y="322" fill="#5c6b65" font-size="11" text-anchor="middle">900</text>
+  <line x1="691.2" y1="58" x2="691.2" y2="304" stroke="#dde4e0" stroke-width="1"/>
+  <text x="691.2" y="322" fill="#5c6b65" font-size="11" text-anchor="middle">1000</text>
+  <line x1="737.2" y1="58" x2="737.2" y2="304" stroke="#dde4e0" stroke-width="1"/>
+  <text x="737.2" y="322" fill="#5c6b65" font-size="11" text-anchor="middle">1100</text>
+  <line x1="783.2" y1="58" x2="783.2" y2="304" stroke="#dde4e0" stroke-width="1"/>
+  <text x="783.2" y="322" fill="#5c6b65" font-size="11" text-anchor="middle">1200</text>
+  <line x1="20" y1="184" x2="860" y2="184" stroke="#5c6b65" stroke-width="1.2" stroke-dasharray="1.5 3.5" stroke-linecap="round"/>
+  <line x1="367.5" y1="58" x2="367.5" y2="304" stroke="#12987f" stroke-width="1.2" stroke-dasharray="5 4" opacity="0.8"/>
+  <text x="28" y="88.5" fill="#15201c" font-size="13" font-weight="700">1</text>
+  <text x="48" y="88.5" fill="#15201c" font-size="13">GPT-6.1 Sol</text>
+  <line x1="417.9" y1="84" x2="470.8" y2="84" stroke="#7cc7b4" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="450.2" cy="84" r="5.5" fill="#12987f"/>
+  <text x="512" y="88" fill="#5c6b65" font-size="12">92.0%</text>
+  <line x1="729.8" y1="84" x2="804.4" y2="84" stroke="#8fb8f2" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="747.3" cy="84" r="5.5" fill="#2b7de9"/>
+  <text x="832" y="88" fill="#5c6b65" font-size="12">1122</text>
+  <text x="28" y="128.5" fill="#15201c" font-size="13" font-weight="700">2</text>
+  <text x="48" y="128.5" fill="#15201c" font-size="13">Gemini 4 Carbon</text>
+  <line x1="360" y1="124" x2="430.3" y2="124" stroke="#7cc7b4" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="400.4" cy="124" r="5.5" fill="#12987f"/>
+  <text x="512" y="128" fill="#5c6b65" font-size="12">84.0%</text>
+  <line x1="696.7" y1="124" x2="740" y2="124" stroke="#8fb8f2" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="724.3" cy="124" r="5.5" fill="#2b7de9"/>
+  <text x="832" y="128" fill="#5c6b65" font-size="12">1072</text>
+  <text x="28" y="168.5" fill="#15201c" font-size="13" font-weight="700">3</text>
+  <text x="48" y="168.5" fill="#15201c" font-size="13">Claude Opus 5.5</text>
+  <line x1="397.3" y1="164" x2="457.7" y2="164" stroke="#7cc7b4" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="433.4" cy="164" r="5.5" fill="#12987f"/>
+  <text x="512" y="168" fill="#5c6b65" font-size="12">89.3%</text>
+  <line x1="696.7" y1="164" x2="758.4" y2="164" stroke="#8fb8f2" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="723.4" cy="164" r="5.5" fill="#2b7de9"/>
+  <text x="832" y="168" fill="#5c6b65" font-size="12">1070</text>
+  <text x="28" y="208.5" fill="#15201c" font-size="13" font-weight="700">4</text>
+  <text x="48" y="208.5" fill="#15201c" font-size="13">Claude Sonnet 5.5</text>
+  <line x1="269.2" y1="204" x2="357.5" y2="204" stroke="#7cc7b4" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="316.4" cy="204" r="5.5" fill="#12987f"/>
+  <text x="512" y="208" fill="#5c6b65" font-size="12">70.5%</text>
+  <line x1="618.1" y1="204" x2="687.5" y2="204" stroke="#8fb8f2" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="657.2" cy="204" r="5.5" fill="#2b7de9"/>
+  <text x="832" y="208" fill="#5c6b65" font-size="12">926</text>
+  <text x="28" y="248.5" fill="#15201c" font-size="13" font-weight="700">5</text>
+  <text x="48" y="248.5" fill="#15201c" font-size="13">DeepSeek V4.1 Flash</text>
+  <line x1="264.2" y1="244" x2="352.5" y2="244" stroke="#7cc7b4" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="310.8" cy="244" r="5.5" fill="#12987f"/>
+  <text x="512" y="248" fill="#5c6b65" font-size="12">69.6%</text>
+  <line x1="626.8" y1="244" x2="685.7" y2="244" stroke="#8fb8f2" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="648" cy="244" r="5.5" fill="#2b7de9"/>
+  <text x="832" y="248" fill="#5c6b65" font-size="12">906</text>
+  <text x="28" y="288.5" fill="#15201c" font-size="13" font-weight="700">6</text>
+  <text x="48" y="288.5" fill="#15201c" font-size="13">GLM-5.3</text>
+  <line x1="236.8" y1="284" x2="330.1" y2="284" stroke="#7cc7b4" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="286" cy="284" r="5.5" fill="#12987f"/>
+  <text x="512" y="288" fill="#5c6b65" font-size="12">65.6%</text>
+  <line x1="601.5" y1="284" x2="660.8" y2="284" stroke="#8fb8f2" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="647" cy="284" r="5.5" fill="#2b7de9"/>
+  <text x="832" y="288" fill="#5c6b65" font-size="12">904</text>
+  <line x1="28" y1="346" x2="52" y2="346" stroke="#5c6b65" stroke-width="1.2" stroke-dasharray="1.5 3.5" stroke-linecap="round"/>
+  <text x="60" y="350" fill="#5c6b65" font-size="11.5">separates the two clusters</text>
+  <line x1="236" y1="340" x2="236" y2="352" stroke="#12987f" stroke-width="1.2" stroke-dasharray="3 2.5"/>
+  <text x="246" y="350" fill="#5c6b65" font-size="11.5">overall helpful rate: 78.7% of 948 trees</text>
+  <line x1="510" y1="346" x2="540" y2="346" stroke="#8fb8f2" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="525" cy="346" r="4.5" fill="#2b7de9"/>
+  <text x="548" y="350" fill="#5c6b65" font-size="11.5">estimate and 95% confidence interval</text>
+</svg>

@@ -10,20 +10,25 @@
 **TraceMetis structures raw agent traces into hierarchical goals and evidence cards for human review and auditing.<br>Claude Code · Codex · Cursor · WorkBuddy · Antigravity · Pi**
 
 [![Project Page](https://img.shields.io/badge/project-page-19705e?style=flat-square)](https://tencent.github.io/TraceMetis/)
+[![Paper](https://img.shields.io/badge/paper-alphaXiv-b31b1b?style=flat-square)](https://www.alphaxiv.org/abs/2612.tracemetis)
 [![CI](https://img.shields.io/github/actions/workflow/status/tencent/tracemetis/ci.yml?style=flat-square&label=CI)](https://github.com/tencent/tracemetis/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/tracemetis?style=flat-square)](https://www.npmjs.com/package/tracemetis)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D24-19705e?style=flat-square)](package.json)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-555555?style=flat-square)](tsconfig.base.json)
 
-**[Goal definition](packages/cli/standards/en/GOAL_DEFINITION.md) · [Web guide](plugins/web/README.md) · [Architecture](docs/architecture.md)**
+**English** · [简体中文](README.zh-CN.md)
 
-[Install](#install) · [How it compares](#how-it-compares) · [Why we built it](#why-we-built-it) · [What it makes](#what-it-makes) · [Verified runs](#verified-on-real-long-horizon-runs) · [Quickstart](#quickstart) · [Models & dials](#models-providers-and-stages) · [How it works](#how-reconstruction-stays-bounded-and-drift-free) · [Architecture](#architecture)
+**[Interactive demo](https://tencent.github.io/TraceMetis/demo.html?lang=en)** · **[Install](#install)** · **[User study](#user-study-do-goal-trees-help)** · **[How it compares](#how-it-compares)** · **[Why we built it](#why-we-built-it)**
+
+[What it makes](#what-it-makes) · [Verified runs](#verified-on-real-long-horizon-runs) · **[Quickstart](#quickstart)** · [Models & dials](#models-providers-and-stages) · [How it works](#how-reconstruction-stays-bounded-and-drift-free) · [Architecture](#architecture)
 
 <code>npx tracemetis web --open</code>
 
 ### Short Demo
 
 https://github.com/user-attachments/assets/37025b77-591f-498a-881a-02e77c550162
+
+You can play with TraceMetis in our [online interactive demo](https://tencent.github.io/TraceMetis/demo.html?lang=en).
 
 <details>
 <summary><b>中文版</b></summary>
@@ -73,18 +78,58 @@ TraceMetis coalesces low-level events into numbered actions, reconstructs the mi
 
 ## Install
 
-Requires **Node.js 24+**. Install the `tracemetis` command from npm:
+Requires **Node.js 24+**.
+
+### Install from npm
 
 ```bash
 npm install -g tracemetis
 tracemetis web --open
 ```
 
-Or run it once without installing: `npx tracemetis web --open`. `web` starts the local loopback workbench on `127.0.0.1` and opens it in your browser.
+Or run it once without installing:
 
-`tracemetis upgrade` later replaces a global installation with the latest npm release (stop `tracemetis web` first); `tracemetis upgrade --check` only reports whether there is one. `npx tracemetis@latest` always runs the latest release. Once a day, a command run in a terminal also asks npm for the latest version number in a background process, without waiting for the answer, and the next command prints one line when a newer release exists. The check sends nothing about your sessions; set `TRACEMETIS_NO_UPDATE_CHECK=1` to turn it off.
+```bash
+npx tracemetis web --open
+```
 
-To run from source instead (needs **npm 11+**; every workspace package builds locally with no private registry access):
+`web` starts the local loopback workbench on `127.0.0.1` and opens it in your browser.
+
+### Let your agent install it
+
+Copy the prompt below into WorkBuddy, Claude Code, Codex or another agent. It installs Node.js 24 or makes it the default if needed, then installs and opens TraceMetis.
+
+<details>
+<summary><b>Prompt for your agent</b></summary>
+
+```text
+Please install TraceMetis (https://www.npmjs.com/package/tracemetis) on this machine and open its local web workbench. TraceMetis requires Node.js 24 or newer.
+
+1. Run `node -v` and `which -a node` (on Windows: `where node`) to see the current Node.js version and every node on PATH.
+2. If node is missing, or the default is older than v24:
+   - If a version manager is installed (nvm, fnm, volta, asdf, mise, or n), use it to install Node.js 24 and make it the default, e.g. `nvm install 24 && nvm alias default 24`, `fnm install 24 && fnm default 24`, or `volta install node@24`.
+   - Otherwise install Node.js 24 the standard way for this OS (Homebrew on macOS, the official installer or winget on Windows, the distro's package manager or NodeSource on Linux), or install nvm first and use it.
+   - If Node.js 24 is already installed but is not the default, make it the default: update the version manager's default, or fix PATH order in the shell profile so it comes before the older node.
+   - Do not uninstall other Node.js versions.
+3. Open a new shell (or source the shell profile) and confirm `node -v` prints v24 or later.
+4. Run `npm install -g tracemetis`. If it fails with EACCES, do not use sudo; use the version manager's Node.js or set a user-owned npm prefix instead.
+5. Confirm `tracemetis --version` works.
+6. Start the workbench with `tracemetis web --open`. It keeps running and opens the browser at a 127.0.0.1 address; run it in the background or a separate terminal.
+
+When done, tell me the Node.js version now in use, anything you changed in my environment, and the workbench URL.
+```
+
+</details>
+
+### Update
+
+- `tracemetis upgrade` replaces a global installation with the latest npm release (stop `tracemetis web` first); `tracemetis upgrade --check` only reports whether there is one.
+- `npx tracemetis@latest` always runs the latest release.
+- Once a day, a command run in a terminal also asks npm for the latest version number in a background process, without waiting for the answer, and the next command prints one line when a newer release exists. The check sends nothing about your sessions; set `TRACEMETIS_NO_UPDATE_CHECK=1` to turn it off.
+
+### Install from source
+
+Needs **npm 11+**; every workspace package builds locally with no private registry access.
 
 ```bash
 git clone https://github.com/tencent/tracemetis.git
@@ -94,6 +139,8 @@ npm run web -- --open
 ```
 
 In a source checkout, `npm start --` stands in for `tracemetis` in every command below (`npm start -- analyze …`), and `npm run web` builds the workspace before it starts the workbench.
+
+### Agents and sign-in
 
 Out of the box, TraceMetis uses your existing **Claude Code**, **Codex**, **Cursor**, **Pi**, **CodeBuddy**, or **Antigravity** login—no config file or separate API key is required to run your first analysis.
 
@@ -171,6 +218,30 @@ printf '%s' "$TEAM_KEY" | tracemetis config set --stdin provider.team.apiKey
 See [`config.example.json`](config.example.json) for every supported top-level field.
 
 </details>
+
+---
+
+## User study: do goal trees help?
+
+In a blind pairwise study, 14 people who use agents daily judged goal trees that six LLMs reconstructed from their own sessions (474 votes on 142 sessions of 100–968 actions). **78.7% of the trees made a run easier to understand than its transcript.** The model matters: GPT-6.1 Sol, Gemini 4 Carbon, and Claude Opus 5.5 form a top cluster, preferred over the other three about 73% of the time.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/figures/user-study-models-dark.svg">
+    <img alt="Helpful rate and Elo rating with 95% confidence intervals for six LLMs. GPT-6.1 Sol, Gemini 4 Carbon, and Claude Opus 5.5 form a top cluster at Elo 1070–1122 and 84–92% helpful; Claude Sonnet 5.5, DeepSeek V4.1 Flash, and GLM-5.3 form a second cluster at Elo 904–926 and 66–71% helpful" src="docs/figures/user-study-models-light.svg" width="880">
+  </picture>
+</p>
+
+Trees with more goals and a deeper hierarchy helped most; a tree in which one goal holds a long flat list of actions helped least.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/figures/user-study-structure-dark.svg">
+    <img alt="Helpful rate at the two ends of each tree feature: 57.2% for fewer than 8 goals per 100 actions versus 95.6% for 24–40; 53% for fewer than 3 levels versus 91% for 7 or more; 37.5% when one goal directly holds over half the actions versus 90.3% when none holds over a tenth. By session length: 74.2%, 81.1%, and 86.8%" src="docs/figures/user-study-structure-light.svg" width="880">
+  </picture>
+</p>
+
+Read the [paper](https://www.alphaxiv.org/abs/2612.tracemetis) for the study design, the statistics, the reliability checks, and more on what makes a goal tree helpful.
 
 ---
 
@@ -444,3 +515,19 @@ Start with [`CONTRIBUTING.md`](CONTRIBUTING.md), [`docs/architecture.md`](docs/a
 ## License
 
 [MIT](LICENSE). The icons and brand marks in the web app and exported pages keep their own licenses; see [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTICES).
+
+---
+
+## Citation
+
+If you use TraceMetis in your research, please cite the [paper](https://www.alphaxiv.org/abs/2612.tracemetis):
+
+```bibtex
+@misc{2612.tracemetis,
+  title={TraceMetis: Towards Agent Comprehensibility},
+  author={Zhao Zhang and Chao Peng and Peijie Dong and Laiheng Song and Guoqing Wang and Hande Dong and Qiang Lin and Yingfei Xiong},
+  year={2026},
+  publisher={alphaXiv},
+  url={https://www.alphaxiv.org/abs/2612.tracemetis},
+}
+```
