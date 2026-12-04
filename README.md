@@ -10,7 +10,7 @@
 **TraceMetis structures raw agent traces into hierarchical goals and evidence cards for human review and auditing.<br>Claude Code · Codex · Cursor · WorkBuddy · Antigravity · Pi**
 
 [![Project Page](https://img.shields.io/badge/project-page-19705e?style=flat-square)](https://tencent.github.io/TraceMetis/)
-[![Paper](https://img.shields.io/badge/paper-alphaXiv-b31b1b?style=flat-square)](https://www.alphaxiv.org/abs/2612.tracemetis)
+[![Paper](https://img.shields.io/badge/paper-arXiv-b31b1b?style=flat-square)](https://arxiv.org/abs/2612.05953)
 [![CI](https://img.shields.io/github/actions/workflow/status/tencent/tracemetis/ci.yml?style=flat-square&label=CI)](https://github.com/tencent/tracemetis/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/tracemetis?style=flat-square)](https://www.npmjs.com/package/tracemetis)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D24-19705e?style=flat-square)](package.json)
@@ -241,7 +241,7 @@ Trees with more goals and a deeper hierarchy helped most; a tree in which one go
   </picture>
 </p>
 
-Read the [paper](https://www.alphaxiv.org/abs/2612.tracemetis) for the study design, the statistics, the reliability checks, and more on what makes a goal tree helpful.
+Read the [paper](https://arxiv.org/abs/2612.05953) for the study design, the statistics, the reliability checks, and more on what makes a goal tree helpful.
 
 ---
 
@@ -520,14 +520,16 @@ Start with [`CONTRIBUTING.md`](CONTRIBUTING.md), [`docs/architecture.md`](docs/a
 
 ## Citation
 
-If you use TraceMetis in your research, please cite the [paper](https://www.alphaxiv.org/abs/2612.tracemetis):
+If you use TraceMetis in your research, please cite the [paper](https://arxiv.org/abs/2612.05953):
 
 ```bibtex
-@misc{2612.tracemetis,
+@misc{zhang2026tracemetisagentcomprehensibility,
   title={TraceMetis: Towards Agent Comprehensibility},
   author={Zhao Zhang and Chao Peng and Peijie Dong and Laiheng Song and Guoqing Wang and Hande Dong and Qiang Lin and Yingfei Xiong},
   year={2026},
-  publisher={alphaXiv},
-  url={https://www.alphaxiv.org/abs/2612.tracemetis},
+  eprint={2612.05953},
+  archivePrefix={arXiv},
+  primaryClass={cs.AI},
+  url={https://arxiv.org/abs/2612.05953},
 }
 ```

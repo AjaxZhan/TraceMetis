@@ -10,7 +10,7 @@
 **TraceMetis 把智能体的原始轨迹整理成层级目标和证据卡片，供人审阅和审计。<br>Claude Code · Codex · Cursor · WorkBuddy · Antigravity · Pi**
 
 [![Project Page](https://img.shields.io/badge/project-page-19705e?style=flat-square)](https://tencent.github.io/TraceMetis/)
-[![Paper](https://img.shields.io/badge/paper-alphaXiv-b31b1b?style=flat-square)](https://www.alphaxiv.org/abs/2612.tracemetis)
+[![Paper](https://img.shields.io/badge/paper-arXiv-b31b1b?style=flat-square)](https://arxiv.org/abs/2612.05953)
 [![CI](https://img.shields.io/github/actions/workflow/status/tencent/tracemetis/ci.yml?style=flat-square&label=CI)](https://github.com/tencent/tracemetis/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/tracemetis?style=flat-square)](https://www.npmjs.com/package/tracemetis)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D24-19705e?style=flat-square)](package.json)
@@ -241,7 +241,7 @@ printf '%s' "$TEAM_KEY" | tracemetis config set --stdin provider.team.apiKey
   </picture>
 </p>
 
-研究设计、统计方法、可靠性检验，以及什么样的目标树更有帮助的更多分析，请阅读[论文](https://www.alphaxiv.org/abs/2612.tracemetis)。
+研究设计、统计方法、可靠性检验，以及什么样的目标树更有帮助的更多分析，请阅读[论文](https://arxiv.org/abs/2612.05953)。
 
 ---
 
@@ -520,14 +520,16 @@ npm pack --workspace tracemetis --dry-run --ignore-scripts
 
 ## 引用
 
-如果你在研究中使用了 TraceMetis，请引用[论文](https://www.alphaxiv.org/abs/2612.tracemetis)：
+如果你在研究中使用了 TraceMetis，请引用[论文](https://arxiv.org/abs/2612.05953)：
 
 ```bibtex
-@misc{2612.tracemetis,
+@misc{zhang2026tracemetisagentcomprehensibility,
   title={TraceMetis: Towards Agent Comprehensibility},
   author={Zhao Zhang and Chao Peng and Peijie Dong and Laiheng Song and Guoqing Wang and Hande Dong and Qiang Lin and Yingfei Xiong},
   year={2026},
-  publisher={alphaXiv},
-  url={https://www.alphaxiv.org/abs/2612.tracemetis},
+  eprint={2612.05953},
+  archivePrefix={arXiv},
+  primaryClass={cs.AI},
+  url={https://arxiv.org/abs/2612.05953},
 }
 ```
