@@ -9,3 +9,4 @@ coverage/
 *.tgz
 .npm-cache/
 .preview-home/
+packages/cli/README.md

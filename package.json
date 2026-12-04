@@ -1,6 +1,6 @@
 {
   "name": "tracemetis-workspace",
-  "version": "0.1.0-dev.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "TraceMetis \u2014 toward agent comprehensibility.",

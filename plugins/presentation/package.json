@@ -1,10 +1,18 @@
 {
   "name": "@tracemetis/presentation",
-  "version": "0.1.0-dev.0",
-  "private": true,
+  "version": "0.1.0",
   "type": "module",
   "description": "Model stages for display text and three-turn Markdown node detail cards.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Tencent/TraceMetis.git",
+    "directory": "plugins/presentation"
+  },
+  "homepage": "https://github.com/Tencent/TraceMetis/tree/main/plugins/presentation#readme",
+  "bugs": {
+    "url": "https://github.com/Tencent/TraceMetis/issues"
+  },
   "engines": {
     "node": ">=24"
   },
@@ -26,7 +34,10 @@
     }
   },
   "dependencies": {
-    "@tracemetis/core": "0.1.0-dev.0",
-    "@tracemetis/plugin-sdk": "0.1.0-dev.0"
+    "@tracemetis/core": "0.1.0",
+    "@tracemetis/plugin-sdk": "0.1.0"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

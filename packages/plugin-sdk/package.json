@@ -1,10 +1,18 @@
 {
   "name": "@tracemetis/plugin-sdk",
-  "version": "0.1.0-dev.0",
-  "private": true,
+  "version": "0.1.0",
   "type": "module",
   "description": "Typed extension points and explicit plugin lifecycle contracts.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Tencent/TraceMetis.git",
+    "directory": "packages/plugin-sdk"
+  },
+  "homepage": "https://github.com/Tencent/TraceMetis/tree/main/packages/plugin-sdk#readme",
+  "bugs": {
+    "url": "https://github.com/Tencent/TraceMetis/issues"
+  },
   "engines": {
     "node": ">=24"
   },
@@ -21,6 +29,9 @@
     }
   },
   "dependencies": {
-    "@tracemetis/core": "0.1.0-dev.0"
+    "@tracemetis/core": "0.1.0"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

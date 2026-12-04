@@ -1,10 +1,18 @@
 {
   "name": "@tracemetis/model-anyagent",
-  "version": "0.1.0-dev.0",
-  "private": true,
+  "version": "0.1.0",
   "type": "module",
   "description": "Text-only Agent SDK sessions for incremental goal analysis.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Tencent/TraceMetis.git",
+    "directory": "plugins/model-anyagent"
+  },
+  "homepage": "https://github.com/Tencent/TraceMetis/tree/main/plugins/model-anyagent#readme",
+  "bugs": {
+    "url": "https://github.com/Tencent/TraceMetis/issues"
+  },
   "engines": {
     "node": ">=24"
   },
@@ -23,7 +31,10 @@
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.319",
     "@tencent-ai/agent-sdk": "0.3.301",
-    "@tracemetis/anyagent": "0.1.0-dev.0",
-    "@tracemetis/core": "0.1.0-dev.0"
+    "@tracemetis/anyagent": "0.1.0",
+    "@tracemetis/core": "0.1.0"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

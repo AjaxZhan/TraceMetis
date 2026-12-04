@@ -1,10 +1,18 @@
 {
   "name": "@tracemetis/local-store",
-  "version": "0.1.0-dev.0",
-  "private": true,
+  "version": "0.1.0",
   "type": "module",
   "description": "File-based artifact and checkpoint store for TraceMetis.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Tencent/TraceMetis.git",
+    "directory": "plugins/local-store"
+  },
+  "homepage": "https://github.com/Tencent/TraceMetis/tree/main/plugins/local-store#readme",
+  "bugs": {
+    "url": "https://github.com/Tencent/TraceMetis/issues"
+  },
   "engines": {
     "node": ">=24"
   },
@@ -21,7 +29,10 @@
     }
   },
   "dependencies": {
-    "@tracemetis/core": "0.1.0-dev.0",
-    "@tracemetis/plugin-sdk": "0.1.0-dev.0"
+    "@tracemetis/core": "0.1.0",
+    "@tracemetis/plugin-sdk": "0.1.0"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

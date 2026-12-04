@@ -1,10 +1,18 @@
 {
   "name": "tracemetis",
-  "version": "0.1.0-dev.0",
-  "private": true,
+  "version": "0.1.0",
   "type": "module",
   "description": "TraceMetis command-line entry point.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Tencent/TraceMetis.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/Tencent/TraceMetis#readme",
+  "bugs": {
+    "url": "https://github.com/Tencent/TraceMetis/issues"
+  },
   "engines": {
     "node": ">=24"
   },
@@ -23,15 +31,22 @@
     }
   },
   "bin": {
-    "tracemetis": "./dist/bin.js"
+    "tracemetis": "dist/bin.js"
+  },
+  "scripts": {
+    "prepack": "node ../../tooling/npm-readme.mjs",
+    "postpack": "node ../../tooling/npm-readme.mjs --remove"
   },
   "dependencies": {
-    "@tracemetis/runtime": "0.1.0-dev.0",
-    "@tracemetis/local-store": "0.1.0-dev.0",
-    "@tracemetis/trajectory": "0.1.0-dev.0",
-    "@tracemetis/model-cli": "0.1.0-dev.0",
-    "@tracemetis/model-anyagent": "0.1.0-dev.0",
-    "@tracemetis/presentation": "0.1.0-dev.0",
-    "@tracemetis/web": "0.1.0-dev.0"
+    "@tracemetis/runtime": "0.1.0",
+    "@tracemetis/local-store": "0.1.0",
+    "@tracemetis/trajectory": "0.1.0",
+    "@tracemetis/model-cli": "0.1.0",
+    "@tracemetis/model-anyagent": "0.1.0",
+    "@tracemetis/presentation": "0.1.0",
+    "@tracemetis/web": "0.1.0"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
