@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, open, readFile, unlink, readdir } from 'node:fs/promises';
+import { mkdir, readFile, readdir } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
@@ -18,6 +18,7 @@ import {
 } from '@tracemetis/runtime';
 import { AnyAgentModelProvider, type Services } from '@tracemetis/model-anyagent';
 import { reportModelCall } from './health.js';
+import { acquireLock, releaseLock } from './lock.js';
 import {
   displayPlugin,
   detailsPlugin,
@@ -35,7 +36,23 @@ import { resolveAgents, type AgentChoice } from './agents.js';
 import type { CliOutput } from './index.js';
 
 const usage =
-  'Usage: tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl> --out <presentation.json> --run-dir <directory> [--html <session.html>] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--source-dir <directory>] [--agent claude|codex|pi|cursor|codebuddy|antigravity] [--provider <name>] [--model <model>] [--effort low|medium|high] [--concurrency 2] [--language en|zh] [--details <goal or constraint ID>]... [--no-details] [--state-dir <directory>] [--resume] [--retry-output-tokens <limit>]\n\nEvery node gets a detail card unless --details names the ones that do; --no-details writes none. Cards written by an earlier run stay while their node is unchanged. --concurrency cards are written at once: the saved "concurrency.details" setting by default, else 2. --source-dir is the working directory of the agent, which shortens the file paths in the detail material.\n';
+  'Usage: tracemetis generate-presentation <session.goals.json> --actions <actions.jsonl> --out <presentation.json> --run-dir <directory> [--html <session.html>] [--events <events.jsonl>] [--display <display.json>] [--material <file>] [--source-dir <directory>] [--agent claude|codex|pi|cursor|codebuddy|antigravity] [--provider <name>] [--model <model>] [--effort low|medium|high] [--concurrency 2] [--language en|zh] [--details <goal or constraint ID>]... [--no-details] [--state-dir <directory>] [--resume] [--call-output-tokens <limit>] [--retry-output-tokens <limit>]\n\nEvery node gets a detail card unless --details names the ones that do; --no-details writes none. Cards written by an earlier run stay while their node is unchanged. --concurrency cards are written at once: the saved "concurrency.details" setting by default, else 2. --source-dir is the working directory of the agent, which shortens the file paths in the detail material.\n';
+
+export function presentationOutputLimits(
+  config: UserConfig,
+  flags: { callOutputTokens?: string | undefined; retryOutputTokens?: string | undefined },
+): { maxOutputTokens: number; retryOutputTokens: number } {
+  const budget = budgetOf(config, 'presentation');
+  const maxOutputTokens =
+    flags.callOutputTokens !== undefined
+      ? Number(flags.callOutputTokens)
+      : budget.maxCallOutputTokens;
+  const retryOutputTokens =
+    flags.retryOutputTokens !== undefined
+      ? Number(flags.retryOutputTokens)
+      : Math.max(budget.retryOutputTokens, maxOutputTokens);
+  return { maxOutputTokens, retryOutputTokens };
+}
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 async function jsonl(path: string): Promise<unknown[]> {
   return (await readFile(path, 'utf8'))
@@ -82,6 +99,7 @@ export async function runPresentation(
           model: { type: 'string' },
           effort: { type: 'string' },
           concurrency: { type: 'string' },
+          'call-output-tokens': { type: 'string' },
           'retry-output-tokens': { type: 'string' },
           resume: { type: 'boolean' },
           language: { type: 'string' },
@@ -143,11 +161,16 @@ export async function runPresentation(
       if (Object.hasOwn(materials, name)) throw new Error('Duplicate material ' + name);
       materials[name] = await readFile(path, 'utf8');
     }
+    const limits = presentationOutputLimits(config, {
+      callOutputTokens: v['call-output-tokens'],
+      retryOutputTokens: v['retry-output-tokens'],
+    });
     const options = displayPlugin.parseConfig({
       model,
       directory: join(directory, 'display'),
       concurrency: Number(v.concurrency ?? concurrencyOf(config).details),
-      ...(v['retry-output-tokens'] ? { retryOutputTokens: Number(v['retry-output-tokens']) } : {}),
+      maxOutputTokens: limits.maxOutputTokens,
+      retryOutputTokens: limits.retryOutputTokens,
     });
     // Validate the entire source before making paid calls or reserving an audit directory.
     validateSessionView({
@@ -159,15 +182,14 @@ export async function runPresentation(
     });
     await mkdir(dirname(directory), { recursive: true });
     if (!v.resume) await mkdir(directory);
-    const handle = await open(join(directory, '.running'), 'wx', 0o600);
-    lock = join(directory, '.running');
-    try {
-      await handle.writeFile(
-        JSON.stringify({ pid: process.pid, started: new Date().toISOString() }),
+    const lockPath = join(directory, '.running');
+    if (!(await acquireLock(lockPath, { started: new Date().toISOString() })))
+      throw new Error(
+        'Presentation run is locked: ' +
+          lockPath +
+          '. Another process is running it; stop that one first.',
       );
-    } finally {
-      await handle.close();
-    }
+    lock = lockPath;
     const manifestPath = join(directory, 'manifest.json');
     // A resumed run keeps its language.
     const saved = v.resume
@@ -251,6 +273,7 @@ export async function runPresentation(
         error: (s: string) => output.stderr(s + '\n'),
       },
     };
+    const presentationBudget = budgetOf(config, 'presentation');
     const context: SessionStageContext = {
       runId: snapshot.runId,
       sessionId: snapshot.sessionId,
@@ -258,7 +281,12 @@ export async function runPresentation(
       locale: localeOf(language),
       signal,
       ...(host.onProgress ? { onProgress: host.onProgress } : {}),
-      budget: budgetOf(config, 'presentation'),
+      budget: {
+        maxModelCalls: presentationBudget.maxModelCalls,
+        maxInputTokens: presentationBudget.maxInputTokens,
+        maxOutputTokens: presentationBudget.maxOutputTokens,
+        maxRepairRounds: presentationBudget.maxRepairRounds,
+      },
     };
     const registry = new PluginRegistry('stage');
     let display;
@@ -352,7 +380,7 @@ export async function runPresentation(
     try {
       await provider?.close();
     } finally {
-      if (lock) await unlink(lock);
+      if (lock) await releaseLock(lock, output);
       process.removeListener('SIGINT', stop);
       process.removeListener('SIGTERM', stop);
     }

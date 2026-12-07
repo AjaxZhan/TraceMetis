@@ -25,6 +25,7 @@ import type { ModelRequest, RunContext } from '@tracemetis/core';
 import { claudeAdapter } from '../plugins/model-anyagent/dist/claude.js';
 import { codebuddyAdapter } from '../plugins/model-anyagent/dist/codebuddy.js';
 import type * as ClaudeSdkModule from '@anthropic-ai/claude-agent-sdk';
+import { guardDeletions } from './delete-guard.ts';
 
 async function storage(t: TestContext) {
   const directory = await mkdtemp(join(tmpdir(), 'tracemetis-agents-'));
@@ -410,6 +411,26 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.equal(start.params.modelProvider, undefined);
     assert.ok(!start.args.join(' ').includes('anyagent_external'));
     assert.ok(start.params.cwd.startsWith(join(directory, 'agents', 'codex', 'workspaces')));
+
+    // The next run prepares the home again, after a token refresh replaced the link, without
+    // removing anything: delete-guarded agent shells would refuse it.
+    const guard = guardDeletions(directory);
+    try {
+      await provider.generate({ ...request, model: undefined }, ctx);
+    } finally {
+      guard.restore();
+    }
+    assert.deepEqual(guard.refused, []);
+    const again = (await readFile(join(directory, 'rpc.jsonl'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((s) => JSON.parse(s))
+      .filter((r) => r.method === 'thread/start' || r.method === 'thread/resume')
+      .at(-1);
+    assert.notEqual(again, start);
+    assert.equal(again.auth, join(userHome, 'auth.json'));
+    assert.deepEqual([...again.entries].sort(), ['auth.json', 'config.toml']);
+    assert.match(again.config, /model = "user-default"/);
   } finally {
     await provider.close();
     for (const key of ['PATH', 'CODEX_HOME', 'HOME']) {
@@ -672,6 +693,16 @@ test('unreachable endpoints and refused keys are told apart from other failures,
     ['Upstream answered 503 Service Unavailable ' + secret, 'unavailable'],
     ['401 Unauthorized for bearer ' + secret, 'authentication-rejected'],
     ['Pi response stopped with length. ' + secret, 'output-limit'],
+    [
+      "Tencent: an empty reply (the model answered nothing; try again) — cut at its length, the whole output spent on reasoning (the request's limit was 8000 tokens: raise max_tokens in the agent, or ask for less reasoning) " +
+        secret,
+      'output-limit',
+    ],
+    ['400 Bad Request: max_tokens (16000) exceeds the model limit of 8192 ' + secret, 'backend'],
+    [
+      '429: Number of request output tokens has exceeded your per-minute rate limit ' + secret,
+      'backend',
+    ],
   ];
   for (const [message, code] of cases) {
     let recorded: AgentCall | undefined;

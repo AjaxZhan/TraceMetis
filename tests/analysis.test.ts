@@ -450,6 +450,36 @@ test('a presentation that runs out of its configured budget finishes on resume w
   assert.equal(await f.run(['--resume']), 0, f.errors());
   await readFile(join(f.out, 'session.html'));
 });
+test('detail-card per-call output limits come from settings and CLI flags', async (t) => {
+  const f = await fixture(t);
+  f.configuration.budgets.presentation = { maxCallOutputTokens: 14_000, retryOutputTokens: 20_000 };
+  f.model.fail('card', 1);
+  assert.equal(await f.run(), 0, f.errors());
+  const req1 = await json(
+    join(f.out, 'presentation/nodes/n1/attempt-001/01-questions.request.json'),
+  );
+  const req2 = await json(
+    join(f.out, 'presentation/nodes/n1/attempt-002/01-questions.request.json'),
+  );
+  assert.equal(req1.maxOutputTokens, 14_000);
+  assert.equal(req2.maxOutputTokens, 20_000);
+
+  const f2 = await fixture(t);
+  f2.model.fail('card', 1);
+  assert.equal(
+    await f2.run(['--call-output-tokens', '12000', '--retry-output-tokens', '24000']),
+    0,
+    f2.errors(),
+  );
+  const cliReq1 = await json(
+    join(f2.out, 'presentation/nodes/n1/attempt-001/01-questions.request.json'),
+  );
+  const cliReq2 = await json(
+    join(f2.out, 'presentation/nodes/n1/attempt-002/01-questions.request.json'),
+  );
+  assert.equal(cliReq1.maxOutputTokens, 12_000);
+  assert.equal(cliReq2.maxOutputTokens, 24_000);
+});
 test('interrupted goal labeling retains earlier accepted batches and resumes the pipeline', async (t) => {
   const f = await fixture(t),
     abort = new AbortController();

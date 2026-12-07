@@ -12,6 +12,10 @@ import {
 } from '@tracemetis/core';
 import { t } from './locales.gen.js';
 
+export const DEFAULT_MAX_OUTPUT_TOKENS = 8000;
+export const MIN_OUTPUT_TOKENS = 100;
+export const MAX_OUTPUT_TOKENS = 32000;
+
 export const digest = (value: unknown) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export async function save(path: string, value: unknown): Promise<void> {
@@ -87,18 +91,23 @@ export async function job<T>(options: {
       'Presentation stages require a provider with isolated conversations (use AnyAgent)',
     );
   await mkdir(directory, { recursive: true });
-  const hash = digest({
+  const baseInput = {
     input: options.identity,
     model: options.model,
     system: options.system,
-    outputLimit: options.maxOutputTokens,
-  });
+  };
+  const hash = digest(baseInput);
+  const legacyHashes = new Set([
+    digest({ ...baseInput, outputLimit: DEFAULT_MAX_OUTPUT_TOKENS }),
+    digest({ ...baseInput, outputLimit: options.maxOutputTokens }),
+  ]);
   const existing = (await load(join(directory, 'accepted.json'))) as
     { inputHash: string; result: unknown; resultHash: string } | undefined;
   if (existing) {
     if (existing.resultHash !== digest(existing.result))
       throw new Error('Saved presentation job differs from its result hash: ' + directory);
-    if (existing.inputHash === hash) return options.parse(existing.result);
+    if (existing.inputHash === hash || legacyHashes.has(existing.inputHash))
+      return options.parse(existing.result);
     await supersede(directory);
   }
   const attempts = (await readdir(directory)).filter((n) => /^attempt-\d+$/.test(n)).sort();
@@ -142,6 +151,8 @@ export async function job<T>(options: {
         await save(prefix + '.failure.json', {
           status: 'failed',
           name: error instanceof Error ? error.name : 'Error',
+          phase,
+          maxOutputTokens: request.maxOutputTokens,
         });
         throw error;
       }

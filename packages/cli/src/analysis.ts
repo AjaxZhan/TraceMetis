@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { access, mkdir, open, readFile, unlink } from 'node:fs/promises';
+import { access, mkdir, open, readFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
@@ -23,11 +23,12 @@ import {
   stageFlags,
 } from './analyze.js';
 import { agentIdentity, resolveAgents, serviceBindings } from './agents.js';
-import { runPresentation } from './presentation.js';
+import { presentationOutputLimits, runPresentation } from './presentation.js';
 import { readStandards } from './standards.js';
 import { writeJson, writeText } from './goal-run.js';
 import { goalReadOffset, sourceDirectory, writeAnalysisPage } from './analysis-files.js';
 import type { CliOutput } from './index.js';
+import { acquireLock, releaseLock } from './lock.js';
 import { FORMAT_USAGE, isFormat } from './trajectory.js';
 
 const usage = `Usage: tracemetis analyze <${FORMAT_USAGE}> <trace.jsonl> --out <directory>
@@ -37,7 +38,7 @@ const usage = `Usage: tracemetis analyze <${FORMAT_USAGE}> <trace.jsonl> --out <
   [--<stage>-effort <effort>]   with <stage> label, organize, name or present
   [--material <file>] [--standards-dir <directory>] [--rounds 3]
   [--no-reorg] [--compact-window 36] [--batch-min 22] [--batch-max 34]
-  [--concurrency 2] [--state-dir <directory>] [--resume] [--retry-output-tokens <limit>]
+  [--concurrency 2] [--state-dir <directory>] [--resume] [--call-output-tokens <limit>] [--retry-output-tokens <limit>]
   [--watch [--poll-ms 1000] | --finish] [--language en|zh] [--no-web] [--port <port>]
   [--no-details] [--details all|<goal or constraint ID>]... [--resume --details-only]
 
@@ -294,6 +295,7 @@ export async function runAnalysis(
           'batch-max': { type: 'string', default: '34' },
           concurrency: { type: 'string' },
           'state-dir': { type: 'string' },
+          'call-output-tokens': { type: 'string' },
           'retry-output-tokens': { type: 'string' },
           watch: { type: 'boolean' },
           finish: { type: 'boolean' },
@@ -384,11 +386,16 @@ export async function runAnalysis(
       throw new Error(
         '--batch-min and --batch-max must be integers with 1 ≤ --batch-min ≤ --batch-max',
       );
+    const limits = presentationOutputLimits(config, {
+      callOutputTokens: v['call-output-tokens'],
+      retryOutputTokens: v['retry-output-tokens'],
+    });
     presentationConfig({
       model: stages.present.model,
       directory: 'preflight',
       concurrency: Number(concurrency),
-      ...(v['retry-output-tokens'] ? { retryOutputTokens: Number(v['retry-output-tokens']) } : {}),
+      maxOutputTokens: limits.maxOutputTokens,
+      retryOutputTokens: limits.retryOutputTokens,
     });
 
     // Freeze reference documents before the first model call. Downstream stages read these
@@ -435,24 +442,11 @@ export async function runAnalysis(
       await mkdir(directory);
     }
     const lockPath = join(directory, '.running');
-    const handle = await open(lockPath, 'wx', 0o600).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'EEXIST')
-        throw new Error(
-          'Analysis is locked: ' +
-            lockPath +
-            '. Stop its recorded process before removing a stale lock.',
-          { cause: error },
-        );
-      throw error;
-    });
-    lock = lockPath;
-    try {
-      await handle.writeFile(
-        JSON.stringify({ pid: process.pid, started: new Date().toISOString() }),
+    if (!(await acquireLock(lockPath, { started: new Date().toISOString() })))
+      throw new Error(
+        'Analysis is locked: ' + lockPath + '. Another process is running it; stop that one first.',
       );
-    } finally {
-      await handle.close();
-    }
+    lock = lockPath;
     const manifestPath = join(directory, 'analysis.manifest.json');
     const snapshotPath = join(directory, SNAPSHOT);
     // Live analyses started before live runs kept a copy still follow the original.
@@ -654,7 +648,12 @@ export async function runAnalysis(
         ...stateArgs,
         ...materialArgs,
         ...(await sourceDirectory(directory).then((dir) => (dir ? ['--source-dir', dir] : []))),
-        ...(v['retry-output-tokens'] ? ['--retry-output-tokens', v['retry-output-tokens']] : []),
+        ...(v['call-output-tokens'] !== undefined
+          ? ['--call-output-tokens', v['call-output-tokens']]
+          : []),
+        ...(v['retry-output-tokens'] !== undefined
+          ? ['--retry-output-tokens', v['retry-output-tokens']]
+          : []),
         ...((await exists(join(presentationDirectory, 'manifest.json'))) ? ['--resume'] : []),
       ],
       presentationOutput,
@@ -726,7 +725,7 @@ export async function runAnalysis(
     controller.abort();
     process.removeListener('SIGINT', stop);
     process.removeListener('SIGTERM', stop);
-    if (lock) await unlink(lock);
+    if (lock) await releaseLock(lock, output);
     await close?.().catch(() => {});
   }
 }
