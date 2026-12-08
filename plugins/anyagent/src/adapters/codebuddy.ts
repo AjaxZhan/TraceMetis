@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import type * as CodeBuddySdk from '@tencent-ai/agent-sdk';
 import type { SessionOptions as Options } from '@tencent-ai/agent-sdk';
@@ -75,6 +76,14 @@ export class CodeBuddyAdapter implements AgentAdapter {
       },
     });
     try {
+      if (typeof session.accountInfo === 'function') {
+        const account = object(await abortable(session.accountInfo(), signal));
+        if (!string(account.userId) && !string(account.uid) && !string(account.token))
+          throw new AnyAgentError(
+            'AUTHENTICATION_REQUIRED',
+            'Not logged in to CodeBuddy; run codebuddy and /login.',
+          );
+      }
       // The CLI answers with `id` and `name`, unlike the `value` its declarations name.
       return modelChoices(await abortable(session.supportedModels(), signal), (m) => ({
         id: m.value ?? m.id,
@@ -84,6 +93,17 @@ export class CodeBuddyAdapter implements AgentAdapter {
     } finally {
       silent.end();
       abortController.abort();
+      const internal = session as unknown as {
+        cleanup?: () => void;
+        transport?: { process?: ChildProcess | null };
+      };
+      const child = internal.transport?.process;
+      const closed =
+        child && child.exitCode === null && child.signalCode === null
+          ? new Promise<void>((resolve) => child.once('close', () => resolve()))
+          : undefined;
+      internal.cleanup?.();
+      await closed;
     }
   }
   async run(
