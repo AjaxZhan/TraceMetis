@@ -1038,6 +1038,7 @@ test('start dialog choices become analysis flags, are validated and are remember
   const before = await workbench.config();
   assert.equal(before.prefill, 'settings');
   assert.equal(before.lastUsed, undefined);
+  assert.equal(before.lastLanguage, undefined);
 
   await assert.rejects(
     workbench.startAnalyses({
@@ -1094,6 +1095,7 @@ test('start dialog choices become analysis flags, are validated and are remember
   assert.equal(flag('--language'), 'zh');
   assert.ok(args.includes('--no-details'), 'cards are not written unless Settings say otherwise');
   assert.deepEqual((await workbench.config()).lastUsed, agents);
+  assert.equal((await workbench.config()).lastLanguage, 'zh');
 
   // A run that failed before writing anything starts again with the same choices.
   while (
@@ -1118,6 +1120,8 @@ test('start dialog choices become analysis flags, are validated and are remember
     return [next!.language, last[last.indexOf('--language') + 1]];
   };
   assert.deepEqual(await languageOf(), ['en', 'en']);
+  await writeFile(configPath, JSON.stringify({ ...config, uiLanguage: 'zh' }));
+  assert.deepEqual(await languageOf(), ['zh', 'zh']);
   await writeFile(configPath, JSON.stringify({ ...config, language: 'zh' }));
   assert.equal((await workbench.config()).language, 'zh');
   assert.deepEqual(await languageOf(), ['zh', 'zh']);
@@ -1252,17 +1256,19 @@ test('logins and providers are checked once at start, then follow model calls un
   const states = async () =>
     Object.fromEntries((await workbench.state()).health.map((e) => [e.kind + ':' + e.id, e.state]));
   const deadline = Date.now() + 5_000;
-  while (probed.length < 5 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+  while (probed.length < 7 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(await states(), {
     'agent:claude': 'ok',
     'agent:codex': 'down',
+    'agent:pi': 'down',
     'agent:cursor': 'down',
+    'agent:codebuddy': 'down',
     'agent:antigravity': 'down',
     'provider:gw': 'ok',
   });
   await workbench.state();
-  assert.equal(probed.length, 5, 'reading the state never checks again');
+  assert.equal(probed.length, 7, 'reading the state never checks again');
 
   reportModelCall({ client: 'claude', provider: 'gw', status: 'failed', failure: 'unavailable' });
   const gw = (await workbench.state()).health.find((e) => e.id === 'gw')!;
@@ -1273,18 +1279,22 @@ test('logins and providers are checked once at start, then follow model calls un
   assert.equal((await states())['provider:gw'], 'ok');
   reportModelCall({ client: 'codex', status: 'completed' });
   assert.equal((await states())['agent:codex'], 'ok');
+  reportModelCall({ client: 'pi', status: 'completed' });
+  assert.equal((await states())['agent:pi'], 'ok');
   reportModelCall({ client: 'claude', status: 'failed', failure: 'authentication-required' });
   assert.equal((await states())['agent:claude'], 'down');
   reportModelCall({ client: 'cursor', status: 'completed' });
   assert.equal((await states())['agent:cursor'], 'ok');
+  reportModelCall({ client: 'codebuddy', status: 'completed' });
+  assert.equal((await states())['agent:codebuddy'], 'ok');
   reportModelCall({ client: 'antigravity', status: 'completed' });
   assert.equal((await states())['agent:antigravity'], 'ok');
-  assert.equal(probed.length, 5, 'model calls never cause checks');
+  assert.equal(probed.length, 7, 'model calls never cause checks');
 
   reachable = false;
   const rechecked = await workbench.checkHealth({ kind: 'provider', id: 'gw' });
   assert.equal(rechecked.find((e) => e.id === 'gw')!.state, 'down');
-  assert.deepEqual(probed.slice(5), ['https://gw.example']);
+  assert.deepEqual(probed.slice(7), ['https://gw.example']);
   await assert.rejects(workbench.checkHealth({ kind: 'provider', id: 'nope' }), /Unknown provider/);
 
   // Saving checks the providers that changed, and drops removed ones.
@@ -1297,9 +1307,9 @@ test('logins and providers are checked once at start, then follow model calls un
       { name: 'new', baseURL: 'https://new.example', apiKey: { kind: 'value', value: 'k2' } },
     ],
   });
-  while (probed.length < 7 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+  while (probed.length < 9 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
   await new Promise((r) => setTimeout(r, 10));
-  assert.deepEqual(probed.slice(6), ['https://new.example']);
+  assert.deepEqual(probed.slice(8), ['https://new.example']);
   assert.equal((await states())['provider:new'], 'ok');
   await workbench.saveConfig({
     agent: {},
@@ -1307,7 +1317,7 @@ test('logins and providers are checked once at start, then follow model calls un
     providers: [{ name: 'new', baseURL: 'https://new.example', apiKey: { kind: 'keep' } }],
   });
   assert.equal((await states())['provider:gw'], undefined);
-  assert.equal(probed.length, 7);
+  assert.equal(probed.length, 9);
 });
 
 test('a missing agent offers its install command, and installing it checks it again', async (t) => {

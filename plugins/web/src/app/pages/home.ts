@@ -2,6 +2,7 @@ import {
   AGENT_FORMATS,
   AGENT_NAMES,
   scanBusy,
+  type AgentFormat,
   type ConfigOption,
   type ConfigView,
   type ConsentState,
@@ -45,13 +46,21 @@ const ENGINES: Readonly<
     logo: 'codex',
     login: [[t('sessions.home.run'), 'codex login']],
   },
-  pi: { name: 'Pi', logo: 'pi' },
+  pi: {
+    name: 'Pi',
+    logo: 'pi',
+    login: [[t('sessions.home.run'), 'pi']],
+  },
   cursor: {
     name: 'Cursor',
     logo: 'cursor',
     login: [[t('sessions.home.run'), 'npx agent-sdk login']],
   },
-  codebuddy: { name: 'CodeBuddy', logo: 'codebuddy' },
+  codebuddy: {
+    name: 'CodeBuddy',
+    logo: 'codebuddy',
+    login: [[t('sessions.home.run'), 'codebuddy']],
+  },
   antigravity: {
     name: 'Antigravity',
     logo: 'antigravity',
@@ -513,6 +522,18 @@ export const homePage: Page = (container, ctx) => {
     ),
   );
 
+  function openAgentSessions(f: AgentFormat) {
+    if ((ctx.state.sessionCounts[f] ?? 0) <= 0) {
+      toast(
+        scanBusy(ctx.state.scan)
+          ? t('shell.nothing.scanning')
+          : t('sessions.home.noAgentSessions', { name: AGENT_NAMES[f] }),
+      );
+      return;
+    }
+    ctx.navigate(`#/sessions/${encodeURIComponent(f)}`);
+  }
+
   function renderSources() {
     replace(
       sourceGrid,
@@ -521,12 +542,21 @@ export const homePage: Page = (container, ctx) => {
         const custom =
           JSON.stringify(ctx.state.scanRoots[f]) !== JSON.stringify(ctx.state.defaultScanRoots[f]);
         return h(
-          'button',
+          'div',
           {
-            type: 'button',
             class: 'tile source',
-            title: t('sessions.home.tileTitle', { name: AGENT_NAMES[f] }),
-            onclick: () => openSources(ctx, f),
+            role: 'button',
+            tabindex: '0',
+            title: t('sessions.home.tileOpenTitle', { name: AGENT_NAMES[f] }),
+            onclick: () => openAgentSessions(f),
+            onkeydown: (event: Event) => {
+              if (event.target !== event.currentTarget) return;
+              const { key } = event as KeyboardEvent;
+              if (key === 'Enter' || key === ' ') {
+                event.preventDefault();
+                openAgentSessions(f);
+              }
+            },
           },
           h(
             'span',
@@ -554,6 +584,24 @@ export const homePage: Page = (container, ctx) => {
               'small',
               null,
               count === 1 ? t('sessions.home.unitOne') : t('sessions.home.unitOther'),
+            ),
+          ),
+          h(
+            'span',
+            { class: 'tile-actions' },
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'tile-action',
+                title: t('sessions.home.tileTitle', { name: AGENT_NAMES[f] }),
+                'aria-label': t('sessions.home.editTitle', { name: AGENT_NAMES[f] }),
+                onclick: (event: Event) => {
+                  event.stopPropagation();
+                  openSources(ctx, f);
+                },
+              },
+              icon('settings'),
             ),
           ),
         );
