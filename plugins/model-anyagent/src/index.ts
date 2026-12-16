@@ -252,6 +252,8 @@ export interface ProviderOptions {
   inlineInstructions?: boolean;
   /** Replaces the effort of every request. */
   effort?: Effort;
+  /** Used when the requested effort is unsupported by the resolved model. */
+  fallbackEffort?: Effort;
   /** A factory receives the effort of the call in progress. */
   adapter?: AgentAdapter | ((effort: () => Effort | undefined) => AgentAdapter);
   onStart?: (request: ModelRequest, prompt: string) => Promise<void>;
@@ -292,6 +294,7 @@ export class AnyAgentModelProvider implements ModelProvider {
     const workspaces = join(root, 'workspaces');
     await mkdir(workspaces, { recursive: true, mode: 0o700 });
     const effort = () => effortForClient(client, this.effort);
+    const fallbackEffort = () => effortForClient(client, this.options.fallbackEffort);
     // Custom external providers do not carry model reasoning metadata; only enable Pi thinking when explicitly configured.
     const piEffort = () => effortForClient('pi', service ? this.options.effort : this.effort);
     const antigravityEffort =
@@ -300,7 +303,7 @@ export class AnyAgentModelProvider implements ModelProvider {
         : undefined;
     const adapters = {
       claude: () => claudeAdapter(!service, undefined, effort),
-      codex: () => new CodexAdapter({ effort }),
+      codex: () => new CodexAdapter({ effort, fallbackEffort }),
       pi: () => new PiAdapter({ thinkingLevel: piEffort }),
       cursor: () => new CursorAdapter(),
       codebuddy: () => codebuddyAdapter(undefined, effort),

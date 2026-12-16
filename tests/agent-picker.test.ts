@@ -9,6 +9,7 @@ import { configView } from '../packages/cli/dist/config-editor.js';
 import type { AgentChoices, HealthEntry, HealthState } from '../plugins/web/src/shared/protocol.js';
 
 const {
+  agentPicker,
   createPickerState,
   loggedInAgentIds,
   preferredRunnerFor,
@@ -390,4 +391,270 @@ test('start dialog can override a configured default provider back to a local ag
   // Round-tripping through lastUsed preserves the local override.
   const reopened = prefilled({ ...view, lastUsed: choices }, health);
   assert.deepEqual(reopened, choices);
+});
+
+/** Minimal DOM harness to exercise real `agentPicker` / `agentTable` controls in Node tests. */
+function installFakeDom(t: { after(fn: () => void): void }) {
+  class FakeElement {
+    readonly tagName: string;
+    readonly childNodes: (FakeElement | { textContent: string })[] = [];
+    readonly attrs = new Map<string, string>();
+    readonly listeners = new Map<string, Set<(event: Event) => void>>();
+    readonly classes = new Set<string>();
+    readonly style = { maxHeight: '', top: '', bottom: '', left: '', setProperty: () => {} };
+    value = '';
+    placeholder = '';
+    title = '';
+    textContent = '';
+    innerHTML = '';
+    disabled = false;
+    hidden = false;
+    open = false;
+    offsetWidth = 0;
+    scrollHeight = 0;
+    readonly classList = {
+      add: (...names: string[]) => names.forEach((n) => this.classes.add(n)),
+      remove: (...names: string[]) => names.forEach((n) => this.classes.delete(n)),
+      toggle: (name: string, force?: boolean) => {
+        const on = force ?? !this.classes.has(name);
+        if (on) this.classes.add(name);
+        else this.classes.delete(name);
+        return on;
+      },
+      contains: (name: string) => this.classes.has(name),
+    };
+    constructor(tag: string) {
+      this.tagName = tag.toUpperCase();
+    }
+    appendChild(child: FakeElement | { textContent: string }) {
+      this.childNodes.push(child);
+      return child;
+    }
+    append(...nodes: (FakeElement | string)[]) {
+      for (const n of nodes) this.appendChild(typeof n === 'string' ? { textContent: n } : n);
+    }
+    replaceChildren(...nodes: (FakeElement | string)[]) {
+      this.childNodes.length = 0;
+      this.append(...nodes);
+    }
+    get options(): FakeElement[] {
+      return this.childNodes.filter(
+        (n): n is FakeElement => n instanceof FakeElement && n.tagName === 'OPTION',
+      );
+    }
+    setAttribute(name: string, value: string) {
+      this.attrs.set(name, value);
+      if (name === 'class') {
+        this.classes.clear();
+        for (const c of value.split(/\s+/).filter(Boolean)) this.classes.add(c);
+      } else if (name === 'value') this.value = value;
+      else if (name === 'title') this.title = value;
+      else if (name === 'disabled') this.disabled = true;
+      else if (name === 'hidden') this.hidden = true;
+    }
+    getAttribute(name: string) {
+      return this.attrs.get(name) ?? null;
+    }
+    removeAttribute(name: string) {
+      this.attrs.delete(name);
+      if (name === 'title') this.title = '';
+      else if (name === 'disabled') this.disabled = false;
+      else if (name === 'hidden') this.hidden = false;
+    }
+    addEventListener(type: string, fn: (event: Event) => void) {
+      const set = this.listeners.get(type) ?? new Set<(event: Event) => void>();
+      set.add(fn);
+      this.listeners.set(type, set);
+    }
+    removeEventListener(type: string, fn: (event: Event) => void) {
+      this.listeners.get(type)?.delete(fn);
+    }
+    dispatchEvent(event: Event) {
+      for (const fn of this.listeners.get(event.type) ?? []) fn(event);
+      return true;
+    }
+    click() {
+      this.dispatchEvent(new Event('click'));
+    }
+    focus() {}
+    scrollIntoView() {}
+    getBoundingClientRect() {
+      return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 };
+    }
+    querySelectorAll() {
+      return [];
+    }
+    findAll(pred: (el: FakeElement) => boolean): FakeElement[] {
+      const found: FakeElement[] = [];
+      const walk = (el: FakeElement) => {
+        if (pred(el)) found.push(el);
+        for (const child of el.childNodes) if (child instanceof FakeElement) walk(child);
+      };
+      walk(this);
+      return found;
+    }
+  }
+  const overrides: Record<string, unknown> = {
+    document: {
+      createElement: (tag: string) => new FakeElement(tag),
+      createElementNS: (_ns: string, tag: string) => new FakeElement(tag),
+      createTextNode: (text: string) => ({ textContent: text }),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    innerHeight: 800,
+    innerWidth: 1200,
+  };
+  const globals = globalThis as Record<string, unknown>;
+  const saved = Object.fromEntries(Object.keys(overrides).map((k) => [k, globals[k]]));
+  for (const [key, value] of Object.entries(overrides))
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete globals[key];
+      else Object.defineProperty(globalThis, key, { configurable: true, value });
+    }
+  });
+  return { asElement: (node: unknown) => node as FakeElement };
+}
+
+function mockJsonFetch(t: { after(fn: () => void): void }, respond: (url: string) => unknown) {
+  const savedFetch = globalThis.fetch;
+  const inflight: Promise<Response>[] = [];
+  globalThis.fetch = ((input: string | URL | Request) => {
+    const res = Promise.resolve(
+      new Response(JSON.stringify(respond(String(input))), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    inflight.push(res);
+    return res;
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = savedFetch;
+  });
+  return async () => {
+    await Promise.all(inflight.splice(0));
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+}
+
+function codexProviderConfig(): UserConfig {
+  return makeConfig({
+    prefill: 'last',
+    agent: { client: 'codex', provider: 'oa', model: 'tenant-model' },
+    providers: {
+      oa: {
+        protocol: 'openai-compatible',
+        baseURL: 'https://oa.example/v1',
+        apiKey: 'sk-oa',
+      },
+    },
+  });
+}
+
+test('editing model in Custom provider mode preserves the inherited provider binding', async (t) => {
+  const { asElement } = installFakeDom(t);
+  const flushFetch = mockJsonFetch(t, () => ({ models: ['tenant-model', 'other'] }));
+
+  const dir = await mkdtemp(join(tmpdir(), 'tm-picker-custom-edit-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'config.json');
+  const config = codexProviderConfig();
+  await writeConfig(path, () => config);
+  const view = {
+    ...(await configView(path)),
+    lastUsed: { agent: { client: 'codex' }, stages: {} },
+  };
+  const health = makeHealth({ codex: 'ok' });
+
+  const picker = agentPicker(prefilled(view, health), () => {}, health);
+  picker.show(view, health);
+
+  const root = asElement(picker.element);
+  const defaultFields = root.findAll((el) => el.classes.has('default-picker-block'))[0]!;
+  const providerSelect = defaultFields
+    .findAll((el) => el.tagName === 'SELECT')
+    .find((el) => el.getAttribute('aria-label')?.startsWith('Provider'))!;
+  const modelInput = defaultFields.findAll((el) => el.tagName === 'INPUT')[0]!;
+
+  assert.equal(providerSelect.value, 'oa');
+
+  // Edit only the model input without touching the provider selector.
+  modelInput.value = 'other';
+  modelInput.dispatchEvent(new Event('input'));
+
+  assert.equal(providerSelect.value, 'oa');
+  assert.equal(picker.problem(), undefined);
+  const choices = picker.value();
+  assert.deepEqual(choices, {
+    agent: { client: 'codex', provider: 'oa', model: 'other' },
+    stages: {},
+  });
+
+  const resolved = resolveAgents(config, toOverrides(choices));
+  assert.equal(resolved.stages.label.client, 'codex');
+  assert.equal(resolved.stages.label.provider, 'oa');
+  assert.equal(resolved.stages.label.model, 'other');
+  assert.equal(resolved.stages.label.service, 'oa');
+  await flushFetch();
+});
+
+test('switching back to Local client mode derives placeholder and efforts from the local binding', async (t) => {
+  const { asElement } = installFakeDom(t);
+  const flushFetch = mockJsonFetch(t, (url) =>
+    url.includes('/api/config/agent-models')
+      ? {
+          models: [
+            {
+              id: 'codex-local',
+              isDefault: true,
+              supportedEfforts: ['medium'],
+              defaultEffort: 'medium',
+            },
+          ],
+          defaultModel: 'codex-local',
+          defaultEfforts: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+          source: 'codex SDK',
+        }
+      : { models: ['tenant-model'] },
+  );
+
+  const dir = await mkdtemp(join(tmpdir(), 'tm-picker-local-switch-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'config.json');
+  await writeConfig(path, codexProviderConfig);
+  const view = await configView(path);
+  const health = makeHealth({ codex: 'ok' });
+
+  const picker = agentPicker(prefilled(view, health), () => {}, health);
+  picker.show(view, health);
+
+  const root = asElement(picker.element);
+  const modeButtons = root.findAll(
+    (el) => el.tagName === 'BUTTON' && el.getAttribute('role') === 'radio',
+  );
+  // Switch from Custom provider mode back to Local client mode and wait for discovery.
+  modeButtons[0]!.click();
+  await flushFetch();
+
+  const defaultFields = root.findAll((el) => el.classes.has('default-picker-block'))[0]!;
+  const modelInput = defaultFields.findAll((el) => el.tagName === 'INPUT')[0]!;
+  const effortSelect = defaultFields
+    .findAll((el) => el.classes.has('effort-wrap'))[0]!
+    .findAll((el) => el.tagName === 'SELECT')[0]!;
+
+  assert.deepEqual(picker.value(), {
+    agent: { client: 'codex', provider: '' },
+    stages: {},
+  });
+  assert.doesNotMatch(modelInput.placeholder, /\boa\b|tenant-model/);
+  assert.match(modelInput.placeholder, /codex-local/);
+  assert.deepEqual(
+    effortSelect.options.map((opt) => opt.value),
+    ['', 'medium'],
+  );
 });

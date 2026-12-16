@@ -75,3 +75,42 @@ export function checkOptions(options: Record<string, unknown>, allowed: string[]
       `Unsupported backend option(s): ${unknown.join(', ')}`,
     );
 }
+
+/** Finds the model entry matching the resolved or requested model, falling back to the default model only when none was requested. */
+export function matchModelChoice(
+  models: readonly ModelChoice[] | undefined,
+  startedModel: string | undefined,
+  requestedModel: string | undefined,
+): ModelChoice | undefined {
+  if (!models?.length) return undefined;
+  const started = startedModel?.trim();
+  if (started) {
+    const exact = models.find((m) => m.id === started);
+    if (exact) return exact;
+  }
+  const requested = requestedModel?.trim();
+  if (requested) return models.find((m) => m.id === requested);
+  return models.find((m) => m.isDefault) ?? (models.length === 1 ? models[0] : undefined);
+}
+
+/**
+ * Picks an effort compatible with `model`'s discovered capabilities: keeps `requestedEffort` when
+ * supported (or when the model advertises no effort list), otherwise falls back to `fallbackEffort`
+ * or the model's supported default, or omits effort when neither is supported.
+ */
+export function resolveModelEffort(
+  requestedEffort: string | undefined,
+  model: ModelChoice | undefined,
+  fallbackEffort?: string | undefined,
+): string | undefined {
+  const requested = requestedEffort?.trim();
+  if (!requested) return undefined;
+  const supported = model?.supportedEfforts;
+  if (supported === undefined) return requested;
+  if (!supported.length) return undefined;
+  if (supported.includes(requested)) return requested;
+  const fallback = fallbackEffort?.trim();
+  if (fallback && supported.includes(fallback)) return fallback;
+  if (model?.defaultEffort && supported.includes(model.defaultEffort)) return model.defaultEffort;
+  return undefined;
+}

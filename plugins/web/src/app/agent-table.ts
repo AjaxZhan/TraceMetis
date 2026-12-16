@@ -458,12 +458,12 @@ export function agentTable(o: AgentTableOptions) {
     };
 
     const syncEffortForModel = () => {
-      const activeProvider = providerOf();
+      const resolved = resolveRow(r, o.fallback(stage).base);
       const spec = resolveEffortSpec(
-        agentOf(),
-        r.model || o.fallback(stage).base.model,
+        resolved.client,
+        resolved.model,
         discovered(),
-        !!activeProvider,
+        !!resolved.provider,
       );
       if (spec.kind === 'embedded' || spec.kind === 'unsupported') {
         if (r.effort) r.effort = '';
@@ -568,6 +568,22 @@ export function agentTable(o: AgentTableOptions) {
     const modelError = h('div', { class: 'field-error', hidden: true });
     const discovery = h('div', { class: 'discovery failed', hidden: true });
 
+    const syncModelEdit = () => {
+      const baseProvider = o.fallback(stage).base.provider;
+      r.model = model.value;
+      if (isDefault && defaultMode === 'provider') {
+        const activeProvider =
+          r.provider || provider.value || resolvedInitial.provider || baseProvider;
+        if (r.model.trim() && activeProvider) {
+          r.provider = activeProvider;
+          r.ownLogin = false;
+        }
+      } else if (isDefault && defaultMode === 'local' && !r.model.trim() && baseProvider) {
+        r.ownLogin = true;
+      }
+      syncEffortForModel();
+    };
+
     const model = h('input', {
       type: 'text',
       value: r.model,
@@ -575,16 +591,7 @@ export function agentTable(o: AgentTableOptions) {
       autocomplete: 'off',
       'aria-label': t('shell.table.modelFor', { scope }),
       oninput: () => {
-        r.model = model.value;
-        if (
-          isDefault &&
-          defaultMode === 'local' &&
-          !r.model.trim() &&
-          o.fallback(stage).base.provider
-        ) {
-          r.ownLogin = true;
-        }
-        syncEffortForModel();
+        syncModelEdit();
         o.changed(false);
       },
     });
@@ -633,7 +640,7 @@ export function agentTable(o: AgentTableOptions) {
       ...(initialAction ? { action: initialAction } : {}),
       clear: t('shell.table.clearModel'),
       onPick: () => {
-        syncEffortForModel();
+        syncModelEdit();
         o.changed(false);
       },
     });
@@ -706,9 +713,10 @@ export function agentTable(o: AgentTableOptions) {
         : {};
     refreshers.push(() => {
       const { base } = o.fallback(stage);
+      const resolved = resolveRow(r, base);
       const now = discovered();
-      const effectiveProvider = providerOf();
-      const effectiveClient = agentOf();
+      const effectiveProvider = resolved.provider;
+      const effectiveClient = resolved.client;
       models.update(now?.found ?? [], discoverAction(now));
       refreshBtn.disabled = !!now?.busy || (!effectiveProvider && !effectiveClient);
       refreshBtn.classList.toggle('spinning', !!now?.busy);
@@ -734,7 +742,8 @@ export function agentTable(o: AgentTableOptions) {
       const ownModel = !!r.model.trim();
       // Without a provider or model of its own the row takes those it falls back to, unless
       // they are another agent's own login; choosing no provider clears the model.
-      const inherits = takesBinding(r.client || base.client, base);
+      const inherits = takesBinding(effectiveClient, base);
+      const inheritsBinding = !r.ownLogin && !r.provider && !ownModel && inherits;
       if (!(isDefault && defaultMode === 'provider')) {
         if (r.ownLogin || (!r.provider && ownModel) || !inherits)
           firstOption(provider, undefined, t('shell.table.ownLogin'));
@@ -753,14 +762,14 @@ export function agentTable(o: AgentTableOptions) {
       const nativePlaceholder = nativeDefaultModel
         ? t('shell.table.defaultModelNamed', { model: nativeDefaultModel })
         : t('shell.table.defaultModel');
-      model.placeholder = effectiveProvider
+      model.placeholder = r.provider
         ? t('shell.table.modelName')
-        : inherits
+        : inheritsBinding
           ? labelled(
               'model',
               [
-                base.provider,
-                base.model || nativeDefaultModel || t('shell.table.defaultModelLower'),
+                resolved.provider,
+                resolved.model || nativeDefaultModel || t('shell.table.defaultModelLower'),
               ]
                 .filter(Boolean)
                 .join(' · '),
@@ -768,12 +777,7 @@ export function agentTable(o: AgentTableOptions) {
             )
           : nativePlaceholder;
 
-      const spec = resolveEffortSpec(
-        effectiveClient,
-        r.model || base.model,
-        now,
-        !!effectiveProvider,
-      );
+      const spec = resolveEffortSpec(effectiveClient, resolved.model, now, !!effectiveProvider);
       if (spec.kind === 'embedded') {
         effort.hidden = true;
         effortEmbeddedBadge.hidden = false;
@@ -825,8 +829,8 @@ export function agentTable(o: AgentTableOptions) {
       if (dialog) {
         const inherited: Record<Field, boolean> = {
           client: !r.client,
-          provider: !r.ownLogin && !r.provider && !ownModel && inherits,
-          model: !r.ownLogin && !r.provider && !ownModel && inherits,
+          provider: inheritsBinding,
+          model: inheritsBinding,
           effort: !r.effort,
         };
         const controls: Record<Field, HTMLElement> = { client, provider, model, effort };

@@ -21,7 +21,7 @@ import type {
   Usage,
 } from '../core/types.js';
 import { AnyAgentError, abortable, object, string } from '../core/errors.js';
-import { checkOptions, modelChoices } from './shared.js';
+import { checkOptions, matchModelChoice, modelChoices, resolveModelEffort } from './shared.js';
 import { JsonRpcProcess } from './jsonrpc.js';
 
 // Codex loads these from CODEX_HOME and has no switch that turns them off.
@@ -124,12 +124,14 @@ export class CodexAdapter implements AgentAdapter {
     textStreaming: true,
     customModelEndpoint: true,
   };
+  private cachedModels?: ModelChoice[] | null;
   constructor(
     private processOptions: {
       command?: string;
       args?: string[];
       env?: NodeJS.ProcessEnv;
       effort?: () => string | undefined;
+      fallbackEffort?: () => string | undefined;
     } = {},
   ) {}
   validate(_agent: AgentDefinition, options: SessionOptions): void {
@@ -167,6 +169,49 @@ export class CodexAdapter implements AgentAdapter {
       },
     };
   }
+  private async fetchModels(
+    rpc: JsonRpcProcess,
+    signal: AbortSignal,
+    includeHidden: boolean,
+  ): Promise<ModelChoice[]> {
+    const ask = (method: string, params: unknown) =>
+      abortable(rpc.request(method, params, 30_000), signal);
+    const rows: unknown[] = [];
+    let cursor: string | undefined;
+    // A server that repeats its cursor must not keep the list open forever.
+    for (let page = 0; page < 20; page++) {
+      const result = object(await ask('model/list', cursor ? { cursor } : {}));
+      if (Array.isArray(result.data)) rows.push(...result.data);
+      cursor = string(result.nextCursor) || undefined;
+      if (!cursor) break;
+    }
+    return modelChoices(
+      includeHidden ? rows : rows.filter((m) => object(m).hidden !== true),
+      (m) => ({
+        id: m.model ?? m.id,
+        name: m.displayName,
+        description: m.description,
+        isDefault: m.isDefault,
+        supportedEfforts:
+          m.supportedReasoningEfforts ?? m.supported_reasoning_levels ?? m.supportedEfforts,
+        defaultEffort: m.defaultReasoningEffort ?? m.default_reasoning_level ?? m.defaultEffort,
+      }),
+    );
+  }
+  private async discoverModelCapabilities(
+    rpc: JsonRpcProcess,
+    signal: AbortSignal,
+  ): Promise<ModelChoice[] | undefined> {
+    if (this.cachedModels !== undefined) return this.cachedModels ?? undefined;
+    try {
+      this.cachedModels = await this.fetchModels(rpc, signal, true);
+      return this.cachedModels;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      this.cachedModels = null;
+      return undefined;
+    }
+  }
   async listModels(signal: AbortSignal): Promise<ModelChoice[]> {
     signal.throwIfAborted();
     const rpc = new JsonRpcProcess(
@@ -183,27 +228,7 @@ export class CodexAdapter implements AgentAdapter {
         capabilities: {},
       });
       rpc.notify('initialized');
-      const rows: unknown[] = [];
-      let cursor: string | undefined;
-      // A server that repeats its cursor must not keep the list open forever.
-      for (let page = 0; page < 20; page++) {
-        const result = object(await ask('model/list', cursor ? { cursor } : {}));
-        if (Array.isArray(result.data)) rows.push(...result.data);
-        cursor = string(result.nextCursor) || undefined;
-        if (!cursor) break;
-      }
-      return modelChoices(
-        rows.filter((m) => object(m).hidden !== true),
-        (m) => ({
-          id: m.model ?? m.id,
-          name: m.displayName,
-          description: m.description,
-          isDefault: m.isDefault,
-          supportedEfforts:
-            m.supportedReasoningEfforts ?? m.supported_reasoning_levels ?? m.supportedEfforts,
-          defaultEffort: m.defaultReasoningEffort ?? m.default_reasoning_level ?? m.defaultEffort,
-        }),
-      );
+      return await this.fetchModels(rpc, signal, false);
     } finally {
       await rpc.close();
     }
@@ -393,7 +418,16 @@ export class CodexAdapter implements AgentAdapter {
               : '.'),
         );
       context.setState({ threadId });
-      const turnEffort = string(context.options.effort) || this.processOptions.effort?.() || '';
+      const requestedEffort =
+        string(context.options.effort) || this.processOptions.effort?.() || '';
+      let turnEffort = requestedEffort;
+      if (turnEffort && !context.llm) {
+        const models = await this.discoverModelCapabilities(rpc, context.signal);
+        const matched = matchModelChoice(models, string(started.model), context.model);
+        const fallbackEffort =
+          context.options.effort !== undefined ? undefined : this.processOptions.fallbackEffort?.();
+        turnEffort = resolveModelEffort(turnEffort, matched, fallbackEffort) ?? '';
+      }
       const startedTurn = object(
         await abortable(
           rpc.request('turn/start', {

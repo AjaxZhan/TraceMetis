@@ -79,6 +79,8 @@ export async function pingAgent(
         ? 'low'
         : undefined
       : undefined;
+  const fallbackEffort =
+    !antigravity && !(choice.client === 'pi' && choice.service) ? choice.effort : undefined;
   const limit = antigravity ? ANTIGRAVITY_OUTPUT_LIMIT : OUTPUT_LIMIT;
   const provider = new AnyAgentModelProvider({
     client: choice.client,
@@ -86,6 +88,7 @@ export async function pingAgent(
     services,
     ...(choice.service ? { service: choice.service } : {}),
     ...(stageEffort ? { effort: stageEffort } : {}),
+    ...(fallbackEffort ? { fallbackEffort } : {}),
     ...(stateDirectory ? { stateDirectory } : {}),
     onResult: async (call) =>
       reportModelCall({

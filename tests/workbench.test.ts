@@ -1669,3 +1669,62 @@ test('the connectivity check runs Antigravity on the effort of its stage, or the
   const second = (await runs())[1]!;
   assert.equal(second.args[second.args.indexOf('--effort') + 1], 'high');
 });
+
+test('the connectivity check respects Codex model-specific reasoning effort capabilities', async (t) => {
+  const root = await temporary(t);
+  const bin = join(root, 'bin');
+  await mkdir(bin);
+  const fixture = fileURLToPath(new URL('./fixtures/anyagent/codex-server.mjs', import.meta.url));
+  await writeFile(join(bin, 'codex'), `#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`, {
+    mode: 0o755,
+  });
+  const log = join(root, 'codex-turns.jsonl');
+  const saved = {
+    PATH: process.env.PATH,
+    FIXTURE_SCENARIO: process.env.FIXTURE_SCENARIO,
+    FIXTURE_LOG: process.env.FIXTURE_LOG,
+  };
+  process.env.PATH = bin + delimiter + (saved.PATH ?? '');
+  process.env.FIXTURE_LOG = log;
+  t.after(() => {
+    for (const [name, value] of Object.entries(saved))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  });
+  const readTurns = async () =>
+    (await readFile(log, 'utf8'))
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+  const signal = new AbortController().signal;
+
+  // Model supports only medium without defaultReasoningEffort:
+  // configured medium uses medium, unconfigured omits effort (never sends unsupported low).
+  process.env.FIXTURE_SCENARIO = 'medium-only-no-default';
+  const configured = await pingAgent(
+    { client: 'codex', model: 'codex-medium', effort: 'medium' },
+    {},
+    signal,
+    root,
+  );
+  assert.equal(configured.ok, true, configured.error);
+  const unconfigured = await pingAgent(
+    { client: 'codex', model: 'codex-medium' },
+    {},
+    signal,
+    root,
+  );
+  assert.equal(unconfigured.ok, true, unconfigured.error);
+
+  // Model supports only medium with defaultReasoningEffort: 'medium':
+  // unconfigured falls back to the model's supported default 'medium'.
+  process.env.FIXTURE_SCENARIO = 'medium-only';
+  const defaulted = await pingAgent({ client: 'codex' }, {}, signal, root);
+  assert.equal(defaulted.ok, true, defaulted.error);
+
+  const turns = await readTurns();
+  assert.equal(turns.length, 3);
+  assert.equal(turns[0]!.effort, 'medium');
+  assert.equal('effort' in turns[1]!, false);
+  assert.equal(turns[2]!.effort, 'medium');
+});
