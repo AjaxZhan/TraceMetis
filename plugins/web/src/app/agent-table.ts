@@ -569,17 +569,22 @@ export function agentTable(o: AgentTableOptions) {
     const discovery = h('div', { class: 'discovery failed', hidden: true });
 
     const syncModelEdit = () => {
-      const baseProvider = o.fallback(stage).base.provider;
+      const base = o.fallback(stage).base;
+      const previousProvider = resolveRow(r, base).provider;
       r.model = model.value;
       if (isDefault && defaultMode === 'provider') {
         const activeProvider =
-          r.provider || provider.value || resolvedInitial.provider || baseProvider;
+          r.provider || provider.value || resolvedInitial.provider || base.provider;
         if (r.model.trim() && activeProvider) {
           r.provider = activeProvider;
           r.ownLogin = false;
         }
-      } else if (isDefault && defaultMode === 'local' && !r.model.trim() && baseProvider) {
+      } else if (isDefault && defaultMode === 'local' && !r.model.trim() && base.provider) {
         r.ownLogin = true;
+      } else if (!isDefault && r.model.trim() && !r.provider && previousProvider) {
+        r.provider = previousProvider;
+        r.ownLogin = false;
+        provider.value = previousProvider;
       }
       syncEffortForModel();
     };

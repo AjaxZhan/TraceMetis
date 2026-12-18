@@ -176,7 +176,12 @@ test('Codex respects model-specific effort capabilities in turn/start payloads',
     const adapter = new CodexAdapter({
       command: process.execPath,
       args: [fixture],
-      env: { ...process.env, FIXTURE_SCENARIO: scenario, FIXTURE_LOG: logFile },
+      env: {
+        ...process.env,
+        CODEX_HOME: join(workspace, `home-${scenario}`),
+        FIXTURE_SCENARIO: scenario,
+        FIXTURE_LOG: logFile,
+      },
       effort: () => requestedEffort,
       fallbackEffort: () => fallbackEffort,
     });

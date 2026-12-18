@@ -10,8 +10,13 @@ import {
   CursorAdapter,
   PiAdapter,
   FileSessionStore,
+  mergeModelChoices,
+  parseCodexLocalConfig,
+  readCodexLocalCatalog,
   type AgentAdapter,
   type AgentSession,
+  type CodexLocalCatalog,
+  type CodexLocalProvider,
   type LlmServiceConfig,
   type ModelChoice,
 } from '@tracemetis/anyagent';
@@ -27,7 +32,14 @@ import { claudeAdapter } from './claude.js';
 import { codebuddyAdapter } from './codebuddy.js';
 
 export type AgentClient = 'claude' | 'codex' | 'pi' | 'cursor' | 'codebuddy' | 'antigravity';
-export type { ModelChoice };
+export {
+  mergeModelChoices,
+  parseCodexLocalConfig,
+  readCodexLocalCatalog,
+  type CodexLocalCatalog,
+  type CodexLocalProvider,
+  type ModelChoice,
+};
 export type Services = Record<string, LlmServiceConfig>;
 
 /** Reasoning effort levels accepted by each client backend. */

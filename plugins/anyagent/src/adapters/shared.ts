@@ -114,3 +114,87 @@ export function resolveModelEffort(
   if (model?.defaultEffort && supported.includes(model.defaultEffort)) return model.defaultEffort;
   return undefined;
 }
+
+const VALID_EFFORTS: ReadonlySet<string> = new Set([
+  'off',
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+  'ultra',
+]);
+
+/**
+ * Merges live backend models (`primary`) with local catalog models (`secondary`) so discovery
+ * and execution observe the same model capabilities regardless of which source provided them.
+ */
+export function mergeModelChoices(
+  primary: readonly ModelChoice[],
+  secondary: readonly ModelChoice[],
+  defaultModel?: string,
+  defaultEfforts?: readonly string[],
+  defaultEffort?: string,
+): ModelChoice[] {
+  const merged = new Map<string, ModelChoice>();
+  const add = (entry: ModelChoice) => {
+    const existing = merged.get(entry.id);
+    if (!existing) {
+      merged.set(entry.id, { ...entry });
+      return;
+    }
+    merged.set(entry.id, {
+      id: entry.id,
+      ...(existing.name || entry.name ? { name: existing.name ?? entry.name } : {}),
+      ...(existing.description || entry.description
+        ? { description: existing.description ?? entry.description }
+        : {}),
+      ...(existing.isDefault || entry.isDefault ? { isDefault: true } : {}),
+      ...(existing.supportedEfforts?.length
+        ? { supportedEfforts: existing.supportedEfforts }
+        : entry.supportedEfforts !== undefined
+          ? { supportedEfforts: entry.supportedEfforts }
+          : {}),
+      ...(existing.defaultEffort || entry.defaultEffort
+        ? { defaultEffort: existing.defaultEffort ?? entry.defaultEffort }
+        : {}),
+      ...(existing.effortEmbedded || entry.effortEmbedded ? { effortEmbedded: true } : {}),
+    });
+  };
+  for (const item of primary) add(item);
+  for (const item of secondary) add(item);
+  const list = [...merged.values()].map((item) => {
+    const filtered = item.supportedEfforts?.filter((level) => VALID_EFFORTS.has(level));
+    const fallbackDefault =
+      defaultModel && item.id === defaultModel && defaultEffort && VALID_EFFORTS.has(defaultEffort)
+        ? defaultEffort
+        : undefined;
+    const itemDefault =
+      item.defaultEffort && VALID_EFFORTS.has(item.defaultEffort)
+        ? item.defaultEffort
+        : fallbackDefault;
+    return {
+      id: item.id,
+      ...(item.name ? { name: item.name } : {}),
+      ...(item.description ? { description: item.description } : {}),
+      ...(item.isDefault || (defaultModel && item.id === defaultModel) ? { isDefault: true } : {}),
+      ...(item.effortEmbedded ? { effortEmbedded: true } : {}),
+      ...(filtered !== undefined
+        ? { supportedEfforts: filtered }
+        : !item.effortEmbedded && defaultEfforts
+          ? { supportedEfforts: defaultEfforts }
+          : {}),
+      ...(itemDefault ? { defaultEffort: itemDefault } : {}),
+    };
+  });
+  if (defaultModel) {
+    const idx = list.findIndex((item) => item.id === defaultModel);
+    if (idx > 0) {
+      const [found] = list.splice(idx, 1);
+      list.unshift(found!);
+    }
+  }
+  return list;
+}

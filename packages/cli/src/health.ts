@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import {
   CLIENT_EFFORTS,
   listAgentModels,
+  mergeModelChoices,
   type AgentCall,
   type AgentClient,
   type ModelChoice,
@@ -18,7 +19,7 @@ import {
   type HealthState,
   type RuntimeState,
 } from '@tracemetis/web';
-import { AGENT_CLIENTS, EFFORTS, type ProviderConfig } from './config.js';
+import { AGENT_CLIENTS, type ProviderConfig } from './config.js';
 import { listModels, type AgentModelLister } from './config-editor.js';
 import {
   parseCliHelpEfforts,
@@ -534,9 +535,6 @@ export async function cursorAccountModels(): Promise<unknown> {
 }
 
 const MODEL_CACHE_TTL_MS = 60_000;
-const VALID_EFFORTS: ReadonlySet<string> = new Set(EFFORTS);
-const filterEfforts = (levels: readonly string[] | undefined): readonly string[] | undefined =>
-  levels ? levels.filter((level) => VALID_EFFORTS.has(level)) : undefined;
 const modelCatalogCache = new Map<
   AgentClient,
   { readonly cachedAt: number; readonly result: AgentModelsResult }
@@ -545,74 +543,6 @@ const modelCatalogCache = new Map<
 export function clearAgentModelCache(client?: AgentClient): void {
   if (client) modelCatalogCache.delete(client);
   else modelCatalogCache.clear();
-}
-
-function mergeModelLists(
-  primary: readonly ModelChoice[],
-  secondary: readonly ModelChoice[],
-  defaultModel?: string,
-  defaultEfforts?: readonly string[],
-  defaultEffort?: string,
-): ModelChoice[] {
-  const merged = new Map<string, ModelChoice>();
-  const add = (entry: ModelChoice) => {
-    const existing = merged.get(entry.id);
-    if (!existing) {
-      merged.set(entry.id, { ...entry });
-      return;
-    }
-    merged.set(entry.id, {
-      id: entry.id,
-      ...(existing.name || entry.name ? { name: existing.name ?? entry.name } : {}),
-      ...(existing.description || entry.description
-        ? { description: existing.description ?? entry.description }
-        : {}),
-      ...(existing.isDefault || entry.isDefault ? { isDefault: true } : {}),
-      ...(existing.supportedEfforts?.length
-        ? { supportedEfforts: existing.supportedEfforts }
-        : entry.supportedEfforts !== undefined
-          ? { supportedEfforts: entry.supportedEfforts }
-          : {}),
-      ...(existing.defaultEffort || entry.defaultEffort
-        ? { defaultEffort: existing.defaultEffort ?? entry.defaultEffort }
-        : {}),
-      ...(existing.effortEmbedded || entry.effortEmbedded ? { effortEmbedded: true } : {}),
-    });
-  };
-  for (const item of primary) add(item);
-  for (const item of secondary) add(item);
-  const list = [...merged.values()].map((item) => {
-    const filtered = filterEfforts(item.supportedEfforts);
-    const fallbackDefault =
-      defaultModel && item.id === defaultModel && defaultEffort && VALID_EFFORTS.has(defaultEffort)
-        ? defaultEffort
-        : undefined;
-    const itemDefault =
-      item.defaultEffort && VALID_EFFORTS.has(item.defaultEffort)
-        ? item.defaultEffort
-        : fallbackDefault;
-    return {
-      id: item.id,
-      ...(item.name ? { name: item.name } : {}),
-      ...(item.description ? { description: item.description } : {}),
-      ...(item.isDefault || (defaultModel && item.id === defaultModel) ? { isDefault: true } : {}),
-      ...(item.effortEmbedded ? { effortEmbedded: true } : {}),
-      ...(filtered !== undefined
-        ? { supportedEfforts: filtered }
-        : !item.effortEmbedded && defaultEfforts
-          ? { supportedEfforts: defaultEfforts }
-          : {}),
-      ...(itemDefault ? { defaultEffort: itemDefault } : {}),
-    };
-  });
-  if (defaultModel) {
-    const idx = list.findIndex((item) => item.id === defaultModel);
-    if (idx > 0) {
-      const [found] = list.splice(idx, 1);
-      list.unshift(found!);
-    }
-  }
-  return list;
 }
 
 /**
@@ -634,7 +564,7 @@ export const listOwnModels: AgentModelLister = async (client, signal, options = 
       ),
     ]);
     if (!live.ok && !catalog.models.length) throw live.error;
-    const models = mergeModelLists(
+    const models = mergeModelChoices(
       live.ok ? live.models : [],
       catalog.models,
       catalog.defaultModel,
@@ -671,7 +601,7 @@ export const listOwnModels: AgentModelLister = async (client, signal, options = 
             { id: 'haiku', name: 'Claude Haiku', supportedEfforts: catalog.defaultEfforts },
           ]
         : [];
-    const models = mergeModelLists(
+    const models = mergeModelChoices(
       live.ok ? live.models : [],
       [...catalog.models, ...fallbackAliases],
       catalog.defaultModel,

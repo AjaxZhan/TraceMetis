@@ -896,7 +896,12 @@ test('AnyAgentModelProvider Codex labelling falls back or omits unsupported pipe
         new CodexAdapter({
           command: process.execPath,
           args: [fixture],
-          env: { ...process.env, FIXTURE_SCENARIO: scenario, FIXTURE_LOG: logFile },
+          env: {
+            ...process.env,
+            CODEX_HOME: join(stateDirectory, `home-${scenario}`),
+            FIXTURE_SCENARIO: scenario,
+            FIXTURE_LOG: logFile,
+          },
           effort,
         }),
     });

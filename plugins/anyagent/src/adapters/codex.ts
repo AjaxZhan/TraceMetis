@@ -21,7 +21,14 @@ import type {
   Usage,
 } from '../core/types.js';
 import { AnyAgentError, abortable, object, string } from '../core/errors.js';
-import { checkOptions, matchModelChoice, modelChoices, resolveModelEffort } from './shared.js';
+import {
+  checkOptions,
+  matchModelChoice,
+  mergeModelChoices,
+  modelChoices,
+  resolveModelEffort,
+} from './shared.js';
+import { readCodexLocalCatalog, type CodexLocalCatalog } from './codex-catalog.js';
 import { JsonRpcProcess } from './jsonrpc.js';
 
 // Codex loads these from CODEX_HOME and has no switch that turns them off.
@@ -203,14 +210,32 @@ export class CodexAdapter implements AgentAdapter {
     signal: AbortSignal,
   ): Promise<ModelChoice[] | undefined> {
     if (this.cachedModels !== undefined) return this.cachedModels ?? undefined;
-    try {
-      this.cachedModels = await this.fetchModels(rpc, signal, true);
-      return this.cachedModels;
-    } catch (error) {
-      if (signal.aborted) throw error;
+    const env = this.processOptions.env ?? process.env;
+    const [{ catalog }, live] = await Promise.all([
+      readCodexLocalCatalog(env).catch(() => ({
+        catalog: { defaultEfforts: [], models: [] } as CodexLocalCatalog,
+        hasConfigFile: false,
+      })),
+      this.fetchModels(rpc, signal, true).then(
+        (models) => ({ ok: true as const, models }),
+        (error: unknown) => {
+          if (signal.aborted) throw error;
+          return { ok: false as const, models: [] as ModelChoice[] };
+        },
+      ),
+    ]);
+    if (!live.ok && !catalog.models.length) {
       this.cachedModels = null;
       return undefined;
     }
+    this.cachedModels = mergeModelChoices(
+      live.models,
+      catalog.models,
+      catalog.defaultModel,
+      undefined,
+      catalog.defaultEffort,
+    );
+    return this.cachedModels;
   }
   async listModels(signal: AbortSignal): Promise<ModelChoice[]> {
     signal.throwIfAborted();

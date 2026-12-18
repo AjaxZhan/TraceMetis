@@ -6,7 +6,10 @@ const send = (value) => process.stdout.write(JSON.stringify(value) + '\n');
 const notify = (method, params) => send({ method, params });
 const scenario = process.env.FIXTURE_SCENARIO ?? 'text';
 const logPath = process.env.FIXTURE_LOG;
-const mediumOnly = scenario === 'medium-only' || scenario === 'medium-only-no-default';
+const mediumOnly =
+  scenario === 'medium-only' ||
+  scenario === 'medium-only-no-default' ||
+  scenario === 'empty-list-medium-only';
 const threadId = 'thread-fixture';
 const turnId = 'turn-fixture';
 const lines = createInterface({ input: process.stdin });
@@ -18,6 +21,8 @@ lines.on('line', (line) => {
       return send({ id: message.id, result: { userAgent: 'fixture' } });
     if (message.method === 'initialized') return;
     if (message.method === 'model/list') {
+      if (scenario === 'empty-list-medium-only')
+        return send({ id: message.id, result: { data: [], nextCursor: null } });
       if (mediumOnly)
         return send({
           id: message.id,
@@ -74,7 +79,12 @@ lines.on('line', (line) => {
         id: message.id,
         result: {
           thread: { id: threadId },
-          model: mediumOnly ? 'codex-medium' : 'resolved',
+          model:
+            scenario === 'empty-list-medium-only'
+              ? 'limited'
+              : mediumOnly
+                ? 'codex-medium'
+                : 'resolved',
           instructionSources: [],
         },
       });

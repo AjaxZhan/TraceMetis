@@ -658,3 +658,61 @@ test('switching back to Local client mode derives placeholder and efforts from t
     ['', 'medium'],
   );
 });
+
+test('selecting a stage model from an inherited provider preserves the provider binding', async (t) => {
+  const { asElement } = installFakeDom(t);
+  const flushFetch = mockJsonFetch(t, (url) =>
+    url.includes('/api/config/agent-models')
+      ? {
+          models: [{ id: 'local-model', isDefault: true }],
+          defaultModel: 'local-model',
+          source: 'codex SDK',
+        }
+      : { models: ['other'] },
+  );
+
+  const dir = await mkdtemp(join(tmpdir(), 'tm-picker-stage-pick-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'config.json');
+  const config = codexProviderConfig();
+  await writeConfig(path, () => config);
+  const view = await configView(path);
+  const health = makeHealth({ codex: 'ok' });
+
+  const picker = agentPicker(prefilled(view, health), () => {}, health);
+  picker.show(view, health);
+  await flushFetch();
+
+  const root = asElement(picker.element);
+  const labelRow = root
+    .findAll((el) => el.classes.has('stage-custom-body'))[0]!
+    .findAll((el) => el.classes.has('stage-row'))[0]!;
+  const providerSelect = labelRow
+    .findAll((el) => el.tagName === 'SELECT')
+    .find((el) => el.getAttribute('aria-label')?.startsWith('Provider'))!;
+  const modelInput = labelRow.findAll((el) => el.tagName === 'INPUT')[0]!;
+
+  // Open the Label stage's combo list and pick `other` from the inherited provider's suggestions.
+  modelInput.click();
+  const options = labelRow
+    .findAll((el) => el.classes.has('combo-list'))[0]!
+    .findAll((el) => el.getAttribute('role') === 'option' && !el.classes.has('combo-action'));
+  const optionLabels = options.map((li) => li.childNodes[0]?.textContent ?? '');
+  assert.deepEqual(optionLabels, ['other']);
+
+  options[0]!.dispatchEvent(new Event('mousedown'));
+
+  assert.equal(providerSelect.value, 'oa');
+  assert.equal(picker.problem(), undefined);
+  const choices = picker.value();
+  assert.deepEqual(choices.stages, {
+    label: { provider: 'oa', model: 'other' },
+  });
+
+  const resolved = resolveAgents(config, toOverrides(choices));
+  assert.equal(resolved.stages.label.client, 'codex');
+  assert.equal(resolved.stages.label.provider, 'oa');
+  assert.equal(resolved.stages.label.model, 'other');
+  assert.equal(resolved.stages.label.service, 'oa');
+  await flushFetch();
+});
