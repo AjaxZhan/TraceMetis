@@ -152,7 +152,7 @@ export function mergeModelChoices(
         ? { description: existing.description ?? entry.description }
         : {}),
       ...(existing.isDefault || entry.isDefault ? { isDefault: true } : {}),
-      ...(existing.supportedEfforts?.length
+      ...(existing.supportedEfforts !== undefined
         ? { supportedEfforts: existing.supportedEfforts }
         : entry.supportedEfforts !== undefined
           ? { supportedEfforts: entry.supportedEfforts }

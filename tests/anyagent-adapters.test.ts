@@ -1,9 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AnyAgent, ClaudeAdapter, CodexAdapter, FileSessionStore } from '@tracemetis/anyagent';
+import {
+  AnyAgent,
+  ClaudeAdapter,
+  CodexAdapter,
+  FileSessionStore,
+  mergeModelChoices,
+  type ModelChoice,
+} from '@tracemetis/anyagent';
 import type { Options } from '@anthropic-ai/claude-agent-sdk';
 import { collect, temporary } from './anyagent-helpers.ts';
 
@@ -164,13 +171,28 @@ test('Claude scopes environment overrides to each SDK child and resumes from dur
   );
 });
 
+test('local efforts fill missing capabilities but preserve an explicit empty list', () => {
+  const local = { id: 'limited', supportedEfforts: ['medium'] };
+  const merged = (live: ModelChoice) =>
+    mergeModelChoices([live], [local], 'limited', ['low', 'high'])[0]!.supportedEfforts;
+  assert.deepEqual(merged({ id: 'limited', supportedEfforts: [] }), []);
+  assert.deepEqual(merged({ id: 'limited', supportedEfforts: ['low'] }), ['low']);
+  assert.deepEqual(merged({ id: 'limited' }), ['medium']);
+});
+
 test('Codex respects model-specific effort capabilities in turn/start payloads', async (t) => {
   const workspace = await temporary(t);
   const runScenario = async (
     scenario: string,
     turns: readonly { prompt: string; effort?: string; fallback?: string }[],
+    config?: string,
   ) => {
     const logFile = join(workspace, `${scenario}.jsonl`);
+    const codexHome = join(workspace, `home-${scenario}`);
+    if (config) {
+      await mkdir(codexHome);
+      await writeFile(join(codexHome, 'config.toml'), config);
+    }
     let requestedEffort: string | undefined;
     let fallbackEffort: string | undefined;
     const adapter = new CodexAdapter({
@@ -178,7 +200,7 @@ test('Codex respects model-specific effort capabilities in turn/start payloads',
       args: [fixture],
       env: {
         ...process.env,
-        CODEX_HOME: join(workspace, `home-${scenario}`),
+        CODEX_HOME: codexHome,
         FIXTURE_SCENARIO: scenario,
         FIXTURE_LOG: logFile,
       },
@@ -238,4 +260,18 @@ test('Codex respects model-specific effort capabilities in turn/start payloads',
   assert.equal(noDefault.payloads[1]!.effort, 'medium');
   assert.equal(noDefault.payloads[2]!.effort, 'medium');
   assert.equal('effort' in noDefault.payloads[3]!, false);
+
+  // Naming a default model locally must not enable efforts the server explicitly rules out.
+  const noEffort = await runScenario(
+    'no-effort',
+    [
+      { prompt: 'Ping', effort: 'low', fallback: 'medium' },
+      { prompt: 'Label', effort: 'high' },
+      { prompt: 'Explicit override', effort: 'medium' },
+    ],
+    'model = "resolved"\n',
+  );
+  assert.deepEqual(noEffort.discovered[0]!.supportedEfforts, []);
+  assert.equal(noEffort.payloads.length, 3);
+  for (const payload of noEffort.payloads) assert.equal('effort' in payload, false);
 });

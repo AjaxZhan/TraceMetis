@@ -23,6 +23,14 @@ lines.on('line', (line) => {
     if (message.method === 'model/list') {
       if (scenario === 'empty-list-medium-only')
         return send({ id: message.id, result: { data: [], nextCursor: null } });
+      if (scenario === 'no-effort')
+        return send({
+          id: message.id,
+          result: {
+            data: [{ model: 'resolved', isDefault: true, supportedReasoningEfforts: [] }],
+            nextCursor: null,
+          },
+        });
       if (mediumOnly)
         return send({
           id: message.id,
